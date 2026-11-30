@@ -7,7 +7,8 @@ RUST_CONTRACTS_DIR := engine/crates/contracts/src
 # go-jsonschema is pinned by the tool directive in gateway/go.mod.
 CARGO_TYPIFY_VERSION := 0.4.3
 
-.PHONY: tools gen gen-go gen-rust test test-go test-rust fmt
+.PHONY: tools gen gen-go gen-rust test test-go test-rust fmt \
+	certs stack-up stack-down e2e e2e-stack
 
 tools:
 	cargo install cargo-typify --version $(CARGO_TYPIFY_VERSION) --locked
@@ -52,6 +53,28 @@ gen-rust: $(SCHEMAS)
 		echo "// module, e.g. contracts::raw_envelope::RawEnvelope."; \
 	} > $(RUST_CONTRACTS_DIR)/lib.rs
 	cd engine && cargo fmt -p contracts
+
+COMPOSE := docker compose -f deploy/docker-compose.yml
+
+# Regex handed to `go test -run` for the e2e module. The e2e tests are named
+# after the behaviour they drill, so select them by name, e.g.
+# `make e2e RUN=TestSchemaExists`; `make e2e-stack` runs the stack tests.
+RUN ?= .
+
+certs:
+	deploy/certs/make-certs.sh
+
+stack-up:
+	$(COMPOSE) up -d --wait
+
+stack-down:
+	$(COMPOSE) down -v
+
+e2e:
+	cd e2e && go test -tags e2e -count=1 -timeout 20m -run '$(RUN)' ./...
+
+e2e-stack:
+	$(MAKE) e2e RUN='TestGatewayCertCanWriteRawOnly|TestTesterCannotConnectWithoutCert|TestRetainedSurvivesRestart|TestSchemaExists|TestSamplesStoresLargeIntegerExactly'
 
 test: test-go test-rust
 

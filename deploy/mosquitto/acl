@@ -1,0 +1,21 @@
+# Usernames come from the client certificate CN (use_identity_as_username).
+#
+# Least privilege per service: a gateway can write only its own raw namespace
+# and its own health, so a compromised or misconfigured gateway cannot forge
+# the modelled UNS tree or another gateway's data.
+
+user gw1
+topic write raw/gw1/#
+topic write _meta/gw1/#
+topic read config/gw1/desired
+topic write config/gw1/reported
+
+# The historian stores everything, so it reads the whole tree, and writes only
+# its own health and metrics.
+user historian
+topic read #
+topic write _meta/historian/#
+
+# Test and drill identity. Publishes desired configuration and reads anything.
+user tester
+topic readwrite #

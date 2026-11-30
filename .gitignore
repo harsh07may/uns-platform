@@ -1,2 +1,3 @@
 .superpowers/
 /engine/target/
+/deploy/certs/out/

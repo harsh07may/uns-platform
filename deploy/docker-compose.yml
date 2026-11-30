@@ -1,0 +1,45 @@
+# Local development stack. Image tags are pinned so a drill reproduces.
+name: uns
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0.20
+    restart: unless-stopped
+    ports:
+      - "8883:8883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/acl:/mosquitto/config/acl:ro
+      - ./certs/out:/mosquitto/certs:ro
+      - mosquitto-data:/mosquitto/data
+    healthcheck:
+      # The listener requires a client certificate, so a handshake probe would
+      # need credentials. A listening port is what the drills wait for.
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8883"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 3s
+
+  timescale:
+    image: timescale/timescaledb:2.17.2-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: uns
+      POSTGRES_PASSWORD: uns
+      POSTGRES_DB: uns
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./timescale/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+      - timescale-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uns -d uns"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+volumes:
+  mosquitto-data:
+  timescale-data:
