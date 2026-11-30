@@ -1,0 +1,19 @@
+{
+  "tags": [
+    {
+      "node_id": "ns=2;s=Reject.Cylinder",
+      "type": "Boolean",
+      "script": [
+        {
+          "at_ms": 1000,
+          "value": true
+        },
+        {
+          "at_ms": 1020,
+          "value": false
+        }
+      ],
+      "repeat_ms": 2000
+    }
+  ]
+}

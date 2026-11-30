@@ -1,0 +1,59 @@
+{
+  "tags": [
+    {
+      "node_id": "ns=3;s=\"DB_Main\".\"Station/1\"",
+      "type": "Boolean",
+      "script": [
+        {
+          "at_ms": 0,
+          "value": true
+        }
+      ],
+      "repeat_ms": 2000
+    },
+    {
+      "node_id": "ns=3;s=a+b",
+      "type": "Int32",
+      "script": [
+        {
+          "at_ms": 0,
+          "value": 1
+        }
+      ],
+      "repeat_ms": 2000
+    },
+    {
+      "node_id": "ns=3;s=hash#tag",
+      "type": "Int32",
+      "script": [
+        {
+          "at_ms": 0,
+          "value": 2
+        }
+      ],
+      "repeat_ms": 2000
+    },
+    {
+      "node_id": "ns=3;s=space tag",
+      "type": "Int32",
+      "script": [
+        {
+          "at_ms": 0,
+          "value": 3
+        }
+      ],
+      "repeat_ms": 2000
+    },
+    {
+      "node_id": "ns=3;s=ünïcode",
+      "type": "String",
+      "script": [
+        {
+          "at_ms": 0,
+          "value": "ok"
+        }
+      ],
+      "repeat_ms": 2000
+    }
+  ]
+}

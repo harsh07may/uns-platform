@@ -40,6 +40,34 @@ services:
       retries: 30
       start_period: 5s
 
+  # Scripted OPC UA server for drills. SCENARIO picks the scenario file;
+  # compose reads it from the environment and falls back to basic.json.
+  testserver:
+    build:
+      context: ..
+      dockerfile: deploy/testserver.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "4840:4840"
+      - "9103:9103"
+    volumes:
+      - ../testdata/scenarios:/scenarios:ro
+    command:
+      - "--scenario"
+      - "/scenarios/${SCENARIO:-basic.json}"
+      - "--port"
+      - "4840"
+      - "--stats-port"
+      - "9103"
+      - "--pki-dir"
+      - "/var/lib/opcua-testserver/pki"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /proc/1/cmdline"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 3s
+
 volumes:
   mosquitto-data:
   timescale-data:

@@ -1,0 +1,79 @@
+{
+  "tags": [
+    {
+      "node_id": "ns=2;s=Machine.Running",
+      "type": "Boolean",
+      "script": [
+        {
+          "at_ms": 0,
+          "value": false
+        },
+        {
+          "at_ms": 1000,
+          "value": true
+        }
+      ],
+      "repeat_ms": 2000
+    },
+    {
+      "node_id": "ns=2;s=Machine.Temperature",
+      "type": "Double",
+      "script": [
+        {
+          "at_ms": 0,
+          "value": 20.5
+        },
+        {
+          "at_ms": 500,
+          "value": 21.25
+        },
+        {
+          "at_ms": 1000,
+          "value": 22.0
+        }
+      ],
+      "repeat_ms": 2000
+    },
+    {
+      "node_id": "ns=2;s=Machine.PartCount",
+      "type": "Int64",
+      "script": [
+        {
+          "at_ms": 0,
+          "value": 9007199254740993
+        },
+        {
+          "at_ms": 1000,
+          "value": 9007199254740994
+        }
+      ],
+      "repeat_ms": 2000
+    },
+    {
+      "node_id": "ns=2;s=Machine.Serial",
+      "type": "UInt64",
+      "script": [
+        {
+          "at_ms": 0,
+          "value": 9223372036854775807
+        }
+      ],
+      "repeat_ms": 2000
+    },
+    {
+      "node_id": "ns=2;s=Machine.State",
+      "type": "String",
+      "script": [
+        {
+          "at_ms": 0,
+          "value": "Idle"
+        },
+        {
+          "at_ms": 1000,
+          "value": "Running"
+        }
+      ],
+      "repeat_ms": 2000
+    }
+  ]
+}

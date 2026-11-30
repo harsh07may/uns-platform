@@ -1,0 +1,11 @@
+{
+  "tags": [],
+  "generators": [
+    {
+      "prefix": "ns=2;s=Load.Tag",
+      "count": 1000,
+      "type": "Double",
+      "rate_hz": 1.0
+    }
+  ]
+}

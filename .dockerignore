@@ -1,0 +1,9 @@
+# Build artifacts and local state never belong in a build context: engine/target
+# alone is gigabytes, and copying it both slows the build and busts its cache.
+engine/target/
+gateway/**/*.test
+.git/
+.superpowers/
+deploy/certs/out/
+**/pki-*/
+**/*.log
