@@ -222,3 +222,71 @@ func TestOptionalIntsArePointers(t *testing.T) {
 		t.Errorf("explicit zero sampling_interval_ms was dropped: %s", out)
 	}
 }
+
+// TestLargeIntegersLosePrecision is a characterisation test: it asserts behaviour that is
+// currently WRONG, so the limitation is executable instead of a comment in a schema file.
+//
+// `value` is a union type in both envelopes, which go-jsonschema represents as interface{}.
+// encoding/json decodes a JSON number into interface{} as float64, so any integer magnitude
+// above 2^53 is silently rounded. The raw envelope's `type` enum includes Int64 and UInt64,
+// so this is reachable with real tag values — a 64-bit device serial, a hash, or a UInt64
+// status word, which is the realistic case and the worst one.
+//
+// Fixing it needs json.Number in the decode path (Tasks 6 and 9) and a storage decision in
+// Task 2, because `samples.num` is DOUBLE PRECISION. Until then this test keeps the problem
+// visible and will fail the moment someone fixes the decode path without revisiting it —
+// which is the signal we want. When the fix lands, invert these assertions.
+func TestLargeIntegersLosePrecision(t *testing.T) {
+	cases := []struct {
+		name     string
+		jsonNum  string
+		wantText string // what a round-trip actually produces today
+	}{
+		{"2^53 is the last exact integer", "9007199254740992", "9007199254740992"},
+		{"2^53+1 rounds down by one", "9007199254740993", "9007199254740992"},
+		{"UInt64 max is off by 385", "18446744073709551615", "18446744073709552000"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := []byte(`{"value":` + tc.jsonNum +
+				`,"type":"Int64","quality":"good","ts":"2026-11-30T10:15:02Z",` +
+				`"gw_ts":"2026-11-30T10:15:02Z","seq":1}`)
+
+			var env RawEnvelope
+			if err := json.Unmarshal(in, &env); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if _, ok := env.Value.(float64); !ok {
+				t.Fatalf("expected Value to decode as float64, got %T — "+
+					"if this now holds an exact integer type, the decode fix has landed "+
+					"and this test should be inverted", env.Value)
+			}
+
+			out, err := json.Marshal(env)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if !strings.Contains(string(out), `"value":`+tc.wantText) {
+				t.Errorf("round-trip produced something other than the known-wrong value\n"+
+					" in: %s\nout: %s\nexpected to contain \"value\":%s",
+					tc.jsonNum, out, tc.wantText)
+			}
+
+			// The schema itself accepts the value: this is a Go representation problem,
+			// not a contract problem, which is why no fixture can express it.
+			if err := compileSchema(t, "raw-envelope").Validate(loadInstanceBytes(t, in)); err != nil {
+				t.Errorf("schema should accept a large integer, but rejected it: %v", err)
+			}
+		})
+	}
+}
+
+func loadInstanceBytes(t *testing.T, b []byte) any {
+	t.Helper()
+	inst, err := jsonschema.UnmarshalJSON(strings.NewReader(string(b)))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	return inst
+}
