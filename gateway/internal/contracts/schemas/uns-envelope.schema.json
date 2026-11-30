@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "uns-envelope.schema.json",
+  "title": "UnsEnvelope",
+  "description": "One modelled attribute value published to the UNS tree.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "value",
+    "quality",
+    "ts",
+    "source",
+    "model"
+  ],
+  "properties": {
+    "value": {
+      "description": "The modelled value. Integral values are carried as JSON integers, never as floats, and are exact across the signed 64-bit range; a decoder must not route them through a 64-bit float. Unlike the raw envelope this carries no `type`, so a decoder keys off the JSON literal: an integral literal stays an integer.",
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "quality": {
+      "description": "Quality carried through from the source, or stale when the source's gateway is offline.",
+      "enum": [
+        "good",
+        "stale",
+        "bad"
+      ]
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Event time of the value, carried through from the source."
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The raw topic this value was derived from."
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The model path that produced this value."
+    },
+    "unit": {
+      "type": "string",
+      "description": "Engineering unit, when the model declares one."
+    }
+  }
+}

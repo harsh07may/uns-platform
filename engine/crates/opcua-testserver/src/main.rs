@@ -34,6 +34,12 @@ struct Args {
     /// Directory for the server's own PKI material.
     #[arg(long)]
     pki_dir: Option<String>,
+
+    /// Hostname to advertise in the endpoint and discovery URLs. In compose
+    /// this is the service name, so a sibling container can match an endpoint.
+    /// The listener always binds every interface.
+    #[arg(long)]
+    host: Option<String>,
 }
 
 #[tokio::main]
@@ -75,6 +81,7 @@ async fn main() -> Result<()> {
             user,
             stats_port: args.stats_port,
             pki_dir: args.pki_dir,
+            host: args.host,
         },
     )
     .await

@@ -58,6 +58,11 @@ pub struct ServerOptions {
     /// Directory for the server's own PKI. Tests give each server its own so
     /// they can run in parallel.
     pub pki_dir: Option<String>,
+    /// The hostname the server advertises in its endpoint and discovery URLs.
+    /// A client matches on that URL, so in compose this is the service name,
+    /// not the loopback name. Defaults to "localhost". The listener itself
+    /// always binds every interface.
+    pub host: Option<String>,
 }
 
 /// Counts what the server has done, served over HTTP so a drill knows how many
@@ -128,10 +133,15 @@ pub async fn start(scenario: Scenario, opts: ServerOptions) -> Result<Started> {
     // Bind before configuring, because port 0 means "any free port" and the
     // endpoint and discovery URLs have to name the port that was actually
     // taken, or a client cannot match an endpoint.
-    let listener = TcpListener::bind(("localhost", opts.port))
+    //
+    // Bind every interface, not the advertised host. Binding "localhost" would
+    // listen on loopback alone, which is unreachable from a sibling container
+    // that resolves this service by name.
+    let listener = TcpListener::bind(("0.0.0.0", opts.port))
         .await
         .with_context(|| format!("bind OPC UA port {}", opts.port))?;
     let port = listener.local_addr().context("read bound port")?.port();
+    let host = opts.host.clone().unwrap_or_else(|| "localhost".to_string());
 
     // Namespace indices are handed out in registration order after the two the
     // server reserves, so register 2..=highest in order and the indices a
@@ -140,9 +150,9 @@ pub async fn start(scenario: Scenario, opts: ServerOptions) -> Result<Started> {
         .application_name("uns-opcua-testserver")
         .application_uri("urn:uns:opcua-testserver")
         .product_uri("urn:uns:opcua-testserver")
-        .host("localhost")
+        .host(host.clone())
         .port(port)
-        .discovery_urls(vec![format!("opc.tcp://localhost:{port}/")])
+        .discovery_urls(vec![format!("opc.tcp://{host}:{port}/")])
         .create_sample_keypair(true)
         .trust_client_certs(true);
     if let Some(dir) = &opts.pki_dir {

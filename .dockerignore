@@ -1,6 +1,10 @@
 # Build artifacts and local state never belong in a build context: engine/target
 # alone is gigabytes, and copying it both slows the build and busts its cache.
 engine/target/
+# ...except the one release binary the testserver image packages. The build
+# sandbox gives containers no route to crates.io, so the binary is built on the
+# host; see deploy/testserver.Dockerfile.
+!engine/target/release/opcua-testserver
 gateway/**/*.test
 .git/
 .superpowers/

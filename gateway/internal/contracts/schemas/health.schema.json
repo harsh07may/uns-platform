@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "health.schema.json",
+  "title": "Health",
+  "description": "A service's health, published retained to _meta/<service-id>/health and used as that service's MQTT last will.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "ts", "version"],
+  "properties": {
+    "status": {
+      "description": "online: the service is running. offline: published by the service on shutdown, or by the broker as the last will.",
+      "enum": ["online", "offline"]
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When this health state was observed."
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Build version of the service."
+    },
+    "sources": {
+      "type": "object",
+      "description": "Per-source connection state, keyed by source id. A map, so additionalProperties carries the value schema.",
+      "additionalProperties": { "$ref": "#/$defs/sourceHealth" }
+    },
+    "clock_skew_ms": {
+      "type": "integer",
+      "description": "Largest absolute difference between gateway time and source timestamp observed in the last 10 s."
+    },
+    "config_revision": {
+      "type": "integer",
+      "description": "Revision of the configuration the service is running."
+    }
+  },
+  "$defs": {
+    "sourceHealth": {
+      "title": "SourceHealth",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connected", "since"],
+      "properties": {
+        "connected": {
+          "type": "boolean",
+          "description": "Whether the source session is up."
+        },
+        "since": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the source last entered this state."
+        }
+      }
+    }
+  }
+}

@@ -8,7 +8,7 @@ RUST_CONTRACTS_DIR := engine/crates/contracts/src
 CARGO_TYPIFY_VERSION := 0.4.3
 
 .PHONY: tools gen gen-go gen-rust test test-go test-rust fmt \
-	certs stack-up stack-down e2e e2e-stack
+	certs testserver-image stack-up stack-down e2e e2e-stack
 
 tools:
 	cargo install cargo-typify --version $(CARGO_TYPIFY_VERSION) --locked
@@ -24,6 +24,11 @@ gen-go: $(SCHEMAS)
 		--output internal/contracts/contracts.go \
 		$(patsubst schemas/%,../schemas/%,$(SCHEMAS))
 	cd gateway && gofmt -w internal/contracts/contracts.go
+	# The gateway validates desired configuration against the schema at run
+	# time, and go:embed cannot reach outside the module, so the schemas are
+	# copied in. They are generated artifacts and the drift check covers them.
+	mkdir -p gateway/internal/contracts/schemas
+	cp $(SCHEMAS) gateway/internal/contracts/schemas/
 
 # One Rust module per schema, plus a generated lib.rs that re-exports them.
 gen-rust: $(SCHEMAS)
@@ -64,7 +69,13 @@ RUN ?= .
 certs:
 	deploy/certs/make-certs.sh
 
-stack-up:
+# The testserver image packages a host-built binary; see
+# deploy/testserver.Dockerfile for why it is not compiled in the container.
+testserver-image:
+	cd engine && cargo build --release -p opcua-testserver
+	$(COMPOSE) build testserver
+
+stack-up: testserver-image
 	$(COMPOSE) up -d --wait
 
 stack-down:
