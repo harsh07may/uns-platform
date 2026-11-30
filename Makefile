@@ -8,7 +8,7 @@ RUST_CONTRACTS_DIR := engine/crates/contracts/src
 CARGO_TYPIFY_VERSION := 0.4.3
 
 .PHONY: tools gen gen-go gen-rust test test-go test-rust fmt \
-	certs testserver-image stack-up stack-down e2e e2e-stack
+	certs testserver-image stack-up stack-down e2e e2e-stack test-integration
 
 tools:
 	cargo install cargo-typify --version $(CARGO_TYPIFY_VERSION) --locked
@@ -86,6 +86,12 @@ e2e:
 
 e2e-stack:
 	$(MAKE) e2e RUN='TestGatewayCertCanWriteRawOnly|TestTesterCannotConnectWithoutCert|TestRetainedSurvivesRestart|TestSchemaExists|TestSamplesStoresLargeIntegerExactly'
+
+# Integration tests drive a real OPC UA client against the scripted server, so
+# that binary has to exist first.
+test-integration:
+	cd engine && cargo build --release -p opcua-testserver
+	cd gateway && go test -tags integration -count=1 -timeout 15m ./internal/source/
 
 test: test-go test-rust
 

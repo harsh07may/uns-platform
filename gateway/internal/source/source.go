@@ -1,0 +1,479 @@
+// Package source subscribes to an OPC UA server's monitored items and reports
+// every value change.
+//
+// The gateway is read-only. Nothing here calls a write, a method or any other
+// mutating OPC UA service, and TestNoWriteCalls enforces that across the
+// module.
+package source
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/big"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/gopcua/opcua"
+	"github.com/gopcua/opcua/ua"
+
+	"uns/gateway/internal/contracts"
+)
+
+// Sample is one value change as the source reported it. DataType is the OPC UA
+// built-in type name, which tells a decoder how to read Value: in particular
+// an Int64 or UInt64 arrives as an int64 or uint64 here and must stay one, not
+// become a float.
+type Sample struct {
+	SourceID    string
+	NodeID      string
+	DataType    string
+	Value       any
+	Status      ua.StatusCode
+	SourceTime  time.Time
+	GatewayTime time.Time
+}
+
+// StateFunc is called whenever a source connects or disconnects, so health can
+// report which sources are up and since when.
+type StateFunc func(sourceID string, connected bool, at time.Time)
+
+const (
+	backoffMin = 1 * time.Second
+	backoffMax = 30 * time.Second
+)
+
+// Run connects to the source, subscribes to every configured tag, and streams
+// value changes to out. It reconnects with exponential backoff and
+// re-subscribes, and returns only when ctx is done: an OPC UA server that
+// restarts, or a PLC put into STOP, must not end the gateway's work.
+func Run(
+	ctx context.Context,
+	cfg contracts.Source,
+	allowInsecure bool,
+	out chan<- Sample,
+	state StateFunc,
+) error {
+	if len(cfg.Tags) == 0 {
+		return fmt.Errorf("source %s has no tags", cfg.SourceId)
+	}
+
+	// One client certificate for the lifetime of the process. Regenerating it
+	// per attempt would churn a real server's trust list.
+	var certDER []byte
+	var key *rsa.PrivateKey
+	if needsCertificate(cfg) {
+		var err error
+		certDER, key, err = selfSignedCert(string(cfg.SourceId))
+		if err != nil {
+			return fmt.Errorf("source %s: client certificate: %w", cfg.SourceId, err)
+		}
+	}
+
+	backoff := backoffMin
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+
+		connected, err := session(ctx, cfg, allowInsecure, out, state, certDER, key)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			// A failed attempt is normal operation, not a reason to stop: the
+			// server may be restarting or the PLC may be in STOP. It is still
+			// logged, because "source disconnected" with no reason is not
+			// something an operator can act on.
+			slog.Warn("opc ua source attempt failed",
+				"source", string(cfg.SourceId),
+				"endpoint", string(cfg.Endpoint),
+				"retry_in", backoff.String(),
+				"error", err)
+			state(string(cfg.SourceId), false, time.Now().UTC())
+		}
+
+		// A session that got as far as connecting means the server is
+		// reachable, so the next blip starts from one second again. Without
+		// this reset a long outage would leave the backoff at its maximum for
+		// the rest of the process, and a momentary drop hours later would cost
+		// thirty seconds of data.
+		if connected {
+			backoff = backoffMin
+		}
+
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if backoff > backoffMax {
+			backoff = backoffMax
+		}
+	}
+}
+
+// session runs one connection: connect, subscribe, stream until something
+// fails or ctx is done. It reports whether the session ever reached the point
+// of streaming, which is what tells Run the server is reachable.
+func session(
+	ctx context.Context,
+	cfg contracts.Source,
+	allowInsecure bool,
+	out chan<- Sample,
+	state StateFunc,
+	certDER []byte,
+	key *rsa.PrivateKey,
+) (bool, error) {
+	sourceID := string(cfg.SourceId)
+
+	opts, err := clientOptions(ctx, cfg, allowInsecure, certDER, key)
+	if err != nil {
+		return false, err
+	}
+	client, err := opcua.NewClient(string(cfg.Endpoint), opts...)
+	if err != nil {
+		return false, fmt.Errorf("source %s: new client: %w", sourceID, err)
+	}
+	if err := client.Connect(ctx); err != nil {
+		return false, fmt.Errorf("source %s: connect: %w", sourceID, err)
+	}
+	defer func() { _ = client.Close(ctx) }()
+
+	notifications := make(chan *opcua.PublishNotificationData, 1024)
+	sub, err := client.Subscribe(ctx, &opcua.SubscriptionParameters{
+		Interval: samplingInterval(cfg),
+	}, notifications)
+	if err != nil {
+		return false, fmt.Errorf("source %s: subscribe: %w", sourceID, err)
+	}
+	defer func() { _ = sub.Cancel(ctx) }()
+
+	// Monitor every tag, remembering which handle is which node so a
+	// notification can name the tag it belongs to.
+	nodeOf := make(map[uint32]string, len(cfg.Tags))
+	requests := make([]*ua.MonitoredItemCreateRequest, 0, len(cfg.Tags))
+	for i, tag := range cfg.Tags {
+		id, err := ua.ParseNodeID(tag)
+		if err != nil {
+			return false, fmt.Errorf("source %s: tag %q: %w", sourceID, tag, err)
+		}
+		handle := uint32(i + 1)
+		nodeOf[handle] = tag
+
+		req := opcua.NewMonitoredItemCreateRequestWithDefaults(id, ua.AttributeIDValue, handle)
+		req.RequestedParameters.SamplingInterval = float64(samplingInterval(cfg).Milliseconds())
+		req.RequestedParameters.QueueSize = uint32(queueSize(cfg))
+		// Keep the oldest on overflow: a short pulse that has already been
+		// queued must not be thrown away to make room for a later sample.
+		req.RequestedParameters.DiscardOldest = false
+		requests = append(requests, req)
+	}
+
+	res, err := sub.Monitor(ctx, ua.TimestampsToReturnBoth, requests...)
+	if err != nil {
+		return false, fmt.Errorf("source %s: monitor: %w", sourceID, err)
+	}
+	for i, r := range res.Results {
+		if r.StatusCode != ua.StatusOK {
+			return false, fmt.Errorf("source %s: tag %q rejected: %s",
+				sourceID, cfg.Tags[i], r.StatusCode)
+		}
+	}
+
+	// The client runs its own publish loop from Connect, so there is nothing
+	// to pump here.
+	state(sourceID, true, time.Now().UTC())
+	defer state(sourceID, false, time.Now().UTC())
+
+	// A server that dies mid-subscription may simply go quiet rather than
+	// delivering an error, so the connection state is polled as well as the
+	// notification channel.
+	watchdog := time.NewTicker(time.Second)
+	defer watchdog.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return true, nil
+		case <-watchdog.C:
+			if st := client.State(); st != opcua.Connected {
+				return true, fmt.Errorf("source %s: connection is %s", sourceID, st)
+			}
+		case n, ok := <-notifications:
+			if !ok {
+				return true, errors.New("notification channel closed")
+			}
+			if n.Error != nil {
+				return true, fmt.Errorf("source %s: notification: %w", sourceID, n.Error)
+			}
+			change, isChange := n.Value.(*ua.DataChangeNotification)
+			if !isChange {
+				continue // keep-alives and event notifications are not samples
+			}
+			for _, item := range change.MonitoredItems {
+				s, ok := toSample(sourceID, nodeOf, item)
+				if !ok {
+					continue
+				}
+				select {
+				case out <- s:
+				case <-ctx.Done():
+					return true, nil
+				}
+			}
+		}
+	}
+}
+
+// toSample converts one monitored item notification. A handle the subscription
+// does not know about is skipped rather than guessed at.
+func toSample(
+	sourceID string,
+	nodeOf map[uint32]string,
+	item *ua.MonitoredItemNotification,
+) (Sample, bool) {
+	if item == nil || item.Value == nil {
+		return Sample{}, false
+	}
+	nodeID, known := nodeOf[item.ClientHandle]
+	if !known {
+		return Sample{}, false
+	}
+
+	now := time.Now().UTC()
+	s := Sample{
+		SourceID:    sourceID,
+		NodeID:      nodeID,
+		Status:      item.Value.Status,
+		SourceTime:  item.Value.SourceTimestamp.UTC(),
+		GatewayTime: now,
+	}
+	if v := item.Value.Value; v != nil {
+		s.DataType = TypeName(v.Type())
+		s.Value = v.Value()
+	}
+	return s, true
+}
+
+// TypeName is the OPC UA built-in type name for a variant type, as the raw
+// envelope's `type` field spells it.
+//
+// Types the envelope cannot carry -- byte strings, GUIDs, node ids, structures
+// and the rest -- return the empty string. The envelope reports those as a
+// bad-quality null, so the value is visibly absent rather than silently
+// dropped.
+func TypeName(t ua.TypeID) string {
+	switch t {
+	case ua.TypeIDBoolean:
+		return "Boolean"
+	case ua.TypeIDSByte:
+		return "SByte"
+	case ua.TypeIDByte:
+		return "Byte"
+	case ua.TypeIDInt16:
+		return "Int16"
+	case ua.TypeIDUint16:
+		return "UInt16"
+	case ua.TypeIDInt32:
+		return "Int32"
+	case ua.TypeIDUint32:
+		return "UInt32"
+	case ua.TypeIDInt64:
+		return "Int64"
+	case ua.TypeIDUint64:
+		return "UInt64"
+	case ua.TypeIDFloat:
+		return "Float"
+	case ua.TypeIDDouble:
+		return "Double"
+	case ua.TypeIDString:
+		return "String"
+	case ua.TypeIDDateTime:
+		return "DateTime"
+	default:
+		return ""
+	}
+}
+
+func samplingInterval(cfg contracts.Source) time.Duration {
+	return time.Duration(cfg.SamplingIntervalMs) * time.Millisecond
+}
+
+func queueSize(cfg contracts.Source) int {
+	if cfg.QueueSize <= 0 {
+		return 100
+	}
+	return cfg.QueueSize
+}
+
+func needsCertificate(cfg contracts.Source) bool {
+	return cfg.SecurityPolicy != contracts.SourceSecurityPolicyNone ||
+		cfg.SecurityMode != contracts.SourceSecurityModeNone
+}
+
+// clientOptions builds the gopcua options for one attempt. Security is taken
+// from the server's own matching endpoint, because Sign and Encrypt needs the
+// server's certificate, which only endpoint discovery supplies.
+func clientOptions(
+	ctx context.Context,
+	cfg contracts.Source,
+	allowInsecure bool,
+	certDER []byte,
+	key *rsa.PrivateKey,
+) ([]opcua.Option, error) {
+	sourceID := string(cfg.SourceId)
+	policy := string(cfg.SecurityPolicy)
+	mode := string(cfg.SecurityMode)
+
+	if (policy == string(contracts.SourceSecurityPolicyNone) ||
+		mode == string(contracts.SourceSecurityModeNone)) && !allowInsecure {
+		return nil, fmt.Errorf(
+			"source %s: security_policy %q with security_mode %q is unencrypted "+
+				"and GW_ALLOW_INSECURE is not set", sourceID, policy, mode)
+	}
+
+	authOpt, tokenType, err := authOption(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	endpoints, err := opcua.GetEndpoints(ctx, string(cfg.Endpoint))
+	if err != nil {
+		return nil, fmt.Errorf("source %s: get endpoints: %w", sourceID, err)
+	}
+	ep := matchEndpoint(endpoints, policy, mode)
+	if ep == nil {
+		return nil, fmt.Errorf("source %s: no endpoint offers %s with %s",
+			sourceID, policy, mode)
+	}
+
+	opts := []opcua.Option{
+		opcua.SecurityFromEndpoint(ep, tokenType),
+		authOpt,
+		// Own the reconnect. gopcua's own retry loop would keep the session
+		// object alive and retry underneath us, so a dropped connection would
+		// never surface here: health would keep reporting the source as
+		// connected through an outage, and the subscription would not be
+		// recreated on our terms.
+		opcua.AutoReconnect(false),
+	}
+	if certDER != nil && key != nil {
+		opts = append(opts, opcua.Certificate(certDER), opcua.PrivateKey(key))
+	}
+	return opts, nil
+}
+
+func authOption(cfg contracts.Source) (opcua.Option, ua.UserTokenType, error) {
+	if cfg.Username == nil || *cfg.Username == "" {
+		return opcua.AuthAnonymous(), ua.UserTokenTypeAnonymous, nil
+	}
+	if cfg.PasswordEnv == nil || *cfg.PasswordEnv == "" {
+		return nil, 0, fmt.Errorf("source %s: username %q without password_env",
+			cfg.SourceId, *cfg.Username)
+	}
+	password := os.Getenv(*cfg.PasswordEnv)
+	if password == "" {
+		return nil, 0, fmt.Errorf("source %s: %s is not set in the environment",
+			cfg.SourceId, *cfg.PasswordEnv)
+	}
+	return opcua.AuthUsername(*cfg.Username, password), ua.UserTokenTypeUserName, nil
+}
+
+// securityMode maps a configured mode name onto the OPC UA enum.
+//
+// Comparing against ua.MessageSecurityMode.String() does not work: it returns
+// the Go constant's name, "MessageSecurityModeNone", not the "None" that
+// configuration and the OPC UA specification use.
+func securityMode(mode string) (ua.MessageSecurityMode, bool) {
+	switch mode {
+	case "None":
+		return ua.MessageSecurityModeNone, true
+	case "Sign":
+		return ua.MessageSecurityModeSign, true
+	case "SignAndEncrypt":
+		return ua.MessageSecurityModeSignAndEncrypt, true
+	default:
+		return ua.MessageSecurityModeInvalid, false
+	}
+}
+
+// matchEndpoint picks the endpoint offering exactly the requested policy and
+// mode. Policy is compared on the URI's last segment, so configuration can
+// name "Basic256Sha256" rather than the full URI.
+func matchEndpoint(endpoints []*ua.EndpointDescription, policy, mode string) *ua.EndpointDescription {
+	want, ok := securityMode(mode)
+	if !ok {
+		return nil
+	}
+	for _, ep := range endpoints {
+		if ep == nil {
+			continue
+		}
+		if !policyMatches(ep.SecurityPolicyURI, policy) {
+			continue
+		}
+		if ep.SecurityMode != want {
+			continue
+		}
+		return ep
+	}
+	return nil
+}
+
+// policyMatches compares a configured policy name against an endpoint's policy
+// URI. Configuration names the short form, "Basic256Sha256", while the URI is
+// http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256 -- note the '#',
+// not a final '/', which is where the short name actually begins.
+func policyMatches(uri, policy string) bool {
+	if uri == policy {
+		return true
+	}
+	if i := strings.LastIndexAny(uri, "#/"); i >= 0 {
+		return uri[i+1:] == policy
+	}
+	return false
+}
+
+// selfSignedCert makes the client certificate a secured session needs. A real
+// deployment pre-trusts a long-lived certificate on the server; this one is
+// generated per process, which works against a server configured to trust
+// client certificates and is what the test server does.
+func selfSignedCert(sourceID string) ([]byte, *rsa.PrivateKey, error) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, nil, fmt.Errorf("generate key: %w", err)
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return nil, nil, fmt.Errorf("generate serial: %w", err)
+	}
+
+	appURI := "urn:uns:gateway:" + sourceID
+	template := x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "uns-gateway", Organization: []string{"uns"}},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(365 * 24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment |
+			x509.KeyUsageDataEncipherment | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		BasicConstraintsValid: true,
+		// OPC UA requires the application URI in the SAN, and a server checks
+		// it against the session's application description.
+		URIs: []*url.URL{{Scheme: "urn", Opaque: appURI[4:]}},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &template, &template, &key.PublicKey, key)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create certificate: %w", err)
+	}
+	return der, key, nil
+}
