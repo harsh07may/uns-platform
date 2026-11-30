@@ -62,7 +62,7 @@ questions are still in flight, rather than waiting on them.
 | Envelope schemas frozen | **Done** — quality enum (ADR-0007), required `seq` on both planes (OQ-3) | Task 1 |
 | Contract versioning decided | **Done** — per-contract semver, major in the topic (ADR-0004) | Plan 2, not Plan 1 |
 | OQ-9 test-fixture language | Decided, reversible — Python + `asyncua` | Task 3 only |
-| OQ-5 performance baselines | **Open.** Proposed values are safe for the rig; they set `max_queued_messages` (Task 2), the outbox cap (Task 5) and the load-test targets (Task 10) | Task 10's pass marks, not Task 1 |
+| OQ-5 performance baselines | **Done** — mid-tier plant: 10,000 tags, 1,000 changes/s, 90-day retention. Sets `max_queued_messages` (Task 2), the outbox cap (Task 5) and the load-test targets (Task 10) | — |
 | OQ-1, OQ-2 partner inputs | **Open.** PLC counters, OPC UA licences, second controller, air-pressure tag and range, measured ideal cycle time | Rig work from week 3; the simulator covers Tasks 1–10 |
 | OQ-6 read-only permanence | **Open.** Positioning question; the code is read-only either way | Nothing in Phase 0 |
 | OQ-7 commercial model | **Open** | Nothing until Phase 2 |

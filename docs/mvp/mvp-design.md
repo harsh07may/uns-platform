@@ -61,14 +61,22 @@ The full target set, including the derivation chain from the site-size assumptio
 implementation constants, is now in
 [`docs/requirements/non-functional-requirements.md`](../requirements/non-functional-requirements.md) §1.
 
-| Target | MVP (rig), proposed | Product baseline |
+> **Amended:** the five "To set" baselines are now set. OQ-5 closed on 2026-11-30 — the target is a
+> **mid-tier plant: 10,000 tags, 1,000 changes/s, 90-day retention, 2–4 gateways**. The rig numbers
+> were sized against exactly that assumption, so they carry over unchanged rather than moving. The
+> derivation from the target to each implementation constant is in
+> [`non-functional-requirements.md`](../requirements/non-functional-requirements.md) §1.1.
+
+| Target | MVP (rig) | Product baseline (mid-tier plant) |
 | --- | --- | --- |
-| Tag changes per second, one gateway | 1,000 sustained | To set |
-| PLC change to UNS message, p95 | Under 1 s, excluding the OPC UA sampling interval | To set |
-| Data lost across a 1-hour broker outage | None | None |
-| Backlog catch-up after reconnect | 1 hour of backlog in under 5 minutes | To set |
-| Modelling engine throughput, one node | 5,000 messages per second | To set |
-| Duplicates stored in the historian | None | None |
+| Tag changes per second, one gateway | 1,000 sustained | 1,000 sustained — one gateway carries the whole plant; 2–4 gateways are for segmentation, giving 2–4x headroom |
+| PLC change to UNS message, p95 | Under 1 s, excluding the OPC UA sampling interval | Under 1 s, same exclusion |
+| Data lost across a 1-hour broker outage | None | None — no error budget (NFR-REL-1) |
+| Backlog catch-up after reconnect | 1 hour of backlog in under 5 minutes | Same: ≥ 12,000 msg/s replay |
+| Modelling engine throughput, one node | 5,000 messages per second | 5,000 messages per second — 5x the site's sustained rate |
+| Duplicates stored in the historian | None | None, on **both** planes (OQ-3 closed) |
+| Tags per gateway | ~200 (rig) | 10,000 ceiling; ~2,500–5,000 at target |
+| Storage, 90 days compressed | ~5 GB | ~500 GB |
 
 ## Constraints and known facts
 

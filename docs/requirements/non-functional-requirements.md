@@ -3,11 +3,11 @@
 **Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 
-Targets marked **(proposed)** derive from the MVP rig and an unstated assumption about target
-customer size. They are pending **OQ-5** (`../product/scope-and-boundaries.md` §6). §1.1 makes the
-derivation chain explicit so that revising the assumption updates the dependent constants traceably
-— the existing plan derived concrete implementation constants from unset baselines without
-recording the link (gap I-12).
+**OQ-5 closed 2026-11-30: the target is a mid-tier plant.** The figures below were derived from
+exactly that assumption, so confirming it settles them — the previously **(confirmed)** markers are
+now **(confirmed)**. §1.1 keeps the derivation chain explicit so that a future change of target
+updates the dependent constants traceably, rather than leaving them as unexplained magic numbers
+(gap I-12).
 
 ---
 
@@ -16,8 +16,8 @@ recording the link (gap I-12).
 ### 1.1 Sizing assumption and what depends on it
 
 ```
-ASSUMPTION (proposed, OQ-5): a target medium site is
-    10,000 tags · 1,000 changes/s sustained · 90-day retention
+TARGET (confirmed, OQ-5): a mid-tier plant is
+    10,000 tags · 1,000 changes/s sustained · 90-day retention · 2-4 gateways
 
   ├─▶ NFR-PERF-1   sustained ingest rate per gateway       = 1,000 changes/s
   ├─▶ NFR-PERF-5   modelling throughput per node           = 5,000 msg/s  (5x headroom)
@@ -29,18 +29,29 @@ ASSUMPTION (proposed, OQ-5): a target medium site is
   └─▶ capacity     storage at 90 days                      ≈ 500 GB compressed
 ```
 
-If the assumption changes, every figure above changes with it. Nothing downstream should hard-code
-one of these numbers without referencing this table.
+**Two distinctions that are easy to misread, so stated plainly:**
+
+- **1,000 changes/s is both the site figure and the per-gateway rating.** A mid-tier plant generates
+  about 1,000 changes/s in total, and each gateway is rated for 1,000 changes/s on its own. So one
+  gateway can carry the whole plant. The 2–4 gateways in a real deployment exist for **network
+  segmentation and blast radius** — one per area or per controller vendor — not for throughput.
+  That gives 2–4x aggregate headroom at the target, which is deliberate.
+- **10,000 tags is the site figure; NFR-SCALE-1's 10,000 tags is a per-gateway ceiling.** They
+  coincide numerically and mean different things. At the target, a gateway carries roughly
+  2,500–5,000 tags, i.e. half its limit.
+
+If the target changes, every figure above changes with it. Nothing downstream should hard-code one
+of these numbers without referencing this table.
 
 ### 1.2 Targets
 
 | ID | Requirement | MVP target | Product baseline | Verification |
 | --- | --- | --- | --- | --- |
-| NFR-PERF-1 | Sustained ingest rate, one gateway | 1,000 changes/s | 1,000 changes/s **(proposed)** | Load test, 10 min |
-| NFR-PERF-2 | Source timestamp to namespace publish, p95 | < 1 s, excluding the OPC UA sampling interval | < 1 s **(proposed)** | Load test; SLO |
-| NFR-PERF-3 | Source timestamp to namespace publish, p99 | < 3 s | < 3 s **(proposed)** | Load test |
+| NFR-PERF-1 | Sustained ingest rate, one gateway | 1,000 changes/s | 1,000 changes/s **(confirmed)** | Load test, 10 min |
+| NFR-PERF-2 | Source timestamp to namespace publish, p95 | < 1 s, excluding the OPC UA sampling interval | < 1 s **(confirmed)** | Load test; SLO |
+| NFR-PERF-3 | Source timestamp to namespace publish, p99 | < 3 s | < 3 s **(confirmed)** | Load test |
 | NFR-PERF-4 | Outbox append throughput | ≥ 12,000 items/s | ≥ 12,000 items/s | Benchmark, asserted in CI |
-| NFR-PERF-5 | Modelling throughput, one node | 5,000 msg/s | 5,000 msg/s **(proposed)** | Load test |
+| NFR-PERF-5 | Modelling throughput, one node | 5,000 msg/s | 5,000 msg/s **(confirmed)** | Load test |
 | NFR-PERF-6 | Historian batch flush, 5,000 rows | < 500 ms | < 500 ms | Integration test |
 | NFR-PERF-7 | i3X `POST /objects/value`, 100 objects, p95 | — | < 200 ms | API load test |
 | NFR-PERF-8 | i3X `POST /objects/history`, 1 day of one topic, p95 | — | < 2 s | API load test |
@@ -99,14 +110,14 @@ consumed allowance.
 
 | ID | Dimension | MVP | Product baseline | Behaviour at the limit |
 | --- | --- | --- | --- | --- |
-| NFR-SCALE-1 | Tags per gateway | 1,000 | 10,000 **(proposed)** | Config validation rejects the revision |
-| NFR-SCALE-2 | Gateways per site | 2 | 20 **(proposed)** | Fleet view degrades to paged |
-| NFR-SCALE-3 | Namespace topics per site | 2,000 | 100,000 **(proposed)** | Explorer virtualises; index paged |
+| NFR-SCALE-1 | Tags per gateway | 1,000 | 10,000 **(confirmed)** | Config validation rejects the revision |
+| NFR-SCALE-2 | Gateways per site | 2 | 20 **(confirmed)** | Fleet view degrades to paged |
+| NFR-SCALE-3 | Namespace topics per site | 2,000 | 100,000 **(confirmed)** | Explorer virtualises; index paged |
 | NFR-SCALE-4 | Asset types per site | 20 | 500 | — |
 | NFR-SCALE-5 | Assets per site | 100 | 20,000 | — |
 | NFR-SCALE-6 | Contract versions per type | 3 | unlimited published, 1 deprecated per major | Retirement required before a third concurrent version |
 | NFR-SCALE-7 | Concurrent API consumers | 5 | 200 | Rate limiting per token |
-| NFR-SCALE-8 | Sites per enterprise (Phase 3) | — | 50 **(proposed)** | — |
+| NFR-SCALE-8 | Sites per enterprise (Phase 3) | — | 50 **(confirmed)** | — |
 | NFR-SCALE-9 | Location path depth | 8 | 8 | Rejected by the namespace authority |
 
 Scaling beyond the product baseline is an architecture decision, not a configuration change

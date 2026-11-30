@@ -54,10 +54,10 @@ canvas, an analytics platform, or any path that writes to a controller.
   control API, **TypeScript** for the UI, in **two deployables** —
   [ADR-0010](docs/decisions/adr-0010-go-and-typescript.md),
   [ADR-0011](docs/decisions/adr-0011-two-deployment-units.md).
-- **Open questions remaining:** partner inputs (OQ-1, OQ-2), performance baselines (OQ-5), whether
-  read-only is permanent (OQ-6), the commercial model (OQ-7) and the i3X conformance level (OQ-8).
-  OQ-3, OQ-4 and OQ-9 are closed. **Nothing blocks Phase 0 Task 1** — see the readiness table in
-  [`docs/roadmap.md`](docs/roadmap.md) §Phase 0 readiness. Tracked in
+- **Target scale:** a mid-tier plant — 10,000 tags, 1,000 changes/s, 90-day retention, 2–4 gateways.
+- **Open questions remaining:** partner inputs (OQ-1, OQ-2), whether read-only is permanent (OQ-6),
+  the commercial model (OQ-7) and the i3X conformance level (OQ-8). OQ-3, OQ-4, OQ-5 and OQ-9 are
+  closed. Tracked in
   [`docs/product/scope-and-boundaries.md`](docs/product/scope-and-boundaries.md) §6.
 - The blueprint was built by researching the domain and the vendor landscape first, then auditing the
   two original planning documents against it. What changed and why is in
