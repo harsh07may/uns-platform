@@ -1,0 +1,395 @@
+# UNS Platform — Plan 1: Foundations Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** A working, tested data pipeline from an OPC UA server to TimescaleDB: OPC UA → Go gateway (disk-buffered) → Mosquitto → Rust historian, with no loss and no duplicates through broker, network and process failures.
+
+**Architecture:** A monorepo with JSON Schemas as the single source of message contracts, generated into Go and Rust types. The Go gateway subscribes to OPC UA monitored items, writes every change to a bbolt write-ahead queue, and publishes from that queue to Mosquitto at QoS 1. The Rust historian keeps a persistent MQTT session, batches messages, and inserts them idempotently with binary COPY, acknowledging MQTT messages only after the database commit.
+
+**Tech Stack:** Go (gopcua, paho.golang autopaho, bbolt, prometheus/client_golang, hdrhistogram-go, santhosh-tekuri/jsonschema), Rust (tokio, rumqttc v5, tokio-postgres binary COPY, serde, typify, jsonschema, async-opcua-server), Mosquitto 2.x, TimescaleDB (Postgres 16), Toxiproxy, Docker Compose, GitHub Actions.
+
+**Spec:** `docs/superpowers/specs/2026-11-26-uns-platform-mvp-design.md` — export of the "UNS Platform MVP – Design" doc (doc menu → Export → Markdown). Executors read both.
+
+**Plan series (this is Plan 1 of 5):**
+1. **Foundations** (this plan): contracts, local stack, OPC UA test server, gateway, historian, drills, load tests.
+2. Modelling engine: asset model, transforms, event rules, event-time KPIs, stale marking, persisted state.
+3. Control API and configuration management: revisions, validation, deploy over `config/<gw>/desired`, browse.
+4. Web UI and consumers: tree browser, mapping editor, gateway management, health, REST and webhook API, browser tokens.
+5. Rig integration and hardening: rig model, count accuracy, 72-hour soak, demo script.
+
+## Global Constraints
+
+- MQTT 5 everywhere; all publishing is QoS 1.
+- Mosquitto: TLS on 8883, persistence on, services authenticate with client certificates.
+- OPC UA: Basic256Sha256 Sign & Encrypt with a dedicated read-only user. Security `None` is accepted only when the gateway runs with `GW_ALLOW_INSECURE=1` (test and dev only).
+- The gateway is read-only: no OPC UA Write, Call or any other mutating service call exists in its code.
+- Gateway: Go + gopcua, paho MQTT 5, bbolt buffer, single static binary (`CGO_ENABLED=0`).
+- Historian: Rust (tokio, rumqttc), binary COPY into TimescaleDB in batches.
+- Contracts are defined once in JSON Schema under `schemas/`; Go and Rust types are generated; CI fails on drift.
+- Topics: `raw/<gateway-id>/<source-id>/<node-id>`; `config/<gateway-id>/desired` and `config/<gateway-id>/reported` (retained); `_meta/<service-id>/health` (retained, also the last-will); `_meta/<service-id>/metrics` (not retained, every 10 s).
+- `quality` is one of `good`, `stale`, `bad`. Raw messages carry `seq`, a per-source sequence number.
+- Dedup key: source + source timestamp + sequence number.
+- Gateway product configuration arrives only over `config/<gateway-id>/desired`; the local file is a last-good cache, never hand-edited. Bootstrap settings (identity, broker, certificates, data dir) come from environment variables.
+- Each service exposes a `/metrics` endpoint in Prometheus text format. No Prometheus server is run.
+- Performance (MVP): 1,000 tag changes/s sustained per gateway; PLC change to broker p95 under 1 s excluding the OPC UA sampling interval; no data lost across a broker outage; 1 hour of backlog caught up in under 5 minutes (≥ 12,000 msg/s replay); no duplicates stored.
+
+## Review Focus
+
+1. **Node IDs with MQTT-reserved characters.** S7 string node IDs can contain `/`, `+`, `#`, spaces or quotes (`ns=3;s="DB_Main"."Station/1"`). The topic must stay valid, unique and reversible. → Task 6, `TestTopicEncodesReservedCharacters`.
+2. **Historian down while data flows.** The broker must queue for the historian's persistent session, and every message must land after restart. → Task 2 sets `max_queued_messages`; Task 10 `TestHistorianOutageLosesNothing`.
+3. **Gateway killed mid-publish (crash, power loss).** Unacked messages republish on restart, and `seq` continues instead of resetting, so dedup neither drops new data nor stores duplicates. → Task 5 `TestSeqSurvivesReopen`; Task 10 `TestGatewayKillResumes`.
+4. **Buffer cap reached in a long outage.** The oldest messages are dropped and counted; the gateway keeps running and recovers. → Task 5 `TestCapDropsOldestAndCounts`.
+5. **OPC UA server restart or PLC to STOP.** The gateway reconnects with backoff, re-subscribes, and health shows the source disconnected and then connected. → Task 6 `TestReconnectAfterServerRestart`.
+
+---
+
+## File Structure
+
+```
+schemas/                         JSON Schema contracts (source of truth)
+  raw-envelope.schema.json
+  uns-envelope.schema.json
+  health.schema.json
+  metrics.schema.json
+  gateway-config.schema.json
+  config-reported.schema.json
+  examples/{valid,invalid}/*.json   fixtures, one dir per schema name
+gateway/                         Go module "uns/gateway"
+  cmd/gateway/main.go            wiring: env bootstrap, run loops, shutdown
+  internal/contracts/            GENERATED Go types (do not edit)
+  internal/bootstrap/env.go      env-var bootstrap settings
+  internal/config/config.go      validate, last-good cache, apply desired
+  internal/buffer/buffer.go      bbolt write-ahead queue + per-source seq
+  internal/source/source.go      OPC UA connect/subscribe/reconnect
+  internal/raw/raw.go            topic encoding + raw envelope
+  internal/publish/publish.go    ordered QoS 1 publisher from buffer
+  internal/health/health.go      health, last-will, metrics topic, /metrics
+engine/                          Rust workspace
+  crates/contracts/              GENERATED Rust types (do not edit)
+  crates/historian/              MQTT → TimescaleDB sink (lib + bin)
+  crates/opcua-testserver/       scripted OPC UA server for tests (bin)
+deploy/
+  docker-compose.yml             mosquitto, timescale, toxiproxy, testserver, gateway, historian
+  mosquitto/{mosquitto.conf,acl}
+  certs/make-certs.sh            CA, server and client certs (gw1, historian, tester)
+  timescale/init.sql             schema, hypertable, policies
+testdata/scenarios/              basic.json, pulses.json, odd-node-ids.json, load-1000.json
+e2e/                             Go module "uns/e2e": drills and load tests (build tag e2e)
+Makefile                         gen, test, e2e, certs
+.github/workflows/ci.yml
+```
+
+---
+
+### Task 1: Contracts and code generation
+
+**Files:**
+- Create: `schemas/*.schema.json` (6 files above), `schemas/examples/{valid,invalid}/<schema>/*.json`
+- Create: `gateway/internal/contracts/contracts.go` (generated), `engine/crates/contracts/src/*.rs` (generated)
+- Create: `Makefile` (`gen`, `test` targets), `.github/workflows/ci.yml`
+- Test: `gateway/internal/contracts/schema_test.go`, `engine/crates/contracts/tests/schemas.rs`
+
+**Interfaces:**
+- Produces Go types in package `contracts`: `RawEnvelope`, `UnsEnvelope`, `Health`, `Metrics`, `GatewayConfig`, `Source`, `ConfigReported`.
+- Produces Rust types in crate `contracts` with the same names.
+- Schema content (draft 2020-12, `additionalProperties: false` on every object):
+  - `raw-envelope`: required `value` (number | boolean | string | null), `type` (enum `Boolean, SByte, Byte, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float, Double, String, DateTime`), `quality` (enum `good, stale, bad`), `ts` (date-time, source timestamp), `gw_ts` (date-time), `seq` (integer ≥ 1).
+  - `uns-envelope`: required `value`, `quality`, `ts`, `source` (string), `model` (string); optional `unit` (string).
+  - `health`: required `status` (enum `online, offline`), `ts`, `version`; optional `sources` (map of source id → `{connected: boolean, since: date-time}`), `clock_skew_ms` (integer), `config_revision` (integer).
+  - `metrics`: required `ts`, `values` (map string → number).
+  - `gateway-config`: required `revision` (integer ≥ 1), `gateway_id` (pattern `^[a-z0-9_]+$`), `sources` (minItems 1). `source`: required `source_id` (same pattern), `endpoint` (pattern `^opc\.tcp://`), `security_policy` (enum `Basic256Sha256, None`), `security_mode` (enum `SignAndEncrypt, None`), `tags` (array of strings, minItems 1, uniqueItems); optional `username`, `password_env`, `sampling_interval_ms` (integer ≥ 0, default 0), `queue_size` (integer 1–10000, default 100).
+  - `config-reported`: required `revision`, `status` (enum `applied, rejected, failed`), `ts`; optional `error` (string).
+
+- [ ] **Step 1: Write the fixture tests (both languages)**
+
+  For every schema, each file in `examples/valid/<schema>/` must validate and each file in `examples/invalid/<schema>/` must fail. Go: `TestValidExamplesPass`, `TestInvalidExamplesFail` using santhosh-tekuri/jsonschema v6. Rust: `valid_examples_pass`, `invalid_examples_fail` using the `jsonschema` crate. Required invalid fixtures: raw with `quality: "uncertain"`; raw with `seq: 0`; config with `gateway_id: "GW-1"`; config with empty `tags`; config with `queue_size: 0`. Also a round-trip test per language: each valid fixture deserialises into its generated type and re-serialises to JSON equal to the input.
+
+- [ ] **Step 2: Run the tests and verify they fail** (`make test`) — schemas and generated types do not exist yet.
+
+- [ ] **Step 3: Write the six schemas and their fixtures; add `make gen`**
+
+  `make gen` runs go-jsonschema (pinned in `gateway/tools.go`) into `gateway/internal/contracts/contracts.go` (package `contracts`) and cargo-typify (pinned version in the Makefile) into one module per schema under `engine/crates/contracts/src/`. Generated files start with a `// Code generated ... DO NOT EDIT.` header.
+
+- [ ] **Step 4: Run tests and verify they pass** (`make gen && make test`): all fixture and round-trip tests pass.
+
+- [ ] **Step 5: CI with a drift check**
+
+  `.github/workflows/ci.yml` jobs: `contracts` (`make gen && git diff --exit-code`), `go` (`go vet ./... && go test ./...` in `gateway/`), `rust` (`cargo clippy --all-targets -- -D warnings && cargo test` in `engine/`). Verify: edit a schema without regenerating → `contracts` job fails locally under `act` or via `make gen && git diff --exit-code` exiting 1.
+
+- [ ] **Step 6: Commit** — `feat(contracts): JSON Schema contracts with Go/Rust codegen and drift check`
+
+---
+
+### Task 2: Local stack — certificates, Mosquitto, TimescaleDB
+
+**Files:**
+- Create: `deploy/certs/make-certs.sh`, `deploy/mosquitto/mosquitto.conf`, `deploy/mosquitto/acl`, `deploy/timescale/init.sql`, `deploy/docker-compose.yml`
+- Test: `e2e/stack_test.go` (build tag `e2e`)
+
+**Interfaces:**
+- Produces: broker at `mqtts://localhost:8883`; client certs `deploy/certs/out/{gw1,historian,tester}.{crt,key}` plus `ca.crt`, CN = client name, used as the MQTT username. Database `uns` at `postgres://uns:uns@localhost:5432/uns`.
+- Produces tables: `topics(id SERIAL PK, topic TEXT UNIQUE NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('raw','uns','meta')))` and hypertable `samples(time TIMESTAMPTZ NOT NULL, topic_id INT NOT NULL REFERENCES topics(id), num DOUBLE PRECISION, txt TEXT, quality SMALLINT NOT NULL, seq BIGINT NOT NULL DEFAULT -1, received_at TIMESTAMPTZ NOT NULL DEFAULT now())`, unique index `samples_dedup (topic_id, time, seq)`. Quality codes: good 0, stale 1, bad 2.
+
+- [ ] **Step 1: Write the stack tests**
+
+  `TestGatewayCertCanWriteRawOnly`: as `gw1`, publishing to `raw/gw1/x/y` succeeds; publishing to `demo/lab/x/state/y` and to `raw/gw2/x/y` is denied (MQTT 5 PUBACK reason code ≥ 0x80). `TestTesterCannotConnectWithoutCert`: TLS connection without a client cert fails. `TestRetainedSurvivesRestart`: publish a retained message, `docker compose restart mosquitto`, a new subscriber receives it. `TestSchemaExists`: `samples` is a hypertable with a compression policy of 7 days and a retention policy of 90 days.
+
+- [ ] **Step 2: Run and verify they fail** (`make e2e RUN=Stack`): no stack yet.
+
+- [ ] **Step 3: Write the certificates script, broker config, ACL, init.sql and compose file**
+
+  `mosquitto.conf` must contain: `persistence true`, `listener 8883`, `require_certificate true`, `use_identity_as_username true`, `allow_anonymous false`, `acl_file`, `persistent_client_expiration 7d`, `max_queued_messages 5000000` (one hour at 1,000 msg/s for a disconnected historian, with headroom), `autosave_interval 30`.
+  ACL: `gw1` writes `raw/gw1/#` and `_meta/gw1/#`, reads `config/gw1/desired`, writes `config/gw1/reported`; `historian` reads `#` and writes `_meta/historian/#`; `tester` read/write `#`.
+  `init.sql`: tables above, `create_hypertable('samples','time', chunk_time_interval => INTERVAL '1 day')`, compression segmented by `topic_id`, compression policy 7 days, retention policy 90 days. Pin the image tags (`eclipse-mosquitto:2.x`, current `timescale/timescaledb` 2.x pg16) in the compose file.
+
+- [ ] **Step 4: Run and verify they pass** (`make certs && make e2e RUN=Stack`)
+
+- [ ] **Step 5: Commit** — `feat(deploy): mosquitto with TLS/ACL/persistence, timescale schema, compose stack`
+
+---
+
+### Task 3: Scripted OPC UA test server
+
+**Files:**
+- Create: `engine/crates/opcua-testserver/src/{main.rs,scenario.rs,server.rs}`, `testdata/scenarios/{basic,pulses,odd-node-ids,load-1000}.json`
+- Test: `engine/crates/opcua-testserver/tests/scenarios.rs`
+
+**Interfaces:**
+- Produces CLI: `opcua-testserver --scenario <path> --port 4840 --security none|basic256sha256 --user <name>:<password> --stats-port 9103`.
+- Produces `GET :9103/stats` → `{"changes": <total value changes applied since start>}`, used by drills to know how many rows to expect.
+- Scenario JSON: `{ "tags": [ { "node_id": "ns=2;s=...", "type": "Boolean|Int32|Double|String|...", "script": [ {"at_ms": 0, "value": false}, ... ], "repeat_ms": 2000 } ], "generators": [ { "prefix": "ns=2;s=Load.Tag", "count": 1000, "type": "Double", "rate_hz": 1 } ] }`. `script` values are set at `at_ms` from start, then repeat every `repeat_ms` if given. A generator creates `count` tags named `<prefix>0001…` that change at `rate_hz` each.
+- `pulses.json`: `ns=2;s=Reject.Cylinder` goes `true` at 1000 ms and `false` at 1020 ms (a 20 ms pulse), repeating every 2000 ms.
+- `odd-node-ids.json`: node IDs `ns=3;s="DB_Main"."Station/1"`, `ns=3;s=a+b`, `ns=3;s=hash#tag`, `ns=3;s=space tag`, `ns=3;s=ünïcode`.
+
+- [ ] **Step 1: Write the tests**
+
+  `scripted_values_follow_schedule`: using async-opcua-client against `basic.json`, reading a Boolean tag at 500 ms returns `false` and at 1500 ms returns `true`. `generator_creates_count_tags`: browsing `load-1000.json` finds exactly 1000 nodes with the prefix. `rejects_wrong_password`: Basic256Sha256 with a bad password fails to activate a session. `odd_node_ids_are_readable`: every node in `odd-node-ids.json` reads. `stats_counts_changes`: with `load-1000.json` at 1 Hz, `changes` after 3 s is between 2,000 and 4,000.
+
+- [ ] **Step 2: Run and verify they fail** (`cargo test -p opcua-testserver`)
+
+- [ ] **Step 3: Implement `Scenario::load(path) -> Result<Scenario>` and `run(scenario, ServerOptions) -> Result<()>`** on async-opcua-server. A tokio interval task applies scripted and generated values to the address space.
+
+- [ ] **Step 4: Run and verify they pass**
+
+- [ ] **Step 5: Add `testserver` service to `deploy/docker-compose.yml`** (scenario chosen by env var `SCENARIO`, default `basic.json`) and commit — `feat(test): scripted OPC UA test server and scenarios`
+
+---
+
+### Task 4: Gateway bootstrap and config validation
+
+**Files:**
+- Create: `gateway/internal/bootstrap/env.go`, `gateway/internal/config/config.go`
+- Test: `gateway/internal/bootstrap/env_test.go`, `gateway/internal/config/config_test.go`
+
+**Interfaces:**
+- Consumes: `contracts.GatewayConfig`, `contracts.Source`, `contracts.ConfigReported` (Task 1).
+- Produces:
+  - `type bootstrap.Settings struct { GatewayID, MQTTURL, CAFile, CertFile, KeyFile, DataDir, MetricsAddr string; AllowInsecure bool }`
+  - `func bootstrap.FromEnv() (Settings, error)` — reads `GW_ID`, `GW_MQTT_URL`, `GW_CA`, `GW_CERT`, `GW_KEY`, `GW_DATA_DIR`, `GW_METRICS_ADDR` (default `:9101`), `GW_ALLOW_INSECURE`.
+  - `func config.Parse(b []byte) (*contracts.GatewayConfig, error)` — schema validation plus generated-type decode.
+  - `func config.Validate(c *contracts.GatewayConfig, s bootstrap.Settings) error`
+  - `func config.LoadLastGood(dataDir string) (*contracts.GatewayConfig, error)` — returns `nil, nil` when none exists.
+  - `func config.SaveLastGood(dataDir string, c *contracts.GatewayConfig) error` — atomic write (temp file, fsync, rename) to `<dataDir>/config.last-good.json`.
+
+- [ ] **Step 1: Write the tests**
+
+  `TestFromEnvRequiresIdentity`: missing `GW_ID` → error naming `GW_ID`. `TestValidateRejectsForeignGatewayID`: config `gateway_id: "gw2"` with settings `gw1` → error. `TestValidateRejectsDuplicateSourceIDs`. `TestValidateRejectsInsecureUnlessAllowed`: `security_policy: None` → error unless `AllowInsecure`. `TestValidateRequiresPasswordEnvSet`: `password_env: "PLC1_PW"` unset → error. `TestSaveLastGoodIsAtomic`: a stale `config.last-good.json.tmp` left behind does not affect `LoadLastGood`; after save, load returns an equal config. `TestLoadLastGoodNoneReturnsNil`.
+
+- [ ] **Step 2: Run and verify they fail** (`go test ./internal/bootstrap/ ./internal/config/`)
+
+- [ ] **Step 3: Implement the functions above**
+
+- [ ] **Step 4: Run and verify they pass**
+
+- [ ] **Step 5: Commit** — `feat(gateway): env bootstrap, config validation, last-good cache`
+
+---
+
+### Task 5: Write-ahead buffer (bbolt)
+
+**Files:**
+- Create: `gateway/internal/buffer/buffer.go`
+- Test: `gateway/internal/buffer/buffer_test.go`
+
+**Interfaces:**
+- Produces:
+  - `type Item struct { SourceID, Topic string; Enqueued time.Time; Encode func(seq uint64) ([]byte, error) }`
+  - `type Message struct { Key uint64; Topic string; Payload []byte; Enqueued time.Time }` — `Enqueued` is the sample's gateway time, stored with the message so publish latency can be measured after a restart.
+  - `type Stats struct { Depth int; Bytes int64; Dropped uint64 }`
+  - `func Open(path string, maxBytes int64) (*Buffer, error)`
+  - `func (b *Buffer) Append(items []Item) error` — one bbolt transaction: assigns the next per-source `seq` (persisted, starts at 1), encodes, appends with an increasing `Key`, then drops oldest messages while `Bytes > maxBytes`.
+  - `func (b *Buffer) Peek(after uint64, n int) ([]Message, error)` — up to `n` messages with `Key > after`, in key order.
+  - `func (b *Buffer) Ack(keys []uint64) error`
+  - `func (b *Buffer) Stats() Stats`
+  - `func (b *Buffer) Close() error`
+
+- [ ] **Step 1: Write the tests**
+
+  `TestAppendAssignsSeqPerSource`: appending items for sources `a,a,b` gives seqs `1,2,1`. `TestPeekReturnsKeyOrder`. `TestAckRemoves`: acked keys no longer peek; `Depth` decreases. `TestSeqSurvivesReopen`: append 3 for `a`, close, reopen, append 1 → seq 4. `TestUnackedSurviveReopen`: append 5, ack 2, reopen → 3 remain, in order. `TestCapDropsOldestAndCounts`: `maxBytes` fits about 10 messages; append 15 → the oldest 5 are gone, `Stats().Dropped == 5`, newest present. `BenchmarkAppend1000`: appending 1,000 items in one call must exceed 12,000 items/s on CI hardware (`b.ReportMetric`, asserted in `TestAppendThroughput`).
+
+- [ ] **Step 2: Run and verify they fail** (`go test ./internal/buffer/`)
+
+- [ ] **Step 3: Implement**
+
+  Buckets: `q` (key = big-endian uint64 → value = 8-byte `Enqueued` Unix nanos + uvarint topic length + topic + payload), `seq` (source id → big-endian uint64), `meta` (`bytes`, `dropped`, `next_key`). Open with `NoSync: false`, so every `Append` is durable before it returns.
+
+- [ ] **Step 4: Run and verify they pass**
+
+- [ ] **Step 5: Commit** — `feat(gateway): bbolt write-ahead buffer with persisted per-source seq and cap`
+
+---
+
+### Task 6: OPC UA source and raw encoding
+
+**Files:**
+- Create: `gateway/internal/source/source.go`, `gateway/internal/raw/raw.go`
+- Test: `gateway/internal/raw/raw_test.go`, `gateway/internal/source/source_test.go` (needs the test server; build tag `integration`)
+
+**Interfaces:**
+- Consumes: `contracts.Source`, `contracts.RawEnvelope` (Task 1); test server (Task 3).
+- Produces:
+  - `type source.Sample struct { SourceID, NodeID, DataType string; Value any; Status ua.StatusCode; SourceTime time.Time; GatewayTime time.Time }`
+  - `type source.StateFunc func(sourceID string, connected bool, at time.Time)`
+  - `func source.Run(ctx context.Context, cfg contracts.Source, allowInsecure bool, out chan<- Sample, state StateFunc) error` — connect, subscribe every tag with `sampling_interval_ms` and `queue_size` (`DiscardOldest: false`), reconnect with exponential backoff (1 s to 30 s) and re-subscribe; returns only when `ctx` is done.
+  - `func raw.EncodeNodeID(nodeID string) string` / `func raw.DecodeNodeID(s string) (string, error)` — percent-encode `%`, `/`, `+`, `#` and bytes < 0x20; reversible.
+  - `func raw.Topic(gatewayID, sourceID, nodeID string) string` → `raw/<gw>/<source>/<EncodeNodeID(node)>`
+  - `func raw.Envelope(s source.Sample, seq uint64) ([]byte, error)` — OPC UA Good → `good`, Uncertain or Bad → `bad`; `ts` = SourceTime, or GatewayTime when SourceTime is zero; DateTime values → RFC 3339 string; unsupported variants (arrays, structures, ByteString) → `value: null`, `quality: "bad"`.
+
+- [ ] **Step 1: Write the tests**
+
+  `TestTopicEncodesReservedCharacters`: for each node ID in `odd-node-ids.json`, the topic contains no `+`, `#` or extra `/` levels (exactly 4 levels), and `DecodeNodeID` returns the original. `TestEnvelopeQualityMapping`. `TestEnvelopeFallsBackToGatewayTime`. `TestEnvelopeUnsupportedTypeIsBad`. `TestEnvelopeValidatesAgainstSchema`: every produced envelope validates against `raw-envelope.schema.json`.
+  Integration: `TestSubscribeReceivesScriptedChanges` (basic.json). `TestShortPulseNotMissed` (pulses.json, `sampling_interval_ms: 0`, `queue_size: 100`): over 10 s, both the `true` and `false` transitions arrive for all 5 pulses. `TestReconnectAfterServerRestart`: stop the test server container, `state` reports `connected=false`; start it, `state` reports `connected=true` within 35 s and samples flow again. `TestSecureSessionWithUser`: Basic256Sha256 + SignAndEncrypt + user succeeds; a wrong password fails without crashing.
+
+- [ ] **Step 2: Run and verify they fail** (`go test ./internal/raw/ && go test -tags integration ./internal/source/`)
+
+- [ ] **Step 3: Implement the functions above** with gopcua (pin the current release in `go.mod`). Do not import or call any gopcua write, call or node-management method; add `TestNoWriteCalls`, which greps `gateway/` for `\.Write\(|\.Call\(|AddNodes|DeleteNodes` on gopcua types and fails on a match.
+
+- [ ] **Step 4: Run and verify they pass**
+
+- [ ] **Step 5: Commit** — `feat(gateway): OPC UA subscriber with reconnect, reversible raw topic encoding`
+
+---
+
+### Task 7: Publisher, health and metrics
+
+**Files:**
+- Create: `gateway/internal/publish/publish.go`, `gateway/internal/health/health.go`, `gateway/cmd/gateway/main.go`
+- Test: `gateway/internal/publish/publish_test.go`, `gateway/internal/health/health_test.go` (integration tests use the compose broker; build tag `integration`)
+
+**Interfaces:**
+- Consumes: `buffer.Buffer` (Task 5); `source.Run`, `raw.Topic`, `raw.Envelope` (Task 6); `bootstrap.Settings` (Task 4).
+- Produces:
+  - `type health.Metrics struct` with methods `ObserveLatency(d time.Duration)`, `IncPublished(n int)`, `SetBuffer(buffer.Stats)`, `ObserveSkew(d time.Duration)`, `Snapshot() contracts.Metrics`, and `Handler() http.Handler` (Prometheus text). Metric names: `published_total`, `publish_latency_p95_ms`, `buffer_depth`, `buffer_bytes`, `buffer_dropped_total`, `clock_skew_ms_max`. The p95 is computed over the last 10 s with hdrhistogram-go.
+  - `type health.Publisher interface { Publish(ctx context.Context, topic string, payload []byte, retain bool) error }` (QoS 1; implemented over autopaho in `main.go`)
+  - `type health.SourceState struct { Connected bool; Since time.Time }`
+  - Health messages carry `clock_skew_ms` = `clock_skew_ms_max` over the last 10 s, where skew = |GatewayTime − SourceTime| per sample.
+  - `func health.Will(gatewayID string) (topic string, payload []byte)` — `_meta/<gw>/health`, `{"status":"offline",...}`, retained, QoS 1.
+  - `func health.Run(ctx, pub Publisher, gatewayID string, m *Metrics, sources func() map[string]SourceState) error` — publishes health (retained) on start, on every source state change, and every 10 s; publishes `_meta/<gw>/metrics` (not retained) every 10 s.
+  - `func publish.Run(ctx context.Context, cm *autopaho.ConnectionManager, b *buffer.Buffer, m *health.Metrics, inflight int) error` — publishes buffer messages in key order, retained, QoS 1, with up to `inflight` (default 500) unacknowledged; acks buffer keys only after PUBACK; on disconnect, resumes from the oldest unacked key.
+  - Latency = from `Message.Enqueued` to PUBACK.
+
+- [ ] **Step 1: Write the tests**
+
+  Unit: `TestWillPayloadIsOfflineHealth` (validates against `health.schema.json`). `TestSnapshotValidatesAgainstMetricsSchema`. `TestP95OverWindow`: 100 observations 1–100 ms → p95 = 95 ± 1 ms.
+  Integration: `TestPublishesInOrder`: append 10,000 messages, a `tester` subscriber receives all in key order. `TestAcksOnlyAfterPuback`: block the broker with Toxiproxy `timeout`, buffer depth stays > 0; remove the toxic, depth reaches 0. `TestReplayRate`: with the broker stopped, append 60,000 messages; start the broker; depth reaches 0 in ≤ 5 s (≥ 12,000 msg/s). `TestWillFiresOnKill`: SIGKILL the gateway process; a subscriber sees `offline` on `_meta/gw1/health`. `TestMetricsEndpoint`: `GET :9101/metrics` returns `published_total`.
+
+- [ ] **Step 2: Run and verify they fail**
+
+- [ ] **Step 3: Implement**, plus `main.go` wiring: bootstrap → open buffer at `<DataDir>/buffer.db` (max 2 GiB by default, `GW_BUFFER_MAX_BYTES`) → connect autopaho (TLS client cert, will, CleanStart true) → start health, publish and, per source in the active config, `source.Run`. Samples go to `buffer.Append` in batches of up to 500 or every 50 ms. SIGTERM: stop sources, flush pending appends, wait up to 5 s for inflight PUBACKs, close.
+
+- [ ] **Step 4: Run and verify they pass**
+
+- [ ] **Step 5: Commit** — `feat(gateway): ordered QoS1 publisher, health with last-will, metrics topic and endpoint`
+
+---
+
+### Task 8: Gateway applies desired config
+
+**Files:**
+- Modify: `gateway/internal/config/config.go`, `gateway/cmd/gateway/main.go`
+- Test: `gateway/internal/config/apply_test.go`, `gateway/cmd/gateway/apply_integration_test.go` (tag `integration`)
+
+**Interfaces:**
+- Consumes: `config.Parse`, `config.Validate`, `config.SaveLastGood` (Task 4).
+- Produces: `func config.HandleDesired(payload []byte, current *contracts.GatewayConfig, s bootstrap.Settings, apply func(*contracts.GatewayConfig) error) (next *contracts.GatewayConfig, report contracts.ConfigReported)`.
+  - Parse or validate failure → `status: rejected`, `error` set, `next == current`.
+  - `revision` ≤ current revision → ignored, no report (a retained desired message re-delivered on reconnect).
+  - `apply` error → `status: failed`, previous sources restarted, `next == current`.
+  - Success → `status: applied`, last-good saved, `next` = new config.
+- `main.go`: subscribe `config/<gw>/desired`; publish each report retained to `config/<gw>/reported`; on start, run from `LoadLastGood` if present, else idle with health `online` and no sources until a desired config arrives. Health carries `config_revision`.
+
+- [ ] **Step 1: Write the tests**
+
+  Unit: `TestRejectsInvalidKeepsCurrent`. `TestIgnoresOldRevision`. `TestFailedApplyKeepsCurrent`. `TestAppliedSavesLastGood`. Each report validates against `config-reported.schema.json`.
+  Integration: `TestDeployThenRestartUsesLastGood`: publish desired rev 1 → `reported` shows `applied`, raw data flows; restart the gateway with the broker unreachable → raw data is buffered from the last-good config. `TestBadRevisionKeepsDataFlowing`: publish rev 2 with an unreachable endpoint → `reported: failed`, rev 1 data keeps flowing.
+
+- [ ] **Step 2: Run and verify they fail**
+
+- [ ] **Step 3: Implement `HandleDesired` and the wiring**
+
+- [ ] **Step 4: Run and verify they pass**
+
+- [ ] **Step 5: Commit** — `feat(gateway): versioned desired/reported config with last-good fallback`
+
+---
+
+### Task 9: Historian sink
+
+**Files:**
+- Create: `engine/crates/historian/src/{lib.rs,classify.rs,decode.rs,batch.rs,store.rs,main.rs}`
+- Test: `engine/crates/historian/tests/{decode.rs,store.rs}` (store tests need the compose database)
+
+**Interfaces:**
+- Consumes: `contracts::{RawEnvelope, UnsEnvelope, Health, Metrics}` (Task 1); tables (Task 2).
+- Produces:
+  - `enum TopicKind { Raw, Uns, MetaHealth, MetaMetrics, Ignore }`; `fn classify(topic: &str) -> TopicKind` — `raw/…` Raw; `_meta/<svc>/health` MetaHealth; `_meta/<svc>/metrics` MetaMetrics; `config/…` Ignore; anything else Uns.
+  - `struct Row { topic: String, kind: &'static str, time: DateTime<Utc>, num: Option<f64>, txt: Option<String>, quality: i16, seq: i64 }`
+  - `fn decode(topic: &str, payload: &[u8]) -> Result<Vec<Row>, DecodeError>` — booleans → `num` 1/0; numbers → `num`; strings → `txt`; null → both None; raw uses `seq`, others `-1`; health → one row, `txt` = status; metrics → one row per entry, topic `_meta/<svc>/metrics/<name>`.
+  - `struct Batcher { max_rows: usize /* 5000 */, max_wait: Duration /* 500 ms */ }`
+  - `async fn flush(client: &mut tokio_postgres::Client, topics: &mut TopicCache, rows: &[Row]) -> Result<FlushStats, StoreError>` — one transaction: upsert unknown topics into `topics`, binary COPY into a temp table `samples_in`, `INSERT INTO samples SELECT … FROM samples_in ON CONFLICT DO NOTHING`; `FlushStats { attempted, inserted }`.
+  - Binary: rumqttc v5 client id `historian`, `clean_start = false`, session expiry 604800 s, `manual_acks = true`, subscribe `#` at QoS 1. MQTT acks are sent only after `flush` commits. A decode error is logged, counted (`decode_errors_total`) and acked, so a poison message never blocks the queue. Publishes `_meta/historian/health` and `_meta/historian/metrics` (`rows_inserted_total`, `duplicates_dropped_total`, `flush_ms_p95`, `decode_errors_total`) and serves `/metrics` on `:9102`.
+
+- [ ] **Step 1: Write the tests**
+
+  Decode: `raw_bool_becomes_num` (true → 1.0, seq kept). `uns_string_becomes_txt` (seq −1). `metrics_expand_per_value` (3 entries → 3 rows with suffixed topics). `malformed_json_is_decode_error`. `schema_invalid_raw_is_decode_error` (quality `uncertain`).
+  Store: `same_message_twice_stores_once` (first flush `inserted == 1`, second flush of the same row `inserted == 0`). `topic_cache_reuses_ids` (two flushes, one `topics` row). `out_of_order_times_all_stored`. `flush_5000_rows_under_500ms` (local compose DB; asserted, guards the 12,000 msg/s replay path).
+
+- [ ] **Step 2: Run and verify they fail** (`cargo test -p historian`)
+
+- [ ] **Step 3: Implement the functions above and `main.rs`**
+
+- [ ] **Step 4: Run and verify they pass**
+
+- [ ] **Step 5: Add `historian` to the compose file and commit** — `feat(historian): idempotent batched COPY sink with ack-after-commit`
+
+---
+
+### Task 10: End-to-end drills and load tests
+
+**Files:**
+- Create: `e2e/pipeline_test.go`, `e2e/drills_test.go`, `e2e/load_test.go`, `e2e/helpers.go`; Toxiproxy between gateway and broker in `deploy/docker-compose.yml`
+- Modify: `Makefile` (`e2e` target with `RUN` filter), `.github/workflows/ci.yml` (e2e job)
+
+**Interfaces:**
+- Consumes: the whole stack (Tasks 2–9).
+- Produces helpers: `func deployConfig(t, rev int, scenario string)` (publishes desired as `tester`), `func rowCount(t, topicPrefix string) int`, `func duplicateCount(t) int` (raw rows minus distinct `(topic_id, seq)` among raw rows), `func generatedCount(t) int` (from the test server's stats endpoint), `func waitDepthZero(t, timeout)` (reads `_meta/gw1/metrics`).
+
+- [ ] **Step 1: Write the tests**
+
+  `TestEndToEndBasic`: deploy `basic.json`; within 10 s every scripted tag has rows in `samples` whose values match the script. `TestBrokerOutageLosesNothing`: run `load-1000.json` for 30 s, stop Mosquitto for 60 s, start it; after `waitDepthZero`, the raw row count equals `generatedCount`, duplicates = 0. `TestNetworkCutLosesNothing`: same with Toxiproxy cutting gateway→broker for 60 s. `TestHistorianOutageLosesNothing`: stop the historian for 60 s under load; after restart, all rows present, duplicates = 0. `TestGatewayKillResumes`: SIGKILL the gateway mid-load, restart; no gaps per source (`seq` contiguous across the kill), duplicates = 0. `TestSustained1000PerSecond` (CI runs 2 min, nightly 10 min): `publish_latency_p95_ms` < 1000 in every metrics message; buffer depth stays under 2,000. `TestCatchUpRate`: covered by Task 7 `TestReplayRate`, re-run here end to end with 60 s of backlog: drained in ≤ 5 s.
+
+- [ ] **Step 2: Run and verify they fail or are incomplete** (`make e2e`)
+
+- [ ] **Step 3: Fix any defects the drills expose in Tasks 5–9**, keeping each fix in the owning package with a unit test that reproduces it.
+
+- [ ] **Step 4: Run and verify all pass** (`make e2e`), then run `TestSustained1000PerSecond` for 10 minutes locally.
+
+- [ ] **Step 5: Commit** — `test(e2e): outage, network-cut, kill drills and 1000 msg/s load test`
+
+---
+
+## Done when
+
+- `make gen && git diff --exit-code`, `make test` and `make e2e` all pass in CI.
+- The 10-minute sustained load test passes locally, and the 1-hour broker outage drill has been run once manually (`E2E_OUTAGE=3600s make e2e RUN=BrokerOutage`) with zero loss and zero duplicates.
+- Pointing the gateway at your existing OPC UA simulator through a desired config shows its tags in `samples`.
