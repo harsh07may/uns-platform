@@ -1,10 +1,31 @@
 # UNS Platform MVP – Design
 
-Nov 26, 2026 · @Harsh
+Nov 26, 2026 · @Harsh · reconciled with the product blueprint 2026-11-30
+
+> **Status: current for Phase 0, and no longer the only document.** This is the original MVP design.
+> It remains the authority on the demo, the rig, the partner constraints and the Phase 0 build. It is
+> no longer the authority on product strategy, the namespace convention, the domain model or the
+> stack — those moved into the blueprint under `docs/`, which this document now points to.
+>
+> Sections amended on 2026-11-30 to remove contradictions with the blueprint: **Architecture** (the
+> diagram, lost in export, is restored as text), **Topics and payloads** (new convention and
+> envelope, per ADR-0003/0004/0007), **Stack** (per ADR-0010/0011), and cross-references added
+> throughout. The reasoning in every other section is the original author's and is unchanged.
+>
+> Start at [`docs/README.md`](../README.md) for the full document map, or
+> [`docs/research/gap-analysis.md`](../research/gap-analysis.md) for what this review changed and why.
 
 ## Intent
 
 We are building a sellable industrial data platform: connect to plant equipment, model raw signals into a Unified Namespace (UNS), and serve clean, contextualised data to any consumer. The long-term goal is a product in the space of Litmus, HighByte and MaestroHub.
+
+> **Superseded for strategy.** Product vision, positioning, the three defended differentiators,
+> target users, use cases and the product boundary are now in
+> [`docs/product/`](../product/vision-and-positioning.md). The naming of Litmus, HighByte and
+> MaestroHub as reference points is confirmed by the market research — all three are "pureplay
+> industrial DataOps" vendors — but the category's baseline is already met by seven or more funded
+> competitors, so the blueprint defines a sharper position than "a product in that space". See
+> [`docs/product/competitive-landscape.md`](../product/competitive-landscape.md).
 
 The MVP's job is to prove the core of that product in a live demo. It runs on a partner's tabletop mini factory (two-piece block assembly, conveyor, handling arm, rejection cylinders, pneumatics, sorting chutes, storage rack) and on our OPC UA simulator. It must survive running on real equipment, not only on stage.
 
@@ -36,6 +57,10 @@ The MVP's job is to prove the core of that product in a live demo. It runs on a 
 
 Each target is pass/fail and gets a load test. The MVP column is Claude's proposal for the rig; product numbers wait on a real site size (open question).
 
+The full target set, including the derivation chain from the site-size assumption to the concrete
+implementation constants, is now in
+[`docs/requirements/non-functional-requirements.md`](../requirements/non-functional-requirements.md) §1.
+
 | Target | MVP (rig), proposed | Product baseline |
 | --- | --- | --- |
 | Tag changes per second, one gateway | 1,000 sustained | To set |
@@ -66,6 +91,8 @@ Firmware V2.1 limits the OPC UA server to reading and subscribing to tags: no me
 ## Approaches
 
 We chose **B: build our own core, use open-source for the rest**, with Mosquitto as the broker.
+This choice is confirmed by the market research, for sharper reasons than were available at the
+time — see [ADR-0001](../decisions/adr-0001-contract-governed-uns-on-commodity-infrastructure.md).
 
 | Approach | What it is | Trade-off | Verdict |
 | --- | --- | --- | --- |
@@ -77,9 +104,33 @@ Mosquitto over EMQX: lighter and simpler for one site. It has no clustering, rul
 
 ## Architecture
 
-&#91;embedded content: MVP architecture · sources, gateway, broker, modelling, consumers\]
+The original diagram here was embedded content and did not survive export. Restored as text so it
+diffs and cannot be lost again:
+
+```
+  PLC NETWORK                │  PLATFORM NETWORK
+                             │
+  ┌─────────┐                │   ┌───────────┐      ┌──────────────────┐
+  │ PLC 1   │──┐             │   │           │      │ SITE PLATFORM    │
+  ├─────────┤  │  OPC UA     │   │  MQTT     │◀────▶│  modelling       │
+  │ PLC 2   │──┼─▶┌────────┐ │   │  BROKER   │      │  contracts       │
+  ├─────────┤  │  │ EDGE   │ │   │ Mosquitto │      │  control API     │
+  │ Simulator│─┘  │GATEWAY │─┼──▶│           │      │  UI              │
+  └─────────┘     │ outbox │ │   └───────────┘      └────────┬─────────┘
+                  └────────┘ │         ▲                     │
+                             │         │                     ▼
+   read-only, outbound only ─┤         │            ┌──────────────────┐
+                             │         └────────────│ HISTORIAN SINK   │
+                             │                      │ → TimescaleDB    │
+                             │                      └────────┬─────────┘
+                             │                               ▼
+                             │                   Grafana · webhooks · apps
+```
 
 The gateway is the only part on the PLC network. Consumers read the UNS tree only, never raw tags.
+The full component architecture, with every component's purpose, necessity, core-versus-integrate
+decision and dependencies, is in
+[`docs/architecture/reference-architecture.md`](../architecture/reference-architecture.md).
 
 ## Components
 
@@ -89,7 +140,7 @@ The gateway is the only part on the PLC network. Consumers read the UNS tree onl
 - Browses the address space and reports it to the control API, so tags are picked in the UI, not typed.
 - Subscribes to monitored items with a queue size per item, so changes between notifications are not dropped.
 - Counts parts from signal edges, since the PLC keeps no counters. Uses the fastest sampling the PLC allows with a per-item queue, and prefers signals that stay on while a part passes (presence sensors) over short cylinder pulses. Asking the partner to add counters in the PLC stays the more reliable fix.
-- Publishes each change to `raw/` at QoS 1 with value, quality, source timestamp and a per-source sequence number.
+- Publishes each change to `raw/v1/` at QoS 1 with value, quality, source timestamp and a per-source sequence number.
 - Buffers to local disk when the broker is unreachable and replays in order on reconnect.
 - Registers an MQTT last-will message, so a lost gateway shows at once.
 - Receives its configuration from the control API (see Configuration management) and keeps the last good one locally. No hand-edited files.
@@ -99,23 +150,34 @@ The gateway is the only part on the PLC network. Consumers read the UNS tree onl
 
 **3. Modelling service (ours)**: turns raw tags into the UNS.
 
-- Holds the asset model (ISA-95 levels; types such as Station, Conveyor, Magazine, Chute, Rack) in Postgres, authored in the mapping editor.
+- Holds the asset model in Postgres, authored in the mapping editor. **The model is now specified
+  properly**: a type system with attributes carrying units and engineering ranges, single
+  inheritance, event and KPI definitions, and typed relationships. The original one-line sketch
+  (ISA-95 levels; types such as Station, Conveyor, Magazine, Chute, Rack) could not have defeated
+  this document's own anti-goal of per-rig hard-coded models. See
+  [`docs/architecture/domain-model.md`](../architecture/domain-model.md), which includes the rig
+  modelled with no rig-specific code.
 - Maps raw tags to asset attributes, with transforms: scaling, units, enum-to-text, bit-to-state.
 - Processes by event time (the source timestamp): late, buffered data lands in its correct window, and that window's KPIs are recomputed.
 - Drops a state update older than the retained value already published, so a replay never overwrites newer state.
-- Marks attributes `stale` when their gateway's last-will fires or a source disconnects, and `good` again on recovery.
+- Sets the `stale` flag on attributes when their gateway's last-will fires or a source disconnects, and clears it on recovery. Staleness no longer overwrites `quality` — see Topics and payloads.
 - Persists KPI window state (shift counts, OEE window), so a restart resumes instead of resetting.
 - Publishes state (retained), events (not retained) and KPIs (retained) into the UNS tree.
 
 **4. Storage and consumers**
 
-- Historian sink stores both `raw/` and the UNS tree. Raw history lets a corrected model be re-run over past data.
+- Historian sink stores both `raw/v1/` and the `uns/v1/` tree. Raw history lets a corrected model be re-run over past data.
 - Writes are idempotent: the key is source + source timestamp + sequence number, so QoS 1 duplicates and replays are stored once.
 - Table design: one narrow hypertable (time, topic id, numeric value, text value, quality) plus a topic dictionary; compression and retention policies; continuous aggregates for KPIs.
 - Grafana on TimescaleDB for the demo dashboards.
 - Webhook and REST read API, both authenticated (API keys for the MVP); webhooks signed and retried with backoff.
 
 **5. Web UI (ours)**
+
+Screen-by-screen information architecture, interaction patterns, density and typography direction,
+and the workflows each surface must make fast, are now in
+[`docs/design/ux-principles.md`](../design/ux-principles.md). The mapping editor in particular is
+identified there as the surface that decides whether contracts feel like help or friction.
 
 - Live UNS tree browser.
 - Mapping editor: pick browsed tags, map them to asset attributes, set transforms and event rules, preview live values before publishing.
@@ -129,12 +191,22 @@ Postgres is the single source of truth for gateway configs, models and mappings.
 
 - Every change is a new immutable revision with author, time and diff. People edit drafts; gateways run published revisions.
 - Validation runs before publish: schema check, tags exist in the gateway's last browse, no topic collisions, rule syntax.
-- Deploy goes to `config/<gateway-id>/desired` (retained). The gateway validates, applies, and reports revision and status on `config/<gateway-id>/reported`.
+- Deploy goes to `sys/v1/config/<gateway-id>/desired` (retained). The gateway validates, applies, and reports revision and status on `sys/v1/config/<gateway-id>/reported`.
 - A failed apply keeps the previous config running and reports the error. Rollback is a redeploy of an earlier revision.
 - A model change that renames or removes topics lists the affected subscribers before publish, and clears retained messages on removed topics.
 - Any revision exports and imports as JSON, for backup and for moving between environments, not for authoring.
 
 ## Stack
+
+> **Amended.** The review recommends **Go for the gateway, modelling engine, historian sink and
+> control API, and TypeScript for the UI** — dropping Rust — because the stated throughput and
+> latency targets leave roughly three orders of magnitude of headroom, while two toolchains cost a
+> 2–3 engineer team real time from week one. The original reasoning is preserved in full as the
+> considered alternative in
+> [ADR-0010](../decisions/adr-0010-go-and-typescript.md), which also states the profiled trigger
+> that would justify revisiting it. **This reverses a decision in this document and needs sign-off
+> (OQ-4).** Deployment units are likewise consolidated from four services to two —
+> [ADR-0011](../decisions/adr-0011-two-deployment-units.md). The rows below are the original.
 
 Go where protocol maturity matters most, Rust where throughput matters most, TypeScript for the browser. Agents write the code, so we pick the best tool per area rather than one language for the team.
 
@@ -156,43 +228,72 @@ Message contracts (raw envelope, UNS envelope, config, health) are defined once 
 
 ## Topics and payloads
 
-Two namespaces: `raw/` is what the gateway saw, the UNS tree is what the modelling service means. Consumers subscribe only to the UNS tree.
+> **Amended.** The original convention had four top-level roots, one of them customer-defined, a
+> fixed five-level path that contradicts ISA-95's variable-depth hierarchy, and no version prefix on
+> either the convention or the contracts. All four are corrected below. Authority:
+> [`docs/architecture/namespace-and-contracts.md`](../architecture/namespace-and-contracts.md);
+> rationale: [ADR-0003](../decisions/adr-0003-topic-convention.md) and
+> [ADR-0004](../decisions/adr-0004-contracts-as-versioned-interfaces.md).
+
+Three reserved planes: `raw/v1` is what the gateway saw, `uns/v1` is what the modelling service
+means, `sys/v1` is how the platform itself is doing. Consumers subscribe only to `uns/v1`.
 
 ```
-raw/<gateway-id>/<source-id>/<node-id>          gateway output, one topic per tag
+raw/v1/<gateway-id>/<source-id>/<encoded-node-id>   gateway output, one topic per tag
 
-<enterprise>/<site>/<area>/<line>/<cell>/state/<attribute>   retained, current value
-<enterprise>/<site>/<area>/<line>/<cell>/events/<event>      not retained, one message per event
-<enterprise>/<site>/<area>/<line>/kpi/<kpi>                  retained, recomputed on change
+uns/v1/<location-path>/<class>/<contract>/<signal>
+   <location-path>  1..8 segments, validated against the site's namespace profile
+                    (ISA-95 default: enterprise/site/area/line/cell)
+   <class>          state (retained) | event (not retained) | kpi (retained)
+   <contract>       <asset_type>_v<major>, e.g. conveyor_v1
+   <signal>         attribute, event or KPI name
 
-config/<gateway-id>/desired       retained, written by the control API
-config/<gateway-id>/reported      retained, written by the gateway
-_meta/<service-id>/health         retained, service health and last-will
-_meta/<service-id>/metrics        not retained, every 10 s, stored by the historian
+sys/v1/config/<gateway-id>/desired    retained, written by the control API
+sys/v1/config/<gateway-id>/reported   retained, written by the gateway
+sys/v1/health/<service-id>            retained, service health and last-will
+sys/v1/metrics/<service-id>           not retained, every 10 s, stored by the historian
 
 Example (names are placeholders until the partner's tag list arrives):
-demo/lab/assembly/line1/magazine1/state/level
-demo/lab/assembly/line1/conveyor/state/running
-demo/lab/assembly/line1/sorter/events/part_sorted
-demo/lab/assembly/line1/reject/events/part_rejected
-demo/lab/assembly/line1/kpi/reject_rate
+uns/v1/demo/lab/assembly/line1/magazine1/state/magazine_v1/level
+uns/v1/demo/lab/assembly/line1/conveyor1/state/conveyor_v1/running
+uns/v1/demo/lab/assembly/line1/sorter1/event/sorter_v1/part_sorted
+uns/v1/demo/lab/assembly/line1/reject1/event/reject_station_v1/part_rejected
+uns/v1/demo/lab/assembly/line1/kpi/line_v1/reject_rate
 ```
 
 Every UNS message is JSON with the same envelope:
 
 ```json
-{ "value": 0.042, "unit": "ratio", "quality": "good", "ts": "2026-11-26T10:15:02.120Z", "source": "raw/gw1/plc1/ns=3;s=DB10.RejectCount", "model": "v3" }
+{
+  "value": 0.042, "unit": "ratio",
+  "quality": "good", "stale": false,
+  "ts": "2026-11-26T10:15:02.120Z",
+  "contract": "line@1.2.0", "model_rev": 47, "seq": 918244,
+  "source": ["raw/v1/gw1/plc1/ns%3D3%3Bs%3DDB10.RejectCount"]
+}
 ```
 
-Topic levels are lowercase with underscores. `source` gives lineage back to the raw tag, and `model` the model version that produced the message.
+Topic levels are lowercase with underscores. `source` gives lineage back to the raw tags —  an array,
+because a computed attribute has several — and `contract` plus `model_rev` identify exactly what
+produced the message, so any disputed value can be recomputed.
 
-`quality` is one of `good`, `stale` or `bad`. Raw messages also carry `seq`, a per-source sequence number used to drop duplicates. All publishing is QoS 1.
+**Amended from the original:** the global `"model": "v3"` is replaced by a per-contract semantic
+version, because one global version churned every topic whenever any type changed
+([ADR-0004](../decisions/adr-0004-contracts-as-versioned-interfaces.md)). A per-publisher `seq` is
+added to the UNS plane so deduplication is possible there too (open question OQ-3).
+
+`quality` is one of `good`, `uncertain`, `bad` or `good_no_data`, matching OPC UA and i3X; staleness
+is a separate boolean, because a retained good value from a disconnected source is of unknown
+currency rather than bad quality. The original `good | stale | bad` conflicted with both standards
+and discarded OPC UA's Uncertain —
+[ADR-0007](../decisions/adr-0007-quality-and-staleness.md). Raw messages carry `seq`, a per-source
+sequence number used to drop duplicates and to detect gaps. All publishing is QoS 1.
 
 ## Demo storyline
 
 The demo is about 10 minutes, with the rig running in auto mode throughout.
 
-1. **Connect.** Add the PLC in the UI, browse its tags, pick the ones we need. Data appears under `raw/` within a minute.
+1. **Connect.** Add the PLC in the UI, browse its tags, pick the ones we need. Data appears under `raw/v1/` within a minute.
 2. **Model.** Map raw tags to Station, Conveyor, Sorter and Reject assets. The UNS tree fills with named, meaningful values.
 3. **Watch it run.** Parts flow; counts by material (aluminium, black, white), rejects and cycle time update live in Grafana.
 4. **Cause and effect.** Lower the air pressure: rejects rise, and the dashboard shows both on one timeline. The rig has a pressure sensor; confirm its tag and units.
@@ -206,11 +307,11 @@ The gateway is the only thing that touches the PLC network, and it only reads.
 
 - **Network:** gateway on the PLC side (likely the X2 port's subnet, to confirm with the partner); everything else on a separate subnet. Connections go outbound from the gateway to the broker; nothing connects into the PLC network.
 - **OPC UA:** Basic256Sha256 Sign & Encrypt, a dedicated read-only user, certificates trusted explicitly on both sides, expiry monitored.
-- **MQTT:** TLS on 8883. Services use client certificates; browser users get short-lived tokens. Access rules: the gateway writes `raw/` and its own `config/.../reported`; the modelling service writes the UNS tree; the control API writes `config/.../desired`; everyone else reads only.
+- **MQTT:** TLS on 8883. Services use client certificates; browser users get short-lived tokens. Access rules: the gateway writes `raw/v1/<its id>/` and its own `sys/v1/config/.../reported`; the modelling service writes `uns/v1/`; the control API writes `sys/v1/config/.../desired`; everyone else reads only. From Plan 5 these rules are generated from RBAC grants rather than hand-written — [ADR-0008](../decisions/adr-0008-rbac-generates-broker-acls.md).
 - **API:** REST and webhook endpoints require API keys for the MVP; webhooks are signed.
 - **Time:** NTP on every host. Confirm the PLC's time sync before trusting source timestamps; the gateway flags clock skew between PLC and host.
 - **Deployment:** Docker Compose on one industrial PC or laptop for everything except the gateway, which runs as a single binary or container near the PLCs.
-- **Health and metrics:** each service publishes `_meta/<service-id>/health` for the UI, and a matching metrics topic every 10 s: message rates, buffer depth, latency percentiles, duplicates dropped. The historian stores them and Grafana charts them, so no extra monitoring server runs in the MVP. Each service also exposes a standard /metrics endpoint, so Prometheus can be added later without code changes.
+- **Health and metrics:** each service publishes `sys/v1/health/<service-id>` for the UI, and `sys/v1/metrics/<service-id>` every 10 s: message rates, buffer depth, latency percentiles, duplicates dropped. The historian stores them and Grafana charts them, so no extra monitoring server runs in the MVP. Each service also exposes a standard /metrics endpoint, so Prometheus can be added later without code changes.
 - **Logs:** structured JSON logs from every service, kept locally for the MVP.
 
 ## Testing
@@ -229,7 +330,11 @@ Agents write the code, so tests are the main quality control. Each item is a CI 
 
 Rough plan for 2–3 engineers, now 12–14 weeks: keeping the mapping editor and managed config adds about two weeks. Each phase ends with something we can show.
 
-1. **Weeks 1–2: Foundations.** Shared schemas and code generation, CI with the OPC UA test server, Mosquitto with TLS and persistence, gateway on the simulator publishing to `raw/`, historian sink with duplicate dropping.
+These five milestones are **Phase 0** of the product roadmap. What happens after the demo — governing
+the namespace, opening it through i3X and MCP, and scaling across sites — is in
+[`docs/roadmap.md`](../roadmap.md), with exit criteria per phase.
+
+1. **Weeks 1–2: Foundations.** Shared schemas and code generation, CI with the OPC UA test server, Mosquitto with TLS and persistence, gateway on the simulator publishing to `raw/v1/`, historian sink with duplicate dropping.
 2. **Weeks 3–4: Connect the rig.** Tag inventory and counters agreed with the partner, OPC UA security on both PLCs, buffering and failure drills on real data.
 3. **Weeks 5–7: Modelling engine.** Event-time processing, stale marking, persisted KPI state, events and KPIs in the UNS tree, load tests against the targets.
 4. **Weeks 8–11: Control API and UI.** Config revisions and deploy, mapping editor, tree browser, health view, webhook and REST API.
@@ -250,10 +355,22 @@ Rough plan for 2–3 engineers, now 12–14 weeks: keeping the mapping editor an
 
 **Open questions**
 
+Tracked, with owners and what each one blocks, in
+[`docs/product/scope-and-boundaries.md`](../product/scope-and-boundaries.md) §6 (OQ-1 to OQ-8). Three
+new ones were raised by the review: the language decision (OQ-4), UNS-plane deduplication (OQ-3) and
+whether read-only is permanent (OQ-6).
+
 - [ ] Partner: would they add part and reject counters in the PLC (a small change)? Also confirm the OPC UA runtime licence on both PLCs.
 - [ ] Partner: model and firmware of the second station's controller.
 - [ ] Air pressure sensor: present. Confirm its tag, units and normal operating range.
 - [ ] Ideal cycle time: measure it on the rig (best sustained cycle at normal speed) and set it as an OEE parameter in the mapping editor. Planned run time for the demo = the session length.
 - [ ] Product sizing for the performance targets: tags and lines at a typical target customer site.
 
-**Left to the builder**: internal service APIs, repo layout, test strategy, container images, exact Grafana panels, and naming within the topic conventions above.
+Of the calls listed above, those marked "not yet confirmed" are now recorded as decisions with
+rationale and rejected alternatives in [`docs/decisions/`](../decisions/README.md). Four were
+changed by the review: the topic convention (ADR-0003), contract and model versioning (ADR-0004),
+the quality enum (ADR-0007) and the language and service split (ADR-0010, ADR-0011). The rest are
+confirmed as they stand.
+
+**Left to the builder**: internal module APIs, repo layout, test strategy, container images, exact
+Grafana panels, and naming within the topic conventions above.
