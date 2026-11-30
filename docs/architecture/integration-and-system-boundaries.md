@@ -1,6 +1,6 @@
 # System Boundaries and Integration Points
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 
 Every place the platform meets something it does not own: the direction of the dependency, the

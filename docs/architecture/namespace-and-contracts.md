@@ -1,6 +1,6 @@
 # Namespace Design and Data Contracts
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 **Supersedes:** `docs/mvp/mvp-design.md` §Topics and payloads (fixes gaps I-1 to I-5, I-9)
 

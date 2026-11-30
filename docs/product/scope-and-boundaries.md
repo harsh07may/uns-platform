@@ -1,6 +1,6 @@
 # Product Scope and Boundaries
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 
 This document is the artefact to point at when someone asks for a feature. It defines what is in
@@ -127,8 +127,9 @@ Owner decisions that affect scope. Carried from the MVP design plus those raised
 | OQ-1 | Partner: will they add part and reject counters in the PLC? Confirm the OPC UA runtime licence on both PLCs. | Phase 0 counting accuracy | Harsh |
 | OQ-2 | Partner: second station's controller model and firmware; air-pressure tag, units and normal range; measured ideal cycle time. | Phase 0 demo content | Harsh |
 | OQ-3 | Does the "no duplicates" guarantee extend to the UNS plane, requiring a per-publisher sequence there? Or is it stated as raw-plane-only? | Contract schemas | Harsh |
-| OQ-4 | Accept the single-language recommendation (Go + TypeScript, dropping Rust)? Reverses a documented decision. | Phase 0 start | Harsh |
+| ~~OQ-4~~ | ~~Accept the single-language recommendation (Go + TypeScript, dropping Rust)?~~ **Closed 2026-11-30: accepted.** [ADR-0010](../decisions/adr-0010-go-and-typescript.md) applied throughout, including Plan 1. | — | — |
 | OQ-5 | Target customer site size in tags, lines and sites, to replace the five unset product performance baselines and the constants derived from them. | NFR sign-off | Harsh |
 | OQ-6 | Is read-only permanent or a Phase 4+ capability? | Positioning, ADR-0012 | Harsh |
 | OQ-7 | Commercial model: open core, source-available, or closed? Affects the value of the i3X/MCP bet and whether the connector SDK is a community play. | Phase 2 | Harsh |
 | OQ-8 | Do we commit to i3X **Full 1.0 Compliance** (including subscriptions with sequence-number sync) in Phase 2, or start at "1.0 Compatible" and close the gap in Phase 3? | Phase 2 scope, ADR-0005 | Harsh |
+| OQ-9 | The scripted OPC UA test server is Python + `asyncua` — a mature server, no compiled toolchain, and it ships in no artefact. Alternatives: keep it in Rust with `async-opcua-server` as one isolated CI-only crate, or move to `gopcua`'s server package once it stabilises. Low stakes; the scenario format, CLI and tests are identical either way. | Phase 0 Task 3 | Harsh |

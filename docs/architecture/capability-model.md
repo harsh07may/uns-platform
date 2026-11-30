@@ -1,6 +1,6 @@
 # Capability Model
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 
 This document walks the thirteen capability areas a modern industrial UNS platform might contain and

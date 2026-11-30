@@ -1,6 +1,6 @@
 # Observability and Operational Requirements
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 **Extends:** `docs/mvp/mvp-design.md` §Security and operations, which specifies service health and
 metrics correctly but has no data observability, no SLOs and no upgrade story (gap I-3.9)

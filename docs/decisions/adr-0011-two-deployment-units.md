@@ -1,6 +1,6 @@
 # ADR-0011: Two deployment units — edge gateway and site platform
 
-**Status:** Proposed, reverses prior decision
+**Status:** Accepted 2026-11-30 — signed off by the owner; reverses the four-service split in `../mvp/mvp-design.md` §Components
 **Date:** 2026-11-30
 
 ## Context

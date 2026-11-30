@@ -1,6 +1,6 @@
 # Reference Architecture
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 **Companions:** `capability-model.md` (core vs integrate per capability), `domain-model.md`,
 `namespace-and-contracts.md`, `deployment-architecture.md`, `security-and-governance.md`,

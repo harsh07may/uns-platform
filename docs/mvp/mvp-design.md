@@ -198,15 +198,17 @@ Postgres is the single source of truth for gateway configs, models and mappings.
 
 ## Stack
 
-> **Amended.** The review recommends **Go for the gateway, modelling engine, historian sink and
-> control API, and TypeScript for the UI** — dropping Rust — because the stated throughput and
-> latency targets leave roughly three orders of magnitude of headroom, while two toolchains cost a
-> 2–3 engineer team real time from week one. The original reasoning is preserved in full as the
-> considered alternative in
-> [ADR-0010](../decisions/adr-0010-go-and-typescript.md), which also states the profiled trigger
-> that would justify revisiting it. **This reverses a decision in this document and needs sign-off
-> (OQ-4).** Deployment units are likewise consolidated from four services to two —
-> [ADR-0011](../decisions/adr-0011-two-deployment-units.md). The rows below are the original.
+> **Superseded 2026-11-30.** The stack is now **Go for the gateway, modelling engine, historian
+> sink and control API, and TypeScript for the UI** — Rust is dropped — because the stated
+> throughput and latency targets leave roughly three orders of magnitude of headroom, while two
+> toolchains cost a 2–3 engineer team real time from week one. Accepted by the owner;
+> [ADR-0010](../decisions/adr-0010-go-and-typescript.md) records it, preserves the original
+> reasoning in full as the considered alternative, and states the profiled trigger that would
+> justify revisiting it. Deployment units are likewise consolidated from four services to two —
+> [ADR-0011](../decisions/adr-0011-two-deployment-units.md). **Everything in the rest of this
+> section — the table and the notes after it — is the original, superseded choice, kept for the
+> reasoning it carries.** The gateway row, the storage row, the broker row, the UI row and the
+> payload row all survive the change unaltered; only the Rust rows were replaced by Go.
 
 Go where protocol maturity matters most, Rust where throughput matters most, TypeScript for the browser. Agents write the code, so we pick the best tool per area rather than one language for the team.
 
@@ -319,7 +321,7 @@ The gateway is the only thing that touches the PLC network, and it only reads.
 Agents write the code, so tests are the main quality control. Each item is a CI gate unless marked.
 
 - **Contracts:** every service validates its messages against the shared JSON Schemas.
-- **OPC UA test server in CI** (async-opcua or open62541 sample server) with scripted tag changes, including pulses shorter than the sampling interval.
+- **OPC UA test server in CI** with scripted tag changes, including pulses shorter than the sampling interval. Now Python with `asyncua` — a test fixture that ships in no artefact (Plan 1 Task 3, OQ-9).
 - **Known-answer tests** for every KPI and event rule, from recorded input sequences.
 - **Failure drills:** kill the broker, cut the gateway's network (Toxiproxy), restart the modelling service mid-shift. Pass = no loss, no duplicates, no KPI reset.
 - **Load tests** against each performance target.
@@ -345,7 +347,7 @@ the namespace, opening it through i3X and MCP, and scaling across sites — is i
 **Calls made in this design (Claude's proposals, not yet confirmed)**
 
 - OPC UA only; Modbus deferred.
-- Go for the gateway, Rust for the modelling engine, historian sink and API, TypeScript for the UI (see Stack).
+- ~~Go for the gateway, Rust for the modelling engine, historian sink and API, TypeScript for the UI.~~ **Superseded:** Go for all services, TypeScript for the UI ([ADR-0010](../decisions/adr-0010-go-and-typescript.md)).
 - Plain JSON payloads on an ISA-95 tree, contracts in JSON Schema with generated types; Sparkplug B deferred. QoS 1 everywhere, with idempotent historian writes.
 - Postgres/TimescaleDB holds history plus models and gateway configs with full revision history; JSON export is for backup only.
 - Event rules as config, authored in the mapping editor: rising edge (the main source of counts on this rig), falling edge, threshold, counter delta (for PLCs that keep counters).
@@ -357,8 +359,9 @@ the namespace, opening it through i3X and MCP, and scaling across sites — is i
 
 Tracked, with owners and what each one blocks, in
 [`docs/product/scope-and-boundaries.md`](../product/scope-and-boundaries.md) §6 (OQ-1 to OQ-8). Three
-new ones were raised by the review: the language decision (OQ-4), UNS-plane deduplication (OQ-3) and
-whether read-only is permanent (OQ-6).
+new ones were raised by the review: UNS-plane deduplication (OQ-3), whether read-only is permanent
+(OQ-6) and the test-fixture language (OQ-9). The language decision (OQ-4) is closed — Go and
+TypeScript.
 
 - [ ] Partner: would they add part and reject counters in the PLC (a small change)? Also confirm the OPC UA runtime licence on both PLCs.
 - [ ] Partner: model and firmware of the second station's controller.

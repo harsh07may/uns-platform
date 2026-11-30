@@ -1,6 +1,6 @@
 # Core Domain Concepts and Data Model
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 **Replaces:** the single-sentence asset model in `docs/mvp/mvp-design.md` §Components 3 (gap I-3.3)
 

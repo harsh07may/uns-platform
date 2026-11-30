@@ -61,7 +61,7 @@ every claim traces back to the research.
 
 | Document | Contents |
 | --- | --- |
-| [`decisions/README.md`](decisions/README.md) | Index of twelve ADRs. Each states the decision, its context, the consequences accepted, and the alternatives rejected with reasons. Four reverse a decision in the original design and are marked as needing sign-off. |
+| [`decisions/README.md`](decisions/README.md) | Index of twelve ADRs, all accepted. Each states the decision, its context, the consequences accepted, and the alternatives rejected with reasons. Four reverse a decision in the original design and say so in their status line, so the reversal stays visible. |
 
 ## Roadmap and plans
 
@@ -85,7 +85,7 @@ every claim traces back to the research.
 | `C1`–`C6`, `D1`–`D9`, `P1`–`P10`, `I1`–`I5` | Components in `architecture/reference-architecture.md` §4. |
 | `B1`–`B18` | System boundaries in `architecture/integration-and-system-boundaries.md`. |
 | ADR-nnnn | An architectural decision record in `decisions/`. |
-| **Status: Proposed** | The design proceeds on this basis, but the owner has not signed it off. |
+| **Status: Accepted** | Signed off; the design proceeds on this basis. A document still marked **Proposed** has not been. |
 | *(proposed)* on a number | A target derived from an unconfirmed assumption — see OQ-5. |
 
 **Where our own reasoning is distinguished from established practice:** findings in the research

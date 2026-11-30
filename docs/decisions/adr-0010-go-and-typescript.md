@@ -1,6 +1,6 @@
 # ADR-0010: Go for services, TypeScript for the UI; drop Rust from the MVP
 
-**Status:** **Proposed, reverses prior decision** — requires owner sign-off (OQ-4)
+**Status:** **Accepted 2026-11-30** — signed off by the owner; reverses the stack decision in `../mvp/mvp-design.md` §Stack. OQ-4 closed.
 **Date:** 2026-11-30
 
 ## Context
@@ -59,18 +59,23 @@ hot path — not the whole platform — in Rust.
 - **Gained:** shared contract types and test utilities between the gateway and the platform, which
   the split stack explicitly could not have.
 - **Gained:** a larger hiring pool, and one language for on-call debugging.
-- **Consequence for Plan 1:** Tasks 1, 3, 9 and 10 change language. Task content, interfaces, test
-  names and pass criteria are preserved — the engineering design is good and is not what is being
-  revised.
+- **Consequence for Plan 1 (applied):** Tasks 1, 3 and 9 changed language and the repository
+  structure became one Go module with a shared `internal/contracts/`. Task content, interfaces, test
+  names and pass criteria are preserved — the engineering design is good and is not what was
+  revised. Task 10 was already Go.
 - **The scripted OPC UA test server** (Plan 1 Task 3) was the only non-engine reason for a Rust
-  toolchain. Keep it and its scenarios verbatim; re-implement against a Go OPC UA server or
-  `open62541`, or keep it as a single isolated CI-only Rust artefact. Low stakes either way.
+  toolchain, and is the one place this decision needed a judgement rather than a translation. It is
+  now Python with `asyncua`: a mature server implementation, no compiled toolchain, and it ships in
+  no artefact — a CI and development container only. `gopcua`'s server package is experimental, and
+  rejecting `async-opcua` for client immaturity while depending on an experimental Go server would be
+  inconsistent. Tracked as **OQ-9**; low stakes and reversible, since the scenario format, CLI and
+  tests are identical whichever language serves it.
 
 ## Alternatives
 
 | Alternative | Assessment |
 | --- | --- |
-| **Keep Go + Rust + TypeScript as originally designed** | The original reasoning, preserved: Rust gives no GC pauses and predictable latency on the hot path, and the engine is pure computation needing no immature protocol libraries. Both claims are true. They are rejected here not because they are wrong but because the requirement they serve does not exist at the stated performance targets, while their cost is paid immediately by a very small team. **If the owner rejects this ADR, no other decision in the blueprint changes** — only Plan 1's language and the toolchain count. |
+| **Keep Go + Rust + TypeScript as originally designed** | The original reasoning, preserved: Rust gives no GC pauses and predictable latency on the hot path, and the engine is pure computation needing no immature protocol libraries. Both claims are true. They were rejected not because they are wrong but because the requirement they serve does not exist at the stated performance targets, while their cost is paid immediately by a very small team. No other decision in the blueprint depended on this one — only Plan 1's language and the toolchain count. |
 | Rust everywhere including the gateway | The original design rejected this correctly: `async-opcua` is 0.x with a small user base, while `gopcua` is production-proven on the exact target PLC. That reasoning stands. |
 | Go everywhere including the UI | No. The UI is genuinely stateful and TypeScript with React is the conventional, well-staffed choice (`../design/ux-principles.md` §7). |
 | Keep Rust only for the historian sink | The sink is the least latency-sensitive component in the system — it batches. Keeping a whole toolchain for it would be the weakest version of this trade. |

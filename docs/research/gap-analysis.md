@@ -228,8 +228,11 @@ do not pay the integration cost, the team does.
 One module per concern inside two deployables (edge gateway, site platform). Revisit Rust only on
 profiled evidence — documented trigger: a single node failing to sustain 25,000 msg/s of modelling
 throughput, or p99 transform latency exceeding 50 ms at target load. See ADR-0010, which preserves
-the original reasoning as a considered alternative. **This reverses an existing decision and needs
-the owner's sign-off.**
+the original reasoning as a considered alternative.
+
+**Outcome: accepted by the owner on 2026-11-30 (OQ-4 closed).** Applied to Plan 1 — one Go module
+with a shared `internal/contracts/`, the historian sink in Go with `pgx` `CopyFrom`, and the OPC UA
+test fixture in Python with `asyncua` (OQ-9).
 
 ### 5.2 Four services before there is a product — **recommend consolidation**
 Gateway, modelling engine, historian sink, control API. The control API is already folded into the
@@ -314,7 +317,7 @@ Carried forward from the MVP design, plus new ones this review raises. Tracked i
 | OQ-1 | Partner: will they add part and reject counters in the PLC? Confirm the OPC UA runtime licence on both PLCs. | Carried from MVP design. Still open. |
 | OQ-2 | Partner: model and firmware of the second station's controller; air pressure tag, units and normal range; measured ideal cycle time. | Carried from MVP design. Still open. |
 | OQ-3 | Should the "no duplicates" guarantee extend to the UNS plane (requiring a per-publisher sequence there), or be stated as raw-plane-only? See I-10. | Plan 1 Task 9 schema. |
-| OQ-4 | **Do we accept the single-language recommendation in §5.1?** It reverses a documented decision. | Phase 0 start. |
+| ~~OQ-4~~ | ~~Do we accept the single-language recommendation in §5.1?~~ **Closed 2026-11-30: accepted.** |
 | OQ-5 | Target customer site size — tags, lines, sites — to replace the five "To set" product baselines and the constants derived from them. See I-12. | NFR sign-off. |
 | OQ-6 | Is read-only permanent, or a Phase 4+ capability? It is currently both a scope boundary and a security property; making it permanent is a stronger product claim and a real limitation. | Positioning. ADR-0012. |
 | OQ-7 | Commercial model: open core, source-available, or closed? It affects the i3X and MCP decisions' value, and whether the connector SDK is a community play. | Phase 2. |

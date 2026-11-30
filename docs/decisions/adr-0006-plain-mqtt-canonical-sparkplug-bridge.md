@@ -1,6 +1,6 @@
 # ADR-0006: Plain MQTT with JSON is canonical; Sparkplug B is an egress bridge
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Date:** 2026-11-30
 
 ## Context

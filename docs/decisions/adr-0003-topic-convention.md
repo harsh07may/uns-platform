@@ -1,6 +1,6 @@
 # ADR-0003: Three reserved planes, a convention version prefix and variable-depth location paths
 
-**Status:** Proposed, reverses prior decision
+**Status:** Accepted 2026-11-30 — signed off by the owner; reverses the topic convention in `../mvp/mvp-design.md` §Topics and payloads
 **Date:** 2026-11-30
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-0008: Namespace-scoped RBAC is the single source of truth; broker ACLs are generated
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Date:** 2026-11-30
 
 ## Context

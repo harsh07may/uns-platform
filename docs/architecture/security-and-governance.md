@@ -1,6 +1,6 @@
 # Security and Governance Model
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 **Extends:** `docs/mvp/mvp-design.md` §Security and operations, which covers transport security
 correctly but has no identity, authorisation, tenancy or audit model (gap I-3.6)

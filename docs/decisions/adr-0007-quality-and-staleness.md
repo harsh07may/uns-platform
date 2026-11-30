@@ -1,6 +1,6 @@
 # ADR-0007: i3X-aligned quality enum with staleness as an orthogonal flag
 
-**Status:** Proposed, reverses prior decision
+**Status:** Accepted 2026-11-30 — signed off by the owner; reverses the quality enum in `../mvp/mvp-design.md` §Topics and payloads
 **Date:** 2026-11-30
 
 ## Context

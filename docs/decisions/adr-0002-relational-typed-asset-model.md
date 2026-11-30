@@ -1,6 +1,6 @@
 # ADR-0002: Typed asset model in a relational store; single inheritance; no graph database
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Date:** 2026-11-30
 
 ## Context

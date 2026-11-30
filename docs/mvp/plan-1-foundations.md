@@ -2,38 +2,46 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **Status: amended 2026-11-30, two open decisions before execution.**
+> **Status: amended 2026-11-30, ready to execute.**
 >
 > 1. **Topics, envelopes and the quality enum changed.** `raw/v1`, `uns/v1` and `sys/v1` replace the
 >    old four roots; contracts are versioned per asset type with the major version in the topic; the
->    quality enum is now i3X-aligned with staleness as a separate flag. Applied throughout this plan
->    below. Rationale: [ADR-0003](../decisions/adr-0003-topic-convention.md),
+>    quality enum is now i3X-aligned with staleness as a separate flag. Rationale:
+>    [ADR-0003](../decisions/adr-0003-topic-convention.md),
 >    [ADR-0004](../decisions/adr-0004-contracts-as-versioned-interfaces.md),
 >    [ADR-0007](../decisions/adr-0007-quality-and-staleness.md). Authority:
 >    [`docs/architecture/namespace-and-contracts.md`](../architecture/namespace-and-contracts.md).
-> 2. **The language split is under review and NOT yet applied here.**
->    [ADR-0010](../decisions/adr-0010-go-and-typescript.md) recommends Go for the historian sink and
->    all services, dropping Rust, because the stated targets leave roughly three orders of magnitude
->    of latency headroom while two toolchains cost a 2–3 engineer team real time from week one. This
->    needs the owner's sign-off (**OQ-4**). The Rust tasks below are left as originally written so
->    nothing is lost if the recommendation is declined. **If it is accepted**, these change language
->    only — interfaces, test names and pass criteria are unchanged, because the engineering design is
->    sound and is not what is being revised:
->    - Task 1: drop cargo-typify; generate Go types only.
->    - Task 3: re-implement the scripted OPC UA test server against a Go server or `open62541`, or
->      keep it as the one isolated CI-only Rust artefact. Scenarios unchanged.
->    - Task 9: historian sink in Go — `pgx` with `CopyFrom` for binary COPY, which is the same
->      fastest-ingest path this plan cites for Rust.
->    - Task 10: unchanged (already Go).
+> 2. **Go everywhere. OQ-4 is closed —
+>    [ADR-0010](../decisions/adr-0010-go-and-typescript.md) is accepted.** The historian sink, the
+>    generated types and the whole services layer are Go; the UI is TypeScript (Plan 4). One Go
+>    module, one toolchain, shared contract types between the gateway and the platform. Interfaces,
+>    test names and pass criteria below are unchanged from the original Rust versions — the
+>    engineering design was sound and is not what was revised. What changed:
+>    - **Task 1**: one generator (go-jsonschema) into a single shared `internal/contracts/`; the
+>      Rust fixture tests and the CI `rust` job are gone.
+>    - **Task 3**: the scripted OPC UA test server is a Python container using `asyncua` — see the
+>      note in that task for why, and **OQ-9** if you want it decided differently. Scenario JSON,
+>      CLI surface and tests are unchanged.
+>    - **Task 9**: historian sink in Go — `pgx` with `CopyFrom` for binary COPY, the same
+>      fastest-ingest path this plan originally cited for Rust.
+>    - **Tasks 2, 4–8, 10**: unchanged except for file paths under the single module.
 >
 > Nothing in this plan had been executed at the time of review — every checkbox is unchecked and the
-> repository contained no code — so these changes cost nothing but are worth making before Task 1.
+> repository contained no code — so these changes cost nothing.
 
 **Goal:** A working, tested data pipeline from an OPC UA server to TimescaleDB: OPC UA → Go gateway (disk-buffered) → Mosquitto → historian sink, with no loss and no duplicates through broker, network and process failures.
 
-**Architecture:** A monorepo with JSON Schemas as the single source of message contracts, generated into Go and Rust types. The Go gateway subscribes to OPC UA monitored items, writes every change to a bbolt write-ahead queue, and publishes from that queue to Mosquitto at QoS 1. The Rust historian keeps a persistent MQTT session, batches messages, and inserts them idempotently with binary COPY, acknowledging MQTT messages only after the database commit.
+**Architecture:** One Go module with JSON Schemas as the single source of message contracts,
+generated into one shared Go package. The gateway subscribes to OPC UA monitored items, writes every
+change to a bbolt write-ahead queue, and publishes from that queue to Mosquitto at QoS 1. The
+historian keeps a persistent MQTT session, batches messages, and inserts them idempotently with
+binary COPY, acknowledging MQTT messages only after the database commit. Two binaries, one
+toolchain, shared types.
 
-**Tech Stack:** Go (gopcua, paho.golang autopaho, bbolt, prometheus/client_golang, hdrhistogram-go, santhosh-tekuri/jsonschema), Rust (tokio, rumqttc v5, tokio-postgres binary COPY, serde, typify, jsonschema, async-opcua-server), Mosquitto 2.x, TimescaleDB (Postgres 16), Toxiproxy, Docker Compose, GitHub Actions.
+**Tech Stack:** Go 1.23+ (gopcua, paho.golang autopaho, bbolt, jackc/pgx v5 `CopyFrom`,
+prometheus/client_golang, hdrhistogram-go, santhosh-tekuri/jsonschema v6, go-jsonschema),
+Python 3.12 + `asyncua` (test fixture only, see Task 3), Mosquitto 2.x, TimescaleDB (Postgres 16),
+Toxiproxy, Docker Compose, GitHub Actions.
 
 **Spec:** [`docs/mvp/mvp-design.md`](mvp-design.md) — the MVP design, in this repository. Executors
 read both, plus [`docs/architecture/namespace-and-contracts.md`](../architecture/namespace-and-contracts.md)
@@ -57,8 +65,8 @@ was executed. The original outline:
 - OPC UA: Basic256Sha256 Sign & Encrypt with a dedicated read-only user. Security `None` is accepted only when the gateway runs with `GW_ALLOW_INSECURE=1` (test and dev only).
 - The gateway is read-only: no OPC UA Write, Call or any other mutating service call exists in its code.
 - Gateway: Go + gopcua, paho MQTT 5, bbolt buffer, single static binary (`CGO_ENABLED=0`).
-- Historian: Rust (tokio, rumqttc), binary COPY into TimescaleDB in batches.
-- Contracts are defined once in JSON Schema under `schemas/`; Go and Rust types are generated; CI fails on drift.
+- Historian: Go (paho.golang autopaho, pgx v5), binary COPY into TimescaleDB in batches.
+- Contracts are defined once in JSON Schema under `schemas/`; Go types are generated into `internal/contracts/`; CI fails on drift.
 - Topics: `raw/v1/<gateway-id>/<source-id>/<encoded-node-id>`; `sys/v1/config/<gateway-id>/desired` and `sys/v1/config/<gateway-id>/reported` (retained); `sys/v1/health/<service-id>` (retained, also the last-will); `sys/v1/metrics/<service-id>` (not retained, every 10 s). The modelled plane `uns/v1/...` is produced in Plan 2, not here.
 - `quality` is one of `good`, `uncertain`, `bad`, `good_no_data`; `stale` is a separate boolean. Raw messages carry `seq`, a per-source sequence number.
 - Dedup key: source + source timestamp + sequence number.
@@ -79,6 +87,7 @@ was executed. The original outline:
 ## File Structure
 
 ```
+go.mod                           ONE module, "uns"
 schemas/                         JSON Schema contracts (source of truth)
   raw-envelope.schema.json
   uns-envelope.schema.json
@@ -87,9 +96,9 @@ schemas/                         JSON Schema contracts (source of truth)
   gateway-config.schema.json
   config-reported.schema.json
   examples/{valid,invalid}/*.json   fixtures, one dir per schema name
-gateway/                         Go module "uns/gateway"
+internal/contracts/              GENERATED Go types (do not edit) — SHARED by both binaries
+gateway/                         edge gateway deployable (ADR-0011)
   cmd/gateway/main.go            wiring: env bootstrap, run loops, shutdown
-  internal/contracts/            GENERATED Go types (do not edit)
   internal/bootstrap/env.go      env-var bootstrap settings
   internal/config/config.go      validate, last-good cache, apply desired
   internal/buffer/buffer.go      bbolt write-ahead queue + per-source seq
@@ -97,19 +106,28 @@ gateway/                         Go module "uns/gateway"
   internal/raw/raw.go            topic encoding + raw envelope
   internal/publish/publish.go    ordered QoS 1 publisher from buffer
   internal/health/health.go      health, last-will, metrics topic, /metrics
-engine/                          Rust workspace
-  crates/contracts/              GENERATED Rust types (do not edit)
-  crates/historian/              MQTT → TimescaleDB sink (lib + bin)
-  crates/opcua-testserver/       scripted OPC UA server for tests (bin)
+platform/                        site platform deployable (ADR-0011); historian is its first module
+  cmd/historian/main.go          MQTT → TimescaleDB sink binary
+  internal/historian/classify.go topic plane classification
+  internal/historian/decode.go   envelope → rows
+  internal/historian/batch.go    size/time batching
+  internal/historian/store.go    topic cache + idempotent CopyFrom flush
+tools/opcua-testserver/          scripted OPC UA server, Python + asyncua (test fixture only)
+  server.py scenario.py Dockerfile
 deploy/
   docker-compose.yml             mosquitto, timescale, toxiproxy, testserver, gateway, historian
   mosquitto/{mosquitto.conf,acl}
   certs/make-certs.sh            CA, server and client certs (gw1, historian, tester)
   timescale/init.sql             schema, hypertable, policies
 testdata/scenarios/              basic.json, pulses.json, odd-node-ids.json, load-1000.json
-e2e/                             Go module "uns/e2e": drills and load tests (build tag e2e)
+e2e/                             drills and load tests (build tag e2e)
 Makefile                         gen, test, e2e, certs
 .github/workflows/ci.yml
+
+Both binaries build from the one module with `CGO_ENABLED=0`; the import graph, not the module
+boundary, is what keeps platform code out of the gateway binary. `gateway/internal/...` is reachable
+only from `gateway/...`, which is the intent. `internal/contracts/` at the root is shared — the
+concrete benefit ADR-0010 was accepted for.
 ```
 
 ---
@@ -117,14 +135,15 @@ Makefile                         gen, test, e2e, certs
 ### Task 1: Contracts and code generation
 
 **Files:**
-- Create: `schemas/*.schema.json` (6 files above), `schemas/examples/{valid,invalid}/<schema>/*.json`
-- Create: `gateway/internal/contracts/contracts.go` (generated), `engine/crates/contracts/src/*.rs` (generated)
+- Create: `go.mod` (module `uns`), `schemas/*.schema.json` (6 files above), `schemas/examples/{valid,invalid}/<schema>/*.json`
+- Create: `internal/contracts/contracts.go` (generated)
 - Create: `Makefile` (`gen`, `test` targets), `.github/workflows/ci.yml`
-- Test: `gateway/internal/contracts/schema_test.go`, `engine/crates/contracts/tests/schemas.rs`
+- Test: `internal/contracts/schema_test.go`
 
 **Interfaces:**
-- Produces Go types in package `contracts`: `RawEnvelope`, `UnsEnvelope`, `Health`, `Metrics`, `GatewayConfig`, `Source`, `ConfigReported`.
-- Produces Rust types in crate `contracts` with the same names.
+- Produces Go types in package `contracts` (import path `uns/internal/contracts`), shared by both
+  binaries: `RawEnvelope`, `UnsEnvelope`, `Health`, `Metrics`, `GatewayConfig`, `Source`,
+  `ConfigReported`.
 - Schema content (draft 2020-12, `additionalProperties: false` on every object):
   - `raw-envelope`: required `value` (number | boolean | string | null), `type` (enum `Boolean, SByte, Byte, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float, Double, String, DateTime`), `quality` (enum `good, uncertain, bad, good_no_data`), `ts` (date-time, source timestamp), `gw_ts` (date-time), `seq` (integer ≥ 1); optional `stale` (boolean, default false).
   - `uns-envelope`: required `value`, `quality` (same enum), `stale` (boolean), `ts`, `contract` (string, pattern `^[a-z0-9_]+@\d+\.\d+\.\d+$`), `model_rev` (integer ≥ 1), `seq` (integer ≥ 1), `source` (array of strings, minItems 1); optional `unit` (string).
@@ -135,21 +154,27 @@ Makefile                         gen, test, e2e, certs
 
 - [ ] **Step 1: Write the fixture tests (both languages)**
 
-  For every schema, each file in `examples/valid/<schema>/` must validate and each file in `examples/invalid/<schema>/` must fail. Go: `TestValidExamplesPass`, `TestInvalidExamplesFail` using santhosh-tekuri/jsonschema v6. Rust: `valid_examples_pass`, `invalid_examples_fail` using the `jsonschema` crate. Required invalid fixtures: raw with `quality: "stale"` (staleness is a separate boolean, not a quality value); raw with `seq: 0`; uns with `contract: "line@1.2"` (not a full semantic version); uns with `source: []`; config with `gateway_id: "GW-1"`; config with empty `tags`; config with `queue_size: 0`. Also a round-trip test per language: each valid fixture deserialises into its generated type and re-serialises to JSON equal to the input.
+  For every schema, each file in `examples/valid/<schema>/` must validate and each file in `examples/invalid/<schema>/` must fail. `TestValidExamplesPass`, `TestInvalidExamplesFail` using santhosh-tekuri/jsonschema v6. Required invalid fixtures: raw with `quality: "stale"` (staleness is a separate boolean, not a quality value); raw with `seq: 0`; uns with `contract: "line@1.2"` (not a full semantic version); uns with `source: []`; config with `gateway_id: "GW-1"`; config with empty `tags`; config with `queue_size: 0`. Also `TestRoundTrip`: each valid fixture unmarshals into its generated type and re-marshals to JSON equal to the input.
 
 - [ ] **Step 2: Run the tests and verify they fail** (`make test`) — schemas and generated types do not exist yet.
 
+- [ ] **Step 2a: Add `tools.go` pinning go-jsonschema and staticcheck**, so versions are in `go.mod` and CI matches local.
+
 - [ ] **Step 3: Write the six schemas and their fixtures; add `make gen`**
 
-  `make gen` runs go-jsonschema (pinned in `gateway/tools.go`) into `gateway/internal/contracts/contracts.go` (package `contracts`) and cargo-typify (pinned version in the Makefile) into one module per schema under `engine/crates/contracts/src/`. Generated files start with a `// Code generated ... DO NOT EDIT.` header.
+  `make gen` runs go-jsonschema (pinned in `tools.go` with a `//go:build tools` tag) into
+  `internal/contracts/contracts.go` (package `contracts`). One generator, one output. Generated files
+  start with a `// Code generated ... DO NOT EDIT.` header.
 
 - [ ] **Step 4: Run tests and verify they pass** (`make gen && make test`): all fixture and round-trip tests pass.
 
 - [ ] **Step 5: CI with a drift check**
 
-  `.github/workflows/ci.yml` jobs: `contracts` (`make gen && git diff --exit-code`), `go` (`go vet ./... && go test ./...` in `gateway/`), `rust` (`cargo clippy --all-targets -- -D warnings && cargo test` in `engine/`). Verify: edit a schema without regenerating → `contracts` job fails locally under `act` or via `make gen && git diff --exit-code` exiting 1.
+  `.github/workflows/ci.yml` jobs: `contracts` (`make gen && git diff --exit-code`) and `go`
+  (`go vet ./... && staticcheck ./... && go test ./...`). Verify: edit a schema without regenerating
+  → `contracts` job fails locally under `act` or via `make gen && git diff --exit-code` exiting 1.
 
-- [ ] **Step 6: Commit** — `feat(contracts): JSON Schema contracts with Go/Rust codegen and drift check`
+- [ ] **Step 6: Commit** — `feat(contracts): JSON Schema contracts with Go codegen and drift check`
 
 ---
 
@@ -184,11 +209,24 @@ Makefile                         gen, test, e2e, certs
 ### Task 3: Scripted OPC UA test server
 
 **Files:**
-- Create: `engine/crates/opcua-testserver/src/{main.rs,scenario.rs,server.rs}`, `testdata/scenarios/{basic,pulses,odd-node-ids,load-1000}.json`
-- Test: `engine/crates/opcua-testserver/tests/scenarios.rs`
+- Create: `tools/opcua-testserver/{server.py,scenario.py,Dockerfile,requirements.txt}`, `testdata/scenarios/{basic,pulses,odd-node-ids,load-1000}.json`
+- Test: `e2e/testserver_test.go` (build tag `integration`, drives the container)
+
+> **Why Python for this one file.** ADR-0010 put the services in Go, and this is the one place that
+> needed a judgement call rather than a translation. The fixture must serve a *scripted* OPC UA
+> address space with reliable 20 ms pulses, 1,000 generated tags and a stats endpoint. `gopcua`'s
+> server package is experimental — rejecting `async-opcua` for client immaturity and then depending
+> on an experimental Go server would be inconsistent. `asyncua` (Python) has a mature, widely used
+> server implementation, needs no compiled toolchain, and this artefact **ships in nothing**: it is a
+> container used by CI and local development only, so it adds no runtime dependency, no
+> cross-compilation and no production surface. The alternatives, in order of preference if you
+> disagree: keep it in Rust with `async-opcua-server` as originally planned (one isolated CI-only
+> crate), or move it to `gopcua`'s server package once that stabilises — which is the eventual
+> consolidation. Tracked as **OQ-9**; low stakes and reversible, since the scenario format, CLI and
+> tests below are identical either way.
 
 **Interfaces:**
-- Produces CLI: `opcua-testserver --scenario <path> --port 4840 --security none|basic256sha256 --user <name>:<password> --stats-port 9103`.
+- Produces CLI: `opcua-testserver --scenario <path> --port 4840 --security none|basic256sha256 --user <name>:<password> --stats-port 9103`, as the container entrypoint.
 - Produces `GET :9103/stats` → `{"changes": <total value changes applied since start>}`, used by drills to know how many rows to expect.
 - Scenario JSON: `{ "tags": [ { "node_id": "ns=2;s=...", "type": "Boolean|Int32|Double|String|...", "script": [ {"at_ms": 0, "value": false}, ... ], "repeat_ms": 2000 } ], "generators": [ { "prefix": "ns=2;s=Load.Tag", "count": 1000, "type": "Double", "rate_hz": 1 } ] }`. `script` values are set at `at_ms` from start, then repeat every `repeat_ms` if given. A generator creates `count` tags named `<prefix>0001…` that change at `rate_hz` each.
 - `pulses.json`: `ns=2;s=Reject.Cylinder` goes `true` at 1000 ms and `false` at 1020 ms (a 20 ms pulse), repeating every 2000 ms.
@@ -196,11 +234,19 @@ Makefile                         gen, test, e2e, certs
 
 - [ ] **Step 1: Write the tests**
 
-  `scripted_values_follow_schedule`: using async-opcua-client against `basic.json`, reading a Boolean tag at 500 ms returns `false` and at 1500 ms returns `true`. `generator_creates_count_tags`: browsing `load-1000.json` finds exactly 1000 nodes with the prefix. `rejects_wrong_password`: Basic256Sha256 with a bad password fails to activate a session. `odd_node_ids_are_readable`: every node in `odd-node-ids.json` reads. `stats_counts_changes`: with `load-1000.json` at 1 Hz, `changes` after 3 s is between 2,000 and 4,000.
+  Driven from Go with `gopcua` as the client, so the fixture is tested through the same library the
+  gateway uses. `TestScriptedValuesFollowSchedule`: against `basic.json`, reading a Boolean tag at
+  500 ms returns `false` and at 1500 ms returns `true`. `TestGeneratorCreatesCountTags`: browsing
+  `load-1000.json` finds exactly 1000 nodes with the prefix. `TestRejectsWrongPassword`:
+  Basic256Sha256 with a bad password fails to activate a session. `TestOddNodeIDsAreReadable`: every
+  node in `odd-node-ids.json` reads. `TestStatsCountsChanges`: with `load-1000.json` at 1 Hz,
+  `changes` after 3 s is between 2,000 and 4,000.
 
-- [ ] **Step 2: Run and verify they fail** (`cargo test -p opcua-testserver`)
+- [ ] **Step 2: Run and verify they fail** (`make e2e RUN=TestServer`)
 
-- [ ] **Step 3: Implement `Scenario::load(path) -> Result<Scenario>` and `run(scenario, ServerOptions) -> Result<()>`** on async-opcua-server. A tokio interval task applies scripted and generated values to the address space.
+- [ ] **Step 3: Implement `scenario.load(path)` and `server.run(scenario, options)`** on `asyncua`'s
+  server. An asyncio task applies scripted and generated values to the address space on a monotonic
+  clock, so a 20 ms pulse is a 20 ms pulse under load. Pin `asyncua` in `requirements.txt`.
 
 - [ ] **Step 4: Run and verify they pass**
 
@@ -369,27 +415,45 @@ Makefile                         gen, test, e2e, certs
 ### Task 9: Historian sink
 
 **Files:**
-- Create: `engine/crates/historian/src/{lib.rs,classify.rs,decode.rs,batch.rs,store.rs,main.rs}`
-- Test: `engine/crates/historian/tests/{decode.rs,store.rs}` (store tests need the compose database)
+- Create: `platform/internal/historian/{classify.go,decode.go,batch.go,store.go}`, `platform/cmd/historian/main.go`
+- Test: `platform/internal/historian/{decode_test.go,store_test.go}` (store tests need the compose database; build tag `integration`)
 
 **Interfaces:**
-- Consumes: `contracts::{RawEnvelope, UnsEnvelope, Health, Metrics}` (Task 1); tables (Task 2).
+- Consumes: `contracts.{RawEnvelope, UnsEnvelope, Health, Metrics}` (Task 1); tables (Task 2).
 - Produces:
-  - `enum TopicKind { Raw, Uns, MetaHealth, MetaMetrics, Ignore }`; `fn classify(topic: &str) -> TopicKind` — `raw/v1/…` Raw; `uns/v1/…` Uns; `sys/v1/health/<svc>` MetaHealth; `sys/v1/metrics/<svc>` MetaMetrics; `sys/v1/config/…` Ignore; anything else Ignore. Classification is now by explicit prefix rather than by elimination, so an unrecognised topic is never silently treated as modelled data.
-  - `struct Row { topic: String, kind: &'static str, time: DateTime<Utc>, num: Option<f64>, txt: Option<String>, quality: i16, seq: i64 }`
-  - `fn decode(topic: &str, payload: &[u8]) -> Result<Vec<Row>, DecodeError>` — booleans → `num` 1/0; numbers → `num`; strings → `txt`; null → both None; raw and uns use `seq`, meta rows `-1`; health → one row, `txt` = status; metrics → one row per entry, topic `sys/v1/metrics/<svc>/<name>`.
-  - `struct Batcher { max_rows: usize /* 5000 */, max_wait: Duration /* 500 ms */ }`
-  - `async fn flush(client: &mut tokio_postgres::Client, topics: &mut TopicCache, rows: &[Row]) -> Result<FlushStats, StoreError>` — one transaction: upsert unknown topics into `topics`, binary COPY into a temp table `samples_in`, `INSERT INTO samples SELECT … FROM samples_in ON CONFLICT DO NOTHING`; `FlushStats { attempted, inserted }`.
-  - Binary: rumqttc v5 client id `historian`, `clean_start = false`, session expiry 604800 s, `manual_acks = true`, subscribe `#` at QoS 1. MQTT acks are sent only after `flush` commits. A decode error is logged, counted (`decode_errors_total`) and acked, so a poison message never blocks the queue. Publishes `sys/v1/health/historian` and `sys/v1/metrics/historian` (`rows_inserted_total`, `duplicates_dropped_total`, `flush_ms_p95`, `decode_errors_total`) and serves `/metrics` on `:9102`.
+  - `type TopicKind int` with `KindRaw, KindUns, KindMetaHealth, KindMetaMetrics, KindIgnore`;
+    `func Classify(topic string) TopicKind` — `raw/v1/…` Raw; `uns/v1/…` Uns; `sys/v1/health/<svc>`
+    MetaHealth; `sys/v1/metrics/<svc>` MetaMetrics; `sys/v1/config/…` Ignore; anything else Ignore.
+    Classification is by explicit prefix rather than by elimination, so an unrecognised topic is
+    never silently treated as modelled data.
+  - `type Row struct { Topic string; Kind string; Time time.Time; Num *float64; Txt *string; Quality int16; Stale bool; Seq int64 }`
+  - `func Decode(topic string, payload []byte) ([]Row, error)` — booleans → `Num` 1/0; numbers →
+    `Num`; strings → `Txt`; null → both nil; raw and uns use `Seq`, meta rows `-1`; health → one row,
+    `Txt` = status; metrics → one row per entry, topic `sys/v1/metrics/<svc>/<name>`. Returns a
+    `*DecodeError` carrying the topic and the failing field.
+  - `type Batcher struct { MaxRows int /* 5000 */; MaxWait time.Duration /* 500 ms */ }`
+  - `func Flush(ctx context.Context, tx pgx.Tx, topics *TopicCache, rows []Row) (FlushStats, error)` —
+    one transaction: upsert unknown topics into `topics`, `CopyFrom` into a temp table `samples_in`,
+    `INSERT INTO samples SELECT … FROM samples_in ON CONFLICT DO NOTHING`;
+    `FlushStats{Attempted, Inserted int}`. `pgx`'s `CopyFrom` is the binary COPY protocol — the same
+    fastest-ingest path this plan originally cited for Rust.
+  - Binary: `paho.golang` autopaho, client id `historian`, `CleanStart: false`, session expiry
+    604800 s, `EnableManualAcknowledgment: true`, subscribing `raw/v1/#`, `uns/v1/#` and `sys/v1/#`
+    at QoS 1 (explicit prefixes, not `#`, so the ACL in Task 2 is exactly what the client needs).
+    MQTT acks are sent only after `Flush` commits. A decode error is logged, counted
+    (`decode_errors_total`) and acked, so a poison message never blocks the queue. Publishes
+    `sys/v1/health/historian` and `sys/v1/metrics/historian` (`rows_inserted_total`,
+    `duplicates_dropped_total`, `flush_ms_p95`, `decode_errors_total`) and serves `/metrics` on
+    `:9102`.
 
 - [ ] **Step 1: Write the tests**
 
-  Decode: `raw_bool_becomes_num` (true → 1.0, seq kept). `uns_string_becomes_txt` (seq preserved from the envelope). `metrics_expand_per_value` (3 entries → 3 rows with suffixed topics). `malformed_json_is_decode_error`. `schema_invalid_raw_is_decode_error` (quality `stale`, which is not a quality value).
-  Store: `same_message_twice_stores_once` (first flush `inserted == 1`, second flush of the same row `inserted == 0`). `topic_cache_reuses_ids` (two flushes, one `topics` row). `out_of_order_times_all_stored`. `flush_5000_rows_under_500ms` (local compose DB; asserted, guards the 12,000 msg/s replay path).
+  Decode: `TestRawBoolBecomesNum` (true → 1.0, seq kept). `TestUnsStringBecomesTxt` (seq preserved from the envelope). `TestMetricsExpandPerValue` (3 entries → 3 rows with suffixed topics). `TestMalformedJSONIsDecodeError`. `TestSchemaInvalidRawIsDecodeError` (quality `stale`, which is not a quality value). `TestClassifyPlanes` (one case per plane, plus an unknown prefix → `KindIgnore`).
+  Store: `TestSameMessageTwiceStoresOnce` (first flush `Inserted == 1`, second flush of the same row `Inserted == 0`). `TestTopicCacheReusesIDs` (two flushes, one `topics` row). `TestOutOfOrderTimesAllStored`. `TestFlush5000RowsUnder500ms` (local compose DB; asserted, guards the 12,000 msg/s replay path).
 
-- [ ] **Step 2: Run and verify they fail** (`cargo test -p historian`)
+- [ ] **Step 2: Run and verify they fail** (`go test ./platform/...`)
 
-- [ ] **Step 3: Implement the functions above and `main.rs`**
+- [ ] **Step 3: Implement the functions above and `cmd/historian/main.go`**
 
 - [ ] **Step 4: Run and verify they pass**
 
@@ -423,6 +487,7 @@ Makefile                         gen, test, e2e, certs
 
 ## Done when
 
-- `make gen && git diff --exit-code`, `make test` and `make e2e` all pass in CI.
+- `make gen && git diff --exit-code`, `make test` and `make e2e` all pass in CI, with one Go
+  toolchain and no second language in any shipped artefact.
 - The 10-minute sustained load test passes locally, and the 1-hour broker outage drill has been run once manually (`E2E_OUTAGE=3600s make e2e RUN=BrokerOutage`) with zero loss and zero duplicates.
 - Pointing the gateway at your existing OPC UA simulator through a desired config shows its tags in `samples`.

@@ -1,6 +1,6 @@
 # ADR-0004: Contracts are versioned published interfaces with the major version in the topic
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Date:** 2026-11-30
 
 ## Context

@@ -1,6 +1,6 @@
 # Competitive Landscape
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 **Evidence:** `docs/research/uns-domain-and-ecosystem.md` §3–4. Vendor capability detail and source
 quality live there; this document is the analysis and its consequences for us.

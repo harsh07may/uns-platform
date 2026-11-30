@@ -1,6 +1,6 @@
 # ADR-0005: Adopt i3X 1.0 as the consumption API; own only the control-plane API
 
-**Status:** Proposed (conformance level gated on OQ-8)
+**Status:** Accepted 2026-11-30 — the adoption is settled; the conformance *level* remains gated on OQ-8
 **Date:** 2026-11-30
 
 ## Context

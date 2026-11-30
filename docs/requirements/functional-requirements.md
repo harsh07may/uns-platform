@@ -1,6 +1,6 @@
 # Functional Requirements
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 
 **Priority:** `MVP` Phase 0 · `P1` Phase 1 · `P2` Phase 2 · `P3` Phase 3 · `P4` Phase 4 or

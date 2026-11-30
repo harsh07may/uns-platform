@@ -1,6 +1,6 @@
 # Non-Functional Requirements
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 
 Targets marked **(proposed)** derive from the MVP rig and an unstated assumption about target

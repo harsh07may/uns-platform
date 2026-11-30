@@ -1,6 +1,6 @@
 # API and Extensibility Strategy
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 **Replaces:** "Webhook and REST read API, both authenticated (API keys for the MVP)" in
 `docs/mvp/mvp-design.md` §Components 4 (gap I-3.7)

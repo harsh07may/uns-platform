@@ -1,6 +1,6 @@
 # Phased Implementation Roadmap
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 **Extends:** the 14-week milestone list in `mvp/mvp-design.md`, which ends at the demo (gap I-3.12)
 
@@ -50,7 +50,8 @@ This is substantially the existing MVP design and Plan 1, with the conventions c
 namespace. Demonstrable, not yet sellable as a governed platform.
 
 **Open questions that must close:** OQ-1, OQ-2 (partner inputs), OQ-3 (UNS-plane sequencing),
-**OQ-4 (language decision — needed before Task 1)**, OQ-5 (performance baselines).
+OQ-5 (performance baselines), OQ-9 (test-fixture language, Task 3 only). OQ-4 closed — the stack is
+Go and TypeScript ([ADR-0010](decisions/adr-0010-go-and-typescript.md)).
 
 ---
 

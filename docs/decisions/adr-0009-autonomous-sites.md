@@ -1,6 +1,6 @@
 # ADR-0009: Sites are autonomous; the enterprise layer aggregates and never gates
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Date:** 2026-11-30
 
 ## Context

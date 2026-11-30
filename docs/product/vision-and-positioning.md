@@ -1,6 +1,6 @@
 # Product Vision and Positioning
 
-**Status:** Proposed — supersedes the "Intent" section of `docs/mvp/mvp-design.md`
+**Status:** Accepted 2026-11-30 — supersedes the "Intent" section of `docs/mvp/mvp-design.md`
 **Last updated:** 2026-11-30
 **Evidence:** `docs/research/uns-domain-and-ecosystem.md` (findings `F-n`)
 

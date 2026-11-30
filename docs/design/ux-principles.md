@@ -1,6 +1,6 @@
 # Product and UI/UX Principles
 
-**Status:** Proposed
+**Status:** Accepted 2026-11-30
 **Last updated:** 2026-11-30
 **Replaces:** the five-bullet screen list in `docs/mvp/mvp-design.md` §Components 5 (gap I-3.10)
 
