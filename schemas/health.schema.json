@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uns.dev/schemas/health.schema.json",
+  "title": "Health",
+  "description": "Component health, published retained to sys/v1/health/<service-id> and also registered as the MQTT last-will, so a lost component is visible without polling.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "ts", "version"],
+  "properties": {
+    "status": {
+      "description": "offline is published by the broker on behalf of a dead component, from the registered will.",
+      "enum": ["online", "offline"]
+    },
+    "ts": { "type": "string", "format": "date-time" },
+    "version": {
+      "description": "Component version, so gateway and platform skew is visible where it is diagnosed.",
+      "type": "string",
+      "minLength": 1
+    },
+    "sources": {
+      "description": "Per-source connection state, keyed by source id.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/SourceHealth" }
+    },
+    "clock_skew_ms": {
+      "description": "Largest absolute gateway-to-source clock skew observed in the last window. Source timestamps are untrustworthy above threshold.",
+      "type": "integer"
+    },
+    "config_revision": {
+      "description": "The configuration revision actually running, which is not always the one last deployed.",
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "SourceHealth": {
+      "title": "SourceHealth",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connected", "since"],
+      "properties": {
+        "connected": { "type": "boolean" },
+        "since": {
+          "description": "When the current state began, so flapping is distinguishable from a long outage.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uns.dev/schemas/gateway-config.schema.json",
+  "title": "GatewayConfig",
+  "description": "A gateway's desired product configuration, published retained to sys/v1/config/<gateway-id>/desired by the control plane. Bootstrap settings (identity, broker, certificates, data dir) come from environment variables instead, because a gateway needs them before it can receive anything.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "revision",
+    "gateway_id",
+    "sources"
+  ],
+  "properties": {
+    "revision": {
+      "description": "Monotonic revision. A gateway ignores a revision not greater than the one it is running, so a retained message redelivered on reconnect is not reapplied.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "gateway_id": {
+      "description": "Must equal the gateway's own bootstrap identity; a gateway rejects configuration addressed to another.",
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/Source"
+      }
+    }
+  },
+  "$defs": {
+    "Source": {
+      "title": "Source",
+      "description": "One OPC UA server to read from.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "endpoint",
+        "security_policy",
+        "security_mode",
+        "tags"
+      ],
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "endpoint": {
+          "type": "string",
+          "pattern": "^opc\\.tcp://"
+        },
+        "security_policy": {
+          "description": "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1, which is test and development only.",
+          "enum": [
+            "Basic256Sha256",
+            "None"
+          ]
+        },
+        "security_mode": {
+          "enum": [
+            "SignAndEncrypt",
+            "None"
+          ]
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1
+        },
+        "password_env": {
+          "description": "Name of the environment variable holding the password. Secrets are structurally excluded from configuration revisions, which are diffable and exportable.",
+          "type": "string",
+          "minLength": 1
+        },
+        "tags": {
+          "description": "Node IDs to subscribe to.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "sampling_interval_ms": {
+          "description": "0 means the fastest the server will allow, which is what short pulses need. Absent means 0, applied by the config layer. Pointer in Go, for the same reason as queue_size.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "queue_size": {
+          "description": "Per-monitored-item queue, so changes between notifications are not dropped. Absent means 100, applied by the gateway's config layer: the field is a pointer in Go so absent is distinguishable from an invalid 0. The JSON Schema `default` keyword is deliberately not used here, because it makes the generator emit a non-pointer int and that distinction is then lost.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        }
+      }
+    }
+  }
+}

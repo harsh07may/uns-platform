@@ -1,0 +1,4 @@
+# Local build and test output
+/bin/
+/deploy/certs/out/
+*.db

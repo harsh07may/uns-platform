@@ -1,0 +1,13 @@
+{
+  "value": null,
+  "unit": "ratio",
+  "quality": "good_no_data",
+  "stale": false,
+  "ts": "2026-11-30T11:00:00Z",
+  "contract": "line@1.2.0",
+  "model_rev": 47,
+  "seq": 914,
+  "source": [
+    "raw/v1/gw1/plc1/ns%3D3%3Bs%3DDB10.GoodCount"
+  ]
+}

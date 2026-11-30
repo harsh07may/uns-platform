@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uns.dev/schemas/metrics.schema.json",
+  "title": "Metrics",
+  "description": "A metrics snapshot, published every 10 s to sys/v1/metrics/<service-id> and not retained. Exists so a plant with no Prometheus still has metrics; the /metrics endpoint serves those that do.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ts", "values"],
+  "properties": {
+    "ts": { "type": "string", "format": "date-time" },
+    "values": {
+      "description": "Metric name to value. The historian expands each entry into its own row under sys/v1/metrics/<svc>/<name>.",
+      "type": "object",
+      "additionalProperties": { "type": "number" }
+    }
+  }
+}

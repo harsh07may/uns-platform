@@ -1,0 +1,12 @@
+{
+  "value": 1,
+  "quality": "good",
+  "stale": false,
+  "ts": "2026-11-30T10:15:00Z",
+  "contract": "line@1.2.0",
+  "model_rev": 1,
+  "seq": 0,
+  "source": [
+    "raw/v1/gw1/plc1/x"
+  ]
+}

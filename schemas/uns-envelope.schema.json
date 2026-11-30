@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uns.dev/schemas/uns-envelope.schema.json",
+  "title": "UnsEnvelope",
+  "description": "One modelled value, event or KPI published to uns/v1/<location>/<class>/<contract>/<signal>. Every message on this plane is governed by the contract named in its own contract field.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["value", "quality", "stale", "ts", "contract", "model_rev", "seq", "source"],
+  "properties": {
+    "value": {
+      "description": "Scalar only. Arrays and structures are modelled as composed assets, not nested values.",
+      "type": ["number", "boolean", "string", "null"]
+    },
+    "unit": {
+      "description": "UCUM code, present on numeric values so a consumer reading one message in isolation is not guessing.",
+      "type": "string",
+      "minLength": 1
+    },
+    "quality": {
+      "description": "Value validity, matching the i3X value set.",
+      "enum": ["good", "uncertain", "bad", "good_no_data"]
+    },
+    "stale": {
+      "description": "True when this is a last-known value whose source is disconnected. Orthogonal to quality: a stale value may still be good, its currency is simply unknown.",
+      "type": "boolean"
+    },
+    "ts": {
+      "description": "Event time of the underlying observation, or of the window for a KPI.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "contract": {
+      "description": "The exact contract version that produced this message, as <asset_type>@<semver>. The topic carries only the major version; this carries all three.",
+      "type": "string",
+      "pattern": "^[a-z0-9_]+@(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "model_rev": {
+      "description": "Control-plane revision that produced this message, so any disputed value can be recomputed exactly.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "seq": {
+      "description": "Per-publisher monotonic sequence for this topic. Required: without it a recomputed KPI collides with its own earlier value on the historian dedup key and the correction is discarded.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "source": {
+      "description": "Raw topics this value derived from. An array because a computed attribute has several.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

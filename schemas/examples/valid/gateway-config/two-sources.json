@@ -1,0 +1,30 @@
+{
+  "revision": 3,
+  "gateway_id": "gw1",
+  "sources": [
+    {
+      "source_id": "plc1",
+      "endpoint": "opc.tcp://192.168.0.51:4840",
+      "security_policy": "Basic256Sha256",
+      "security_mode": "SignAndEncrypt",
+      "username": "uns_reader",
+      "password_env": "PLC1_PW",
+      "tags": [
+        "ns=3;s=Conveyor.Run",
+        "ns=3;s=\"DB_Main\".\"Station/1\""
+      ],
+      "sampling_interval_ms": 0,
+      "queue_size": 100
+    },
+    {
+      "source_id": "sim1",
+      "endpoint": "opc.tcp://simulator:4840",
+      "security_policy": "Basic256Sha256",
+      "security_mode": "SignAndEncrypt",
+      "tags": [
+        "ns=2;s=Load.Tag0001"
+      ],
+      "queue_size": 10
+    }
+  ]
+}

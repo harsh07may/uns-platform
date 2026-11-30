@@ -1,0 +1,13 @@
+{
+  "value": 5.42,
+  "unit": "bar",
+  "quality": "good",
+  "stale": true,
+  "ts": "2026-11-30T10:12:40Z",
+  "contract": "utility@2.0.0",
+  "model_rev": 47,
+  "seq": 88,
+  "source": [
+    "raw/v1/gw1/plc1/ns%3D3%3Bs%3DAI.Pressure"
+  ]
+}

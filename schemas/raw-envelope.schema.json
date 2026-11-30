@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uns.dev/schemas/raw-envelope.schema.json",
+  "title": "RawEnvelope",
+  "description": "One observation as a gateway saw it, published to raw/v1/<gateway-id>/<source-id>/<encoded-node-id>. Carries no business meaning: this plane is what was observed, not what it means.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "value",
+    "type",
+    "quality",
+    "ts",
+    "gw_ts",
+    "seq"
+  ],
+  "properties": {
+    "value": {
+      "description": "The observed value. Null when the source variant is unsupported, in which case quality is bad. Note: the generated Go type is interface{}, so JSON numbers decode as float64 and an Int64/UInt64 magnitude above 2^53 would lose precision. The decode path uses json.Number where exactness matters; see the follow-up on integer precision.",
+      "type": [
+        "number",
+        "boolean",
+        "string",
+        "null"
+      ]
+    },
+    "type": {
+      "description": "The source data type, so a consumer need not infer it from the JSON value.",
+      "enum": [
+        "Boolean",
+        "SByte",
+        "Byte",
+        "Int16",
+        "UInt16",
+        "Int32",
+        "UInt32",
+        "Int64",
+        "UInt64",
+        "Float",
+        "Double",
+        "String",
+        "DateTime"
+      ]
+    },
+    "quality": {
+      "description": "Value validity, matching the i3X value set. There is no staleness on this plane: a gateway publishes only what it just observed. Staleness is assigned on the namespace plane from source health.",
+      "enum": [
+        "good",
+        "uncertain",
+        "bad",
+        "good_no_data"
+      ]
+    },
+    "ts": {
+      "description": "Event time: the source timestamp, or the gateway time when the source supplies none.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "gw_ts": {
+      "description": "Gateway receipt time. Diagnostic only; never used for ordering or windowing.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "seq": {
+      "description": "Per-source monotonic sequence, persisted across restart. Gaps are evidence of loss; repeats are QoS 1 redelivery.",
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

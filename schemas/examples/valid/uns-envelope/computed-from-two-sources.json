@@ -1,0 +1,14 @@
+{
+  "value": 0.031,
+  "unit": "ratio",
+  "quality": "good",
+  "stale": false,
+  "ts": "2026-11-30T10:15:00Z",
+  "contract": "line@1.2.0",
+  "model_rev": 47,
+  "seq": 913,
+  "source": [
+    "raw/v1/gw1/plc1/ns%3D3%3Bs%3DDB10.RejectCount",
+    "raw/v1/gw1/plc1/ns%3D3%3Bs%3DDB10.GoodCount"
+  ]
+}

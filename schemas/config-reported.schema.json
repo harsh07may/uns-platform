@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uns.dev/schemas/config-reported.schema.json",
+  "title": "ConfigReported",
+  "description": "A gateway's report on a configuration revision, published retained to sys/v1/config/<gateway-id>/reported. rejected means the revision failed validation; failed means it validated but could not be applied, and the previous configuration is still running.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "revision",
+    "status",
+    "ts"
+  ],
+  "properties": {
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "status": {
+      "enum": [
+        "applied",
+        "rejected",
+        "failed"
+      ]
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "error": {
+      "description": "Present when status is rejected or failed.",
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

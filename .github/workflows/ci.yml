@@ -1,0 +1,55 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # Pinned so a local `make gen` and a CI run produce byte-identical output.
+  GO_VERSION: "1.24.7"
+
+jobs:
+  # The drift gate. Schemas are the single source of truth for message contracts; if the
+  # generated Go types are not what the schemas produce, the build stops here. Without this
+  # job the two representations diverge silently, which is the failure the contract-first
+  # design exists to prevent.
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - name: Regenerate contracts
+        run: make gen
+      - name: Fail if the generated types are stale
+        run: |
+          if ! git diff --exit-code -- internal/contracts/; then
+            echo
+            echo "::error::internal/contracts/ is out of date with schemas/."
+            echo "Run 'make gen' and commit the result."
+            exit 1
+          fi
+
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt needed on:"; echo "$unformatted"; exit 1
+          fi
+      - run: go vet ./...
+      - run: go run honnef.co/go/tools/cmd/staticcheck ./...
+      - run: go test -count=1 ./...

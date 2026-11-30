@@ -1,0 +1,15 @@
+{
+  "revision": 0,
+  "gateway_id": "gw1",
+  "sources": [
+    {
+      "source_id": "plc1",
+      "endpoint": "opc.tcp://h:4840",
+      "security_policy": "Basic256Sha256",
+      "security_mode": "SignAndEncrypt",
+      "tags": [
+        "ns=3;s=X"
+      ]
+    }
+  ]
+}

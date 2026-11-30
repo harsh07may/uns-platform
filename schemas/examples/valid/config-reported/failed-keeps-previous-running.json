@@ -1,0 +1,6 @@
+{
+  "revision": 4,
+  "status": "failed",
+  "ts": "2026-11-30T10:16:30Z",
+  "error": "connect plc2: i/o timeout"
+}

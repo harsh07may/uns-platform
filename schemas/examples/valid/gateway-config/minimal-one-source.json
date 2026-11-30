@@ -1,0 +1,15 @@
+{
+  "revision": 1,
+  "gateway_id": "gw1",
+  "sources": [
+    {
+      "source_id": "plc1",
+      "endpoint": "opc.tcp://192.168.0.51:4840",
+      "security_policy": "Basic256Sha256",
+      "security_mode": "SignAndEncrypt",
+      "tags": [
+        "ns=3;s=Conveyor.Run"
+      ]
+    }
+  ]
+}

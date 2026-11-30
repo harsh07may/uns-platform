@@ -1,0 +1,6 @@
+{
+  "ts": "2026-11-30T10:15:10Z",
+  "values": {
+    "outbox_depth": "zero"
+  }
+}

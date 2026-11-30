@@ -1,0 +1,12 @@
+{
+  "value": true,
+  "quality": "good",
+  "stale": false,
+  "ts": "2026-11-30T10:15:02.12Z",
+  "contract": "conveyor@1.0.0",
+  "model_rev": 47,
+  "seq": 3311,
+  "source": [
+    "raw/v1/gw1/plc1/ns%3D3%3Bs%3DConveyor.Run"
+  ]
+}
