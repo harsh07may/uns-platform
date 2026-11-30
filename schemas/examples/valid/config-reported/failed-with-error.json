@@ -1,0 +1,6 @@
+{
+  "revision": 5,
+  "status": "failed",
+  "ts": "2026-11-26T10:00:00Z",
+  "error": "source plc1: endpoint unreachable"
+}

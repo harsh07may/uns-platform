@@ -1,0 +1,10 @@
+{
+  "status": "online",
+  "ts": "2026-11-26T10:00:00Z",
+  "version": "0.1.0",
+  "sources": {
+    "plc1": {
+      "connected": true
+    }
+  }
+}

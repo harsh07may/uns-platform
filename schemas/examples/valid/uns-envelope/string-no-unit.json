@@ -1,0 +1,7 @@
+{
+  "value": "Running",
+  "quality": "good",
+  "ts": "2026-11-26T10:00:00Z",
+  "source": "raw/gw1/plc1/ns%3D2%3Bs%3DState",
+  "model": "demo/lab/press1/state"
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "config-reported.schema.json",
+  "title": "ConfigReported",
+  "description": "A gateway's answer to a desired configuration, published retained to config/<gateway-id>/reported.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["revision", "status", "ts"],
+  "properties": {
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The revision of the desired configuration this reports on."
+    },
+    "status": {
+      "description": "applied: running this revision. rejected: the payload failed to parse or validate. failed: valid but could not be applied; the previous configuration is still running.",
+      "enum": ["applied", "rejected", "failed"]
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the gateway reached this outcome."
+    },
+    "error": {
+      "type": "string",
+      "description": "Why the revision was rejected or failed. Absent when status is applied."
+    }
+  }
+}

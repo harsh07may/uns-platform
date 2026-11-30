@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gateway-config.schema.json",
+  "title": "GatewayConfig",
+  "description": "The product configuration a gateway runs, delivered retained on config/<gateway-id>/desired.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["revision", "gateway_id", "sources"],
+  "properties": {
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Monotonic revision. A gateway ignores a revision at or below the one it is running."
+    },
+    "gateway_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$",
+      "description": "The gateway this configuration is for. Must match the gateway's own id, which is set from the environment."
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "description": "OPC UA sources to subscribe to.",
+      "items": { "$ref": "#/$defs/source" }
+    }
+  },
+  "$defs": {
+    "source": {
+      "title": "Source",
+      "description": "One OPC UA server and the tags to subscribe to on it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_id", "endpoint", "security_policy", "security_mode", "tags"],
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Identifies the source within this gateway; appears in the raw topic and in per-source sequence numbers."
+        },
+        "endpoint": {
+          "type": "string",
+          "pattern": "^opc\\.tcp://",
+          "description": "OPC UA endpoint URL."
+        },
+        "security_policy": {
+          "description": "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.",
+          "enum": ["Basic256Sha256", "None"]
+        },
+        "security_mode": {
+          "description": "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.",
+          "enum": ["SignAndEncrypt", "None"]
+        },
+        "tags": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Node IDs to monitor.",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "username": {
+          "type": "string",
+          "description": "OPC UA user for the read-only session."
+        },
+        "password_env": {
+          "type": "string",
+          "description": "Name of the environment variable holding that user's password. The password itself never appears in configuration."
+        },
+        "sampling_interval_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Requested sampling interval. 0 asks the server for its fastest."
+        },
+        "queue_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "default": 100,
+          "description": "Monitored-item queue size, so short pulses between samples are not lost."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "revision": 1,
+  "gateway_id": "gw1",
+  "sources": [
+    {
+      "source_id": "plc1",
+      "endpoint": "opc.tcp://testserver:4840",
+      "security_policy": "None",
+      "security_mode": "None",
+      "tags": [
+        "ns=2;s=Temp"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "metrics.schema.json",
+  "title": "Metrics",
+  "description": "A service's metrics snapshot, published every 10 s to _meta/<service-id>/metrics, not retained.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ts", "values"],
+  "properties": {
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the snapshot was taken."
+    },
+    "values": {
+      "type": "object",
+      "description": "Metric name to value. A map, so additionalProperties carries the value schema. Values are gauges and counters read as doubles; they are not expected to exceed 2^53.",
+      "additionalProperties": { "type": "number" }
+    }
+  }
+}

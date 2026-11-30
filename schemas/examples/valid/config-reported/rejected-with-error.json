@@ -1,0 +1,6 @@
+{
+  "revision": 4,
+  "status": "rejected",
+  "ts": "2026-11-26T10:00:00Z",
+  "error": "gateway_id \"gw2\" does not match this gateway \"gw1\""
+}

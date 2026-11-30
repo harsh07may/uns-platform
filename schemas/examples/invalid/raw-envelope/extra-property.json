@@ -1,0 +1,9 @@
+{
+  "value": 1,
+  "type": "Int32",
+  "quality": "good",
+  "ts": "2026-11-26T10:00:00Z",
+  "gw_ts": "2026-11-26T10:00:00.001Z",
+  "seq": 1,
+  "node_id": "ns=2;s=Temp"
+}

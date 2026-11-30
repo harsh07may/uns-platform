@@ -1,0 +1,11 @@
+{
+  "ts": "2026-11-26T10:00:00Z",
+  "values": {
+    "published_total": 123456,
+    "publish_latency_p95_ms": 42.5,
+    "buffer_depth": 0,
+    "buffer_bytes": 0,
+    "buffer_dropped_total": 0,
+    "clock_skew_ms_max": 12
+  }
+}
