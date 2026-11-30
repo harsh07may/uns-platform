@@ -54,7 +54,7 @@ A strict, small palette with reserved semantics:
 | Red | `bad` quality, error, disconnected, data loss | Delete buttons, branding |
 | Blue-grey | Informational, deprecated, inactive | — |
 
-Because the quality and staleness vocabulary in `../architecture/namespace-and-contracts.md` §3.1
+Because the quality and staleness vocabulary in `../architecture/namespace-and-contracts.md` §3.2
 is semantic, its colours must be reserved. If green also means "this card is nice", then green no
 longer means "this value is trustworthy", and the most important signal in the product is gone.
 

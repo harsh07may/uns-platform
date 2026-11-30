@@ -149,19 +149,40 @@ One envelope for the namespace plane, so a consumer writes one parser.
 | `unit` | numeric only | UCUM code. Present on the message as well as the contract so a consumer reading one message in isolation is not guessing. |
 | `contract` | yes | Full semantic version that produced this message, e.g. `line@1.2.0`. Replaces the previous global `"model": "v3"` (gap I-2). |
 | `model_rev` | yes | The control-plane revision, for exact reproducibility. |
-| `seq` | yes | Per-publisher monotonic sequence on this topic. Makes UNS-plane deduplication possible, which the previous design could not do (gap I-10). |
+| `seq` | yes | Per-publisher monotonic sequence on this topic. Required, not optional — see below. |
 | `source` | yes | Raw topics this value derived from. An array, because computed attributes have several. |
 
 The raw envelope is unchanged from the existing plan (`value`, `type`, `quality`, `ts`, `gw_ts`,
 `seq`) except that `quality` takes the new enum.
 
-### 3.1 Quality and staleness
+### 3.1 Why `seq` is required on the namespace plane
+
+This resolves OQ-3, and the answer turned out not to be a preference. The original design carried
+`seq` only on the raw plane and stored `-1` for everything else, with a dedup key of
+`(topic_id, time, seq)`.
+
+That is not merely a weaker guarantee — it is a correctness bug. A KPI window legitimately
+**recomputes** when late data arrives, republishing the same topic with the same window timestamp and
+a *different, corrected* value. With `seq` fixed at `-1`, that corrected value collides with the
+original on the dedup key and `ON CONFLICT DO NOTHING` discards it. The historian would silently keep
+the wrong number and drop the correction — in a system whose event-time design exists precisely so
+that late data lands correctly.
+
+With a per-publisher sequence, the corrected value is stored as a new row, the original is retained,
+and the correction history is visible. Deduplication of genuine QoS-1 redeliveries still works,
+because a redelivery carries the sequence it was first published with.
+
+The cost is one integer per message and a counter per topic in the publisher. The alternative —
+stating the no-duplicates guarantee as raw-plane-only (NFR-REL-2) — would have left the product claim
+quietly true of half the data and the recomputation bug unfixed.
+
+### 3.2 Quality and staleness
 
 The previous enum `good | stale | bad` conflicted with both OPC UA (Good/Uncertain/Bad) and i3X
 (Good/GoodNoData/Bad/Uncertain), and the existing plan mapped OPC UA Uncertain to `bad`, which
 discards information and labels usable data as faulty (gap I-1).
 
-Canonical enum, whose value set matches i3X's exactly — only the casing differs, since our payloads
+Canonical enum for `quality`, whose value set matches i3X's exactly — only the casing differs, since our payloads
 are lowercase throughout and i3X uses `Good`, `GoodNoData`, `Bad`, `Uncertain` (F-19). So the
 projection is a case change for three of four values, with one real mapping for staleness:
 

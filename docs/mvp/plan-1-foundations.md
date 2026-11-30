@@ -115,13 +115,14 @@ platform/                        site platform deployable (ADR-0011); historian 
 tools/opcua-testserver/          scripted OPC UA server, Python + asyncua (test fixture only)
   server.py scenario.py Dockerfile
 deploy/
-  docker-compose.yml             mosquitto, timescale, toxiproxy, testserver, gateway, historian
+  docker-compose.yml             PRODUCTION SHAPE ONLY: mosquitto, timescale, gateway, historian
+  docker-compose.dev.yml         overlay, test-only: testserver, toxiproxy, env overrides
   mosquitto/{mosquitto.conf,acl}
   certs/make-certs.sh            CA, server and client certs (gw1, historian, tester)
   timescale/init.sql             schema, hypertable, policies
 testdata/scenarios/              basic.json, pulses.json, odd-node-ids.json, load-1000.json
 e2e/                             drills and load tests (build tag e2e)
-Makefile                         gen, test, e2e, certs
+Makefile                         gen, test, e2e, certs, up, dev
 .github/workflows/ci.yml
 
 Both binaries build from the one module with `CGO_ENABLED=0`; the import graph, not the module
@@ -146,7 +147,7 @@ concrete benefit ADR-0010 was accepted for.
   `ConfigReported`.
 - Schema content (draft 2020-12, `additionalProperties: false` on every object):
   - `raw-envelope`: required `value` (number | boolean | string | null), `type` (enum `Boolean, SByte, Byte, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float, Double, String, DateTime`), `quality` (enum `good, uncertain, bad, good_no_data`), `ts` (date-time, source timestamp), `gw_ts` (date-time), `seq` (integer ≥ 1); optional `stale` (boolean, default false).
-  - `uns-envelope`: required `value`, `quality` (same enum), `stale` (boolean), `ts`, `contract` (string, pattern `^[a-z0-9_]+@\d+\.\d+\.\d+$`), `model_rev` (integer ≥ 1), `seq` (integer ≥ 1), `source` (array of strings, minItems 1); optional `unit` (string).
+  - `uns-envelope`: required `value`, `quality` (same enum), `stale` (boolean), `ts`, `contract` (string, pattern `^[a-z0-9_]+@\d+\.\d+\.\d+$`), `model_rev` (integer ≥ 1), `seq` (integer ≥ 1), `source` (array of strings, minItems 1); optional `unit` (string). `seq` is **required**, not optional — see Task 9 and OQ-3's resolution: without it, a recomputed KPI is silently dropped.
   - `health`: required `status` (enum `online, offline`), `ts`, `version`; optional `sources` (map of source id → `{connected: boolean, since: date-time}`), `clock_skew_ms` (integer), `config_revision` (integer).
   - `metrics`: required `ts`, `values` (map string → number).
   - `gateway-config`: required `revision` (integer ≥ 1), `gateway_id` (pattern `^[a-z0-9_]+$`), `sources` (minItems 1). `source`: required `source_id` (same pattern), `endpoint` (pattern `^opc\.tcp://`), `security_policy` (enum `Basic256Sha256, None`), `security_mode` (enum `SignAndEncrypt, None`), `tags` (array of strings, minItems 1, uniqueItems); optional `username`, `password_env`, `sampling_interval_ms` (integer ≥ 0, default 0), `queue_size` (integer 1–10000, default 100).
@@ -181,7 +182,7 @@ concrete benefit ADR-0010 was accepted for.
 ### Task 2: Local stack — certificates, Mosquitto, TimescaleDB
 
 **Files:**
-- Create: `deploy/certs/make-certs.sh`, `deploy/mosquitto/mosquitto.conf`, `deploy/mosquitto/acl`, `deploy/timescale/init.sql`, `deploy/docker-compose.yml`
+- Create: `deploy/certs/make-certs.sh`, `deploy/mosquitto/mosquitto.conf`, `deploy/mosquitto/acl`, `deploy/timescale/init.sql`, `deploy/docker-compose.yml`, `deploy/docker-compose.dev.yml`
 - Test: `e2e/stack_test.go` (build tag `e2e`)
 
 **Interfaces:**
@@ -199,6 +200,22 @@ concrete benefit ADR-0010 was accepted for.
   `mosquitto.conf` must contain: `persistence true`, `listener 8883`, `require_certificate true`, `use_identity_as_username true`, `allow_anonymous false`, `acl_file`, `persistent_client_expiration 7d`, `max_queued_messages 5000000` (one hour at 1,000 msg/s for a disconnected historian, with headroom), `autosave_interval 30`.
   ACL: `gw1` writes `raw/v1/gw1/#`, `sys/v1/health/gw1` and `sys/v1/metrics/gw1`, reads `sys/v1/config/gw1/desired`, writes `sys/v1/config/gw1/reported`; `historian` reads `raw/v1/#`, `uns/v1/#` and `sys/v1/#` and writes `sys/v1/health/historian` and `sys/v1/metrics/historian`; `tester` read/write `#`. (From Plan 5 these are generated from grants rather than hand-written — [ADR-0008](../decisions/adr-0008-rbac-generates-broker-acls.md) — so treat this file as the generator's expected output.)
   `init.sql`: tables above, `create_hypertable('samples','time', chunk_time_interval => INTERVAL '1 day')`, compression segmented by `topic_id`, compression policy 7 days, retention policy 90 days. Pin the image tags (`eclipse-mosquitto:2.x`, current `timescale/timescaledb` 2.x pg16) in the compose file.
+
+  **Two compose files, and the split is a safety property, not tidiness.** `docker-compose.yml`
+  holds only what a customer runs: mosquitto, timescale, gateway, historian.
+  `docker-compose.dev.yml` is an overlay holding the test-only services — the scripted OPC UA test
+  server (Task 3) and Toxiproxy (Task 10) — plus the env overrides that point the gateway at
+  Toxiproxy instead of straight at the broker. The test server is an unauthenticated OPC UA endpoint
+  by default, so the production file must not be *able* to start it; a compose profile would leave it
+  one stray environment variable away from running at a customer site. Everything test-related is
+  therefore started explicitly:
+
+  ```
+  docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml up
+  ```
+
+  The `Makefile` wraps this as `make dev` (full stack with fixtures) and `make up` (production
+  shape), and `make e2e` uses the dev overlay.
 
 - [ ] **Step 4: Run and verify they pass** (`make certs && make e2e RUN=Stack`)
 
@@ -250,7 +267,10 @@ concrete benefit ADR-0010 was accepted for.
 
 - [ ] **Step 4: Run and verify they pass**
 
-- [ ] **Step 5: Add `testserver` service to `deploy/docker-compose.yml`** (scenario chosen by env var `SCENARIO`, default `basic.json`) and commit — `feat(test): scripted OPC UA test server and scenarios`
+- [ ] **Step 5: Add the `testserver` service to `deploy/docker-compose.dev.yml`** — the test-only
+  overlay, never the production file (Task 2 Step 3). Scenario chosen by env var `SCENARIO`, default
+  `basic.json`. Verify: `docker compose -f deploy/docker-compose.yml config --services` does not list
+  `testserver`. Commit — `feat(test): scripted OPC UA test server and scenarios`
 
 ---
 
@@ -449,7 +469,7 @@ concrete benefit ADR-0010 was accepted for.
 - [ ] **Step 1: Write the tests**
 
   Decode: `TestRawBoolBecomesNum` (true → 1.0, seq kept). `TestUnsStringBecomesTxt` (seq preserved from the envelope). `TestMetricsExpandPerValue` (3 entries → 3 rows with suffixed topics). `TestMalformedJSONIsDecodeError`. `TestSchemaInvalidRawIsDecodeError` (quality `stale`, which is not a quality value). `TestClassifyPlanes` (one case per plane, plus an unknown prefix → `KindIgnore`).
-  Store: `TestSameMessageTwiceStoresOnce` (first flush `Inserted == 1`, second flush of the same row `Inserted == 0`). `TestTopicCacheReusesIDs` (two flushes, one `topics` row). `TestOutOfOrderTimesAllStored`. `TestFlush5000RowsUnder500ms` (local compose DB; asserted, guards the 12,000 msg/s replay path).
+  Store: `TestSameMessageTwiceStoresOnce` (first flush `Inserted == 1`, second flush of the same row `Inserted == 0`). `TestTopicCacheReusesIDs` (two flushes, one `topics` row). `TestOutOfOrderTimesAllStored`. `TestRecomputedKpiIsStoredNotDropped` — two uns rows with the same topic and the same `time` but different `seq` and different values both land, which is the regression test for the defect that closed OQ-3; with `seq` fixed at `-1` the second row would be discarded by `ON CONFLICT DO NOTHING`. `TestFlush5000RowsUnder500ms` (local compose DB; asserted, guards the 12,000 msg/s replay path).
 
 - [ ] **Step 2: Run and verify they fail** (`go test ./platform/...`)
 
@@ -464,7 +484,7 @@ concrete benefit ADR-0010 was accepted for.
 ### Task 10: End-to-end drills and load tests
 
 **Files:**
-- Create: `e2e/pipeline_test.go`, `e2e/drills_test.go`, `e2e/load_test.go`, `e2e/helpers.go`; Toxiproxy between gateway and broker in `deploy/docker-compose.yml`
+- Create: `e2e/pipeline_test.go`, `e2e/drills_test.go`, `e2e/load_test.go`, `e2e/helpers.go`; Toxiproxy between gateway and broker in `deploy/docker-compose.dev.yml` (test-only overlay, not the production file)
 - Modify: `Makefile` (`e2e` target with `RUN` filter), `.github/workflows/ci.yml` (e2e job)
 
 **Interfaces:**

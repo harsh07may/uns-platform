@@ -126,7 +126,7 @@ Owner decisions that affect scope. Carried from the MVP design plus those raised
 | --- | --- | --- | --- |
 | OQ-1 | Partner: will they add part and reject counters in the PLC? Confirm the OPC UA runtime licence on both PLCs. | Phase 0 counting accuracy | Harsh |
 | OQ-2 | Partner: second station's controller model and firmware; air-pressure tag, units and normal range; measured ideal cycle time. | Phase 0 demo content | Harsh |
-| OQ-3 | Does the "no duplicates" guarantee extend to the UNS plane, requiring a per-publisher sequence there? Or is it stated as raw-plane-only? | Contract schemas | Harsh |
+| ~~OQ-3~~ | ~~Does the "no duplicates" guarantee extend to the UNS plane?~~ **Closed 2026-11-30: yes, and it is required rather than optional.** Without a per-publisher sequence, a recomputed KPI collides with the original on the dedup key and is silently discarded — a correctness bug, not a weaker guarantee. Reasoning in [`../architecture/namespace-and-contracts.md`](../architecture/namespace-and-contracts.md) §3.1. | — | — |
 | ~~OQ-4~~ | ~~Accept the single-language recommendation (Go + TypeScript, dropping Rust)?~~ **Closed 2026-11-30: accepted.** [ADR-0010](../decisions/adr-0010-go-and-typescript.md) applied throughout, including Plan 1. | — | — |
 | OQ-5 | Target customer site size in tags, lines and sites, to replace the five unset product performance baselines and the constants derived from them. | NFR sign-off | Harsh |
 | OQ-6 | Is read-only permanent or a Phase 4+ capability? | Positioning, ADR-0012 | Harsh |

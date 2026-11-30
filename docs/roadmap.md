@@ -49,9 +49,33 @@ This is substantially the existing MVP design and Plan 1, with the conventions c
 **What the product is:** a credible, reliable UNS gateway and modelling engine with a first-class
 namespace. Demonstrable, not yet sellable as a governed platform.
 
-**Open questions that must close:** OQ-1, OQ-2 (partner inputs), OQ-3 (UNS-plane sequencing),
-OQ-5 (performance baselines), OQ-9 (test-fixture language, Task 3 only). OQ-4 closed — the stack is
-Go and TypeScript ([ADR-0010](decisions/adr-0010-go-and-typescript.md)).
+### Phase 0 readiness
+
+What has to be true before work starts, and what each remaining open question actually gates. The
+point of the table is that **nothing blocks Task 1** — so the team can start while the partner
+questions are still in flight, rather than waiting on them.
+
+| Gate | State | Blocks |
+| --- | --- | --- |
+| Stack decided | **Done** — Go + TypeScript, two deployables (ADR-0010, ADR-0011) | Task 1 (repo layout, generators, CI) |
+| Topic convention frozen | **Done** — three versioned planes (ADR-0003) | Tasks 1, 2, 6, 7, 8, 9 |
+| Envelope schemas frozen | **Done** — quality enum (ADR-0007), required `seq` on both planes (OQ-3) | Task 1 |
+| Contract versioning decided | **Done** — per-contract semver, major in the topic (ADR-0004) | Plan 2, not Plan 1 |
+| OQ-9 test-fixture language | Decided, reversible — Python + `asyncua` | Task 3 only |
+| OQ-5 performance baselines | **Open.** Proposed values are safe for the rig; they set `max_queued_messages` (Task 2), the outbox cap (Task 5) and the load-test targets (Task 10) | Task 10's pass marks, not Task 1 |
+| OQ-1, OQ-2 partner inputs | **Open.** PLC counters, OPC UA licences, second controller, air-pressure tag and range, measured ideal cycle time | Rig work from week 3; the simulator covers Tasks 1–10 |
+| OQ-6 read-only permanence | **Open.** Positioning question; the code is read-only either way | Nothing in Phase 0 |
+| OQ-7 commercial model | **Open** | Nothing until Phase 2 |
+| OQ-8 i3X conformance level | **Open** | Nothing until Phase 2 |
+
+**Start order:** Task 1 (contracts and codegen) → Task 2 (local stack) → Task 3 (test fixture) →
+Tasks 4–8 (gateway) → Task 9 (historian) → Task 10 (drills and load). Tasks 1–3 are the critical
+path: nothing else can be tested until the fixture serves a scenario.
+
+**The two things most likely to go wrong**, from the review of Plan 1's own risk list: node IDs with
+MQTT-reserved characters (Task 6) and the gateway killed mid-publish with `seq` continuity (Tasks 5
+and 7). Both have named tests; neither is discovered late if those tests are written first, which is
+what the plan's step order enforces.
 
 ---
 

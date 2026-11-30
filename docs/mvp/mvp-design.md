@@ -282,7 +282,9 @@ produced the message, so any disputed value can be recomputed.
 **Amended from the original:** the global `"model": "v3"` is replaced by a per-contract semantic
 version, because one global version churned every topic whenever any type changed
 ([ADR-0004](../decisions/adr-0004-contracts-as-versioned-interfaces.md)). A per-publisher `seq` is
-added to the UNS plane so deduplication is possible there too (open question OQ-3).
+**required** on the UNS plane: without it a KPI that recomputes on late data collides with its own
+earlier value on the historian's dedup key and the correction is silently discarded (OQ-3, closed —
+reasoning in [`namespace-and-contracts.md`](../architecture/namespace-and-contracts.md) §3.1).
 
 `quality` is one of `good`, `uncertain`, `bad` or `good_no_data`, matching OPC UA and i3X; staleness
 is a separate boolean, because a retained good value from a disconnected source is of unknown
@@ -359,9 +361,9 @@ the namespace, opening it through i3X and MCP, and scaling across sites — is i
 
 Tracked, with owners and what each one blocks, in
 [`docs/product/scope-and-boundaries.md`](../product/scope-and-boundaries.md) §6 (OQ-1 to OQ-8). Three
-new ones were raised by the review: UNS-plane deduplication (OQ-3), whether read-only is permanent
-(OQ-6) and the test-fixture language (OQ-9). The language decision (OQ-4) is closed — Go and
-TypeScript.
+new ones were raised by the review: whether read-only is permanent (OQ-6) and the test-fixture
+language (OQ-9). Two are already closed — the language decision (OQ-4: Go and TypeScript) and
+UNS-plane deduplication (OQ-3: required).
 
 - [ ] Partner: would they add part and reject counters in the PLC (a small change)? Also confirm the OPC UA runtime licence on both PLCs.
 - [ ] Partner: model and firmware of the second station's controller.
