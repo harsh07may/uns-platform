@@ -89,7 +89,15 @@ pub fn classify(topic: &str) -> TopicKind {
 
 /// decode turns one message into the rows it should store. A topic that is not
 /// history yields none.
+///
+/// An empty payload yields none either. In MQTT a zero-length retained publish
+/// is how a retained message is cleared, and every subscriber sees it: reading
+/// that as a malformed payload counted thousands of decode errors for what is
+/// really an instruction to the broker, not data.
 pub fn decode(topic: &str, payload: &[u8]) -> Result<Vec<Row>, DecodeError> {
+    if payload.is_empty() {
+        return Ok(Vec::new());
+    }
     match classify(topic) {
         TopicKind::Ignore => Ok(Vec::new()),
         TopicKind::Raw => decode_raw(topic, payload),

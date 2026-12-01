@@ -1,0 +1,746 @@
+//go:build e2e
+
+// Package e2e drives the whole stack: broker, database, test server, gateway
+// and historian, all in compose.
+//
+// The drills here are the point of the plan. Every one of them breaks
+// something on purpose and then checks that nothing was lost and nothing was
+// stored twice.
+package e2e
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/eclipse/paho.golang/packets"
+	"github.com/eclipse/paho.golang/paho"
+	"github.com/jackc/pgx/v5"
+
+	"uns/gateway/mqtt"
+	"uns/gateway/topic"
+)
+
+const (
+	brokerAddr  = "localhost:8883"
+	brokerHost  = "localhost"
+	databaseURL = "postgres://uns:uns@localhost:5432/uns"
+	composeFile = "../deploy/docker-compose.yml"
+	certsOut    = "../deploy/certs/out"
+
+	metricsURL     = "http://localhost:9101/metrics"
+	historianURL   = "http://localhost:9102/metrics"
+	statsURL       = "http://localhost:9103/stats"
+	toxiproxyAPI   = "http://localhost:8474"
+	scenariosDir   = "../testdata/scenarios"
+	gatewayID      = "gw1"
+	sourceID       = "plc1"
+	desiredTopic   = "config/gw1/desired"
+	reportedTopic  = "config/gw1/reported"
+	healthTopic    = "_meta/gw1/health"
+	gwMetricsTopic = "_meta/gw1/metrics"
+	rawPrefix      = "raw/gw1/plc1/"
+)
+
+// --- broker ----------------------------------------------------------------
+
+// tlsConfigFor trusts the stack CA and, unless client is empty, presents that
+// client's certificate.
+func tlsConfigFor(t *testing.T, client string) *tls.Config {
+	t.Helper()
+	caPEM, err := os.ReadFile(filepath.Join(certsOut, "ca.crt"))
+	if err != nil {
+		t.Fatalf("read CA (run `make certs`): %v", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		t.Fatal("CA certificate did not parse")
+	}
+	cfg := &tls.Config{RootCAs: pool, ServerName: brokerHost, MinVersion: tls.VersionTLS12}
+	if client == "" {
+		return cfg
+	}
+	pair, err := tls.LoadX509KeyPair(
+		filepath.Join(certsOut, client+".crt"),
+		filepath.Join(certsOut, client+".key"),
+	)
+	if err != nil {
+		t.Fatalf("load %s key pair: %v", client, err)
+	}
+	cfg.Certificates = []tls.Certificate{pair}
+	return cfg
+}
+
+// connect opens an MQTT 5 session as the named client. The broker takes the
+// certificate CN as the username, so the client name decides the ACL applied.
+func connect(t *testing.T, client, clientID string, cleanStart bool) *paho.Client {
+	t.Helper()
+	conn, err := tls.Dial("tcp", brokerAddr, tlsConfigFor(t, client))
+	if err != nil {
+		t.Fatalf("dial broker as %s: %v", client, err)
+	}
+	// A tls.Conn is not safe for concurrent writes and paho writes from the
+	// calling goroutine, so wrap it as autopaho does for its own connections.
+	c := paho.NewClient(paho.ClientConfig{Conn: packets.NewThreadSafeConn(conn)})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	ack, err := c.Connect(ctx, &paho.Connect{
+		ClientID:   clientID,
+		CleanStart: cleanStart,
+		KeepAlive:  30,
+	})
+	if err != nil {
+		t.Fatalf("connect as %s: %v", client, err)
+	}
+	if ack.ReasonCode != 0 {
+		t.Fatalf("connect as %s refused: reason 0x%02x", client, ack.ReasonCode)
+	}
+	t.Cleanup(func() {
+		_ = c.Disconnect(&paho.Disconnect{ReasonCode: 0})
+		_ = conn.Close()
+	})
+	return c
+}
+
+// subscribeJSON subscribes and hands each payload to handle, in arrival order.
+//
+// It uses the gateway's own client, which re-subscribes on every connection.
+// The first version was a bare paho client over one TLS connection, which does
+// neither: stopping the broker silenced the watcher permanently, so the drill
+// that restarts the broker reported that no data was flowing when the gateway
+// had in fact resumed publishing. A consumer that cannot survive an outage
+// cannot be used to judge one.
+func subscribeJSON(t *testing.T, filter, clientID string, handle func(topic string, payload []byte)) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	c, err := mqtt.Connect(ctx, mqtt.Options{
+		URL:           "mqtts://" + brokerAddr,
+		ClientID:      clientID,
+		CAFile:        filepath.Join(certsOut, "ca.crt"),
+		CertFile:      filepath.Join(certsOut, "tester.crt"),
+		KeyFile:       filepath.Join(certsOut, "tester.key"),
+		Subscriptions: []string{filter},
+		OnMessage:     handle,
+		WaitFor:       30 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("subscribe to %s: %v", filter, err)
+	}
+	// Cleanups run in reverse order, so this disconnects before cancel tears
+	// the connection manager down.
+	t.Cleanup(func() {
+		dctx, dcancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer dcancel()
+		_ = c.Disconnect(dctx)
+	})
+}
+
+// publishReason publishes at QoS 1 and reports the PUBACK reason code.
+//
+// In MQTT 5 every code below 0x80 is a success: a publish with no subscribers
+// answers 0x10 ("no matching subscribers"), which is an accepted message, not
+// a refusal. A broker that refuses on ACL grounds answers at or above 0x80.
+func publishReason(t *testing.T, c *paho.Client, topic string, retain bool) byte {
+	t.Helper()
+	return publishPayload(t, c, topic, []byte(`{"probe":true}`), retain)
+}
+
+func publishPayload(t *testing.T, c *paho.Client, topic string, payload []byte, retain bool) byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	resp, err := c.Publish(ctx, &paho.Publish{
+		Topic:   topic,
+		QoS:     1,
+		Retain:  retain,
+		Payload: payload,
+	})
+	if resp != nil {
+		return resp.ReasonCode
+	}
+	if err != nil {
+		t.Fatalf("publish to %s: no PUBACK and no reason code: %v", topic, err)
+	}
+	t.Fatalf("publish to %s: neither response nor error", topic)
+	return 0
+}
+
+// --- database --------------------------------------------------------------
+
+var (
+	dbMu   sync.Mutex
+	dbConn *pgx.Conn
+)
+
+// connectDB returns a database connection shared by the whole test binary.
+//
+// It is shared deliberately. The drills poll the stored row count to decide
+// when the pipeline has gone quiet, and an earlier version opened a connection
+// per poll: the connections were only closed when the test ended, so a few
+// minutes of polling exhausted Postgres and the drill failed with "failed to
+// connect" rather than with anything about the pipeline.
+func connectDB(t *testing.T) *pgx.Conn {
+	t.Helper()
+	dbMu.Lock()
+	defer dbMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	if dbConn != nil {
+		if err := dbConn.Ping(ctx); err == nil {
+			return dbConn
+		}
+		// The stack may have been restarted under us; reconnect.
+		_ = dbConn.Close(context.Background())
+		dbConn = nil
+	}
+
+	conn, err := pgx.Connect(ctx, databaseURL)
+	if err != nil {
+		t.Fatalf("connect to the database (run `make stack-up`): %v", err)
+	}
+	dbConn = conn
+	return dbConn
+}
+
+// rowCount is how many sample rows exist under a topic prefix.
+func rowCount(t *testing.T, topicPrefix string) int {
+	t.Helper()
+	conn := connectDB(t)
+	var n int64
+	err := conn.QueryRow(context.Background(), `
+		SELECT count(*) FROM samples s JOIN topics t ON t.id = s.topic_id
+		WHERE t.topic LIKE $1`, topicPrefix+"%").Scan(&n)
+	if err != nil {
+		t.Fatalf("count rows under %s: %v", topicPrefix, err)
+	}
+	return int(n)
+}
+
+// duplicateCount is how many raw rows share a (topic, seq) with another.
+//
+// Every raw sample has its own sequence number, so any repeat means the same
+// message was stored twice, which would make every count and average wrong.
+func duplicateCount(t *testing.T) int {
+	t.Helper()
+	conn := connectDB(t)
+	var n int64
+	err := conn.QueryRow(context.Background(), `
+		SELECT count(*) - count(DISTINCT (s.topic_id, s.seq))
+		FROM samples s JOIN topics t ON t.id = s.topic_id
+		WHERE t.kind = 'raw'`).Scan(&n)
+	if err != nil {
+		t.Fatalf("count duplicates: %v", err)
+	}
+	return int(n)
+}
+
+// distinctSeqRange reports the lowest and highest sequence number stored above
+// `above` for a topic prefix, and how many distinct ones there are. A
+// contiguous range means nothing was lost.
+//
+// `above` is a watermark, and it matters. The gateway publishes across several
+// connections, so sequence order is not arrival order at the historian, and
+// the bottom of any range is therefore ragged: an earlier version of the
+// drills cleared the table while data was flowing and then reported one
+// missing sequence number, which turned out to be a row stored by a batch that
+// committed just before the delete while its neighbours committed just after.
+// Taking a watermark once the pipeline is running steadily removes that edge.
+func distinctSeqRange(t *testing.T, topicPrefix string, above int) (low, high, distinct int) {
+	t.Helper()
+	conn := connectDB(t)
+	var lo, hi, count *int64
+	err := conn.QueryRow(context.Background(), `
+		SELECT min(s.seq), max(s.seq), count(DISTINCT s.seq)
+		FROM samples s JOIN topics t ON t.id = s.topic_id
+		WHERE t.topic LIKE $1 AND s.seq > $2`, topicPrefix+"%", int64(above)).Scan(&lo, &hi, &count)
+	if err != nil {
+		t.Fatalf("read the sequence range under %s: %v", topicPrefix, err)
+	}
+	if lo == nil || hi == nil || count == nil {
+		return 0, 0, 0
+	}
+	return int(*lo), int(*hi), int(*count)
+}
+
+// highestSeq is the largest sequence number stored so far, used as a watermark
+// before a drill starts breaking things.
+func highestSeq(t *testing.T, topicPrefix string) int {
+	t.Helper()
+	_, high, _ := distinctSeqRange(t, topicPrefix, 0)
+	return high
+}
+
+// truncateSamples clears stored history. Only safe when nothing is flowing:
+// the drills use a sequence watermark instead, because deleting rows while
+// batches are committing leaves a ragged boundary.
+func truncateSamples(t *testing.T) {
+	t.Helper()
+	conn := connectDB(t)
+	if _, err := conn.Exec(context.Background(), "DELETE FROM samples"); err != nil {
+		t.Fatalf("clear samples: %v", err)
+	}
+}
+
+// --- HTTP ------------------------------------------------------------------
+
+func httpClient() *http.Client {
+	// The stack is on localhost; an HTTP proxy in the environment must not be
+	// consulted for it.
+	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil}}
+}
+
+func httpGet(t *testing.T, url string) (string, bool) {
+	t.Helper()
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		t.Fatalf("build request for %s: %v", url, err)
+	}
+	resp, err := httpClient().Do(req)
+	if err != nil {
+		return "", false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", false
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", false
+	}
+	return string(body), true
+}
+
+// generatedCount is how many value changes the test server has applied, which
+// is how many raw messages the gateway should have produced.
+func generatedCount(t *testing.T) int {
+	t.Helper()
+	body, ok := httpGet(t, statsURL)
+	if !ok {
+		t.Fatalf("read %s (run `make stack-up`)", statsURL)
+	}
+	var stats struct {
+		Changes int `json:"changes"`
+	}
+	if err := json.Unmarshal([]byte(body), &stats); err != nil {
+		t.Fatalf("parse %s: %v (%s)", statsURL, err, body)
+	}
+	return stats.Changes
+}
+
+// gatewayMetric reads one value from the gateway's /metrics endpoint,
+// reporting false while the endpoint is unreachable: a restarting container
+// refuses connections for a moment and that is not a failure.
+func gatewayMetric(t *testing.T, name string) (float64, bool) {
+	t.Helper()
+	body, ok := httpGet(t, metricsURL)
+	if !ok {
+		return 0, false
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if !strings.HasPrefix(line, name+" ") {
+			continue
+		}
+		v, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimPrefix(line, name+" ")), 64)
+		if err != nil {
+			return 0, false
+		}
+		return v, true
+	}
+	return 0, false
+}
+
+// historianMetric reads one value from the historian's /metrics endpoint,
+// reporting false while it is unreachable.
+func historianMetric(t *testing.T, name string) (float64, bool) {
+	t.Helper()
+	body, ok := httpGet(t, historianURL)
+	if !ok {
+		return 0, false
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if !strings.HasPrefix(line, name+" ") {
+			continue
+		}
+		v, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimPrefix(line, name+" ")), 64)
+		if err != nil {
+			return 0, false
+		}
+		return v, true
+	}
+	return 0, false
+}
+
+// --- toxiproxy -------------------------------------------------------------
+
+// cutBrokerLink stalls everything the gateway sends to the broker without
+// closing the connection, which is what a network that has gone away looks
+// like to a client holding an open socket.
+func cutBrokerLink(t *testing.T, name string) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{
+		"name":       name,
+		"type":       "timeout",
+		"stream":     "upstream",
+		"toxicity":   1.0,
+		"attributes": map[string]any{"timeout": 0},
+	})
+	req, err := http.NewRequest("POST", toxiproxyAPI+"/proxies/mosquitto/toxics",
+		strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatalf("build toxic request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := httpClient().Do(req)
+	if err != nil {
+		t.Fatalf("add toxic (run `make stack-up`): %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		t.Fatalf("add toxic: status %d", resp.StatusCode)
+	}
+	t.Cleanup(func() { restoreBrokerLink(t, name) })
+}
+
+func restoreBrokerLink(t *testing.T, name string) {
+	t.Helper()
+	req, err := http.NewRequest("DELETE", toxiproxyAPI+"/proxies/mosquitto/toxics/"+name, nil)
+	if err != nil {
+		return
+	}
+	resp, err := httpClient().Do(req)
+	if err != nil {
+		return
+	}
+	_ = resp.Body.Close()
+}
+
+// --- compose ---------------------------------------------------------------
+
+func compose(t *testing.T, args ...string) {
+	t.Helper()
+	cmd := exec.Command("docker", append([]string{"compose", "-f", composeFile}, args...)...)
+	cmd.Env = append(os.Environ(),
+		"SCENARIO="+currentScenario(),
+		"GW_MQTT_URL="+currentBrokerURL())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("docker compose %v: %v\n%s", args, err, out)
+	}
+}
+
+var scenarioMu sync.Mutex
+var scenarioInUse = "basic.json"
+
+func currentScenario() string {
+	scenarioMu.Lock()
+	defer scenarioMu.Unlock()
+	return scenarioInUse
+}
+
+// useScenario restarts the test server on a different scenario and restores
+// the default afterwards, so a load drill does not change what later tests
+// see.
+func useScenario(t *testing.T, name string) {
+	t.Helper()
+	scenarioMu.Lock()
+	previous := scenarioInUse
+	scenarioInUse = name
+	scenarioMu.Unlock()
+
+	compose(t, "up", "-d", "--force-recreate", "testserver")
+	waitForStats(t, 60*time.Second)
+
+	t.Cleanup(func() {
+		scenarioMu.Lock()
+		scenarioInUse = previous
+		scenarioMu.Unlock()
+		compose(t, "up", "-d", "--force-recreate", "testserver")
+		waitForStats(t, 60*time.Second)
+	})
+}
+
+const (
+	directBrokerURL  = "mqtts://mosquitto:8883"
+	proxiedBrokerURL = "mqtts://toxiproxy:18883"
+)
+
+var brokerURLMu sync.Mutex
+var brokerURLInUse = directBrokerURL
+
+func currentBrokerURL() string {
+	brokerURLMu.Lock()
+	defer brokerURLMu.Unlock()
+	return brokerURLInUse
+}
+
+// useProxiedBroker recreates the gateway with its broker link routed through
+// toxiproxy, so a drill can stall it, and puts it back afterwards.
+//
+// Only the drill that needs a cuttable link pays for this. Proxying every
+// connection halved throughput, 6,474 msg/s against 16,105 direct, and it is
+// not how the gateway runs in production either.
+func useProxiedBroker(t *testing.T) {
+	t.Helper()
+	brokerURLMu.Lock()
+	brokerURLInUse = proxiedBrokerURL
+	brokerURLMu.Unlock()
+
+	compose(t, "up", "-d", "--force-recreate", "gateway")
+	waitForGatewayHealthy(t, 3*time.Minute)
+
+	t.Cleanup(func() {
+		brokerURLMu.Lock()
+		brokerURLInUse = directBrokerURL
+		brokerURLMu.Unlock()
+		compose(t, "up", "-d", "--force-recreate", "gateway")
+		waitForGatewayHealthy(t, 3*time.Minute)
+	})
+}
+
+// waitForGatewayHealthy waits until the gateway serves its metrics endpoint,
+// which it only does once it has started.
+func waitForGatewayHealthy(t *testing.T, timeout time.Duration) {
+	t.Helper()
+	waitFor(t, timeout, "the gateway to serve its metrics endpoint", func() bool {
+		_, ok := gatewayMetric(t, "published_total")
+		return ok
+	})
+}
+
+func waitForStats(t *testing.T, timeout time.Duration) {
+	t.Helper()
+	waitFor(t, timeout, "the test server to report stats", func() bool {
+		_, ok := httpGet(t, statsURL)
+		return ok
+	})
+}
+
+// --- configuration ---------------------------------------------------------
+
+// scenarioTags is every node id a scenario serves, scripted tags first and
+// then the generated ones, named as the test server names them.
+func scenarioTags(t *testing.T, scenario string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(scenariosDir, scenario))
+	if err != nil {
+		t.Fatalf("read scenario %s: %v", scenario, err)
+	}
+	var doc struct {
+		Tags []struct {
+			NodeID string `json:"node_id"`
+		} `json:"tags"`
+		Generators []struct {
+			Prefix string `json:"prefix"`
+			Count  int    `json:"count"`
+		} `json:"generators"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("parse scenario %s: %v", scenario, err)
+	}
+
+	var tags []string
+	for _, tag := range doc.Tags {
+		tags = append(tags, tag.NodeID)
+	}
+	for _, g := range doc.Generators {
+		for i := 1; i <= g.Count; i++ {
+			tags = append(tags, fmt.Sprintf("%s%04d", g.Prefix, i))
+		}
+	}
+	if len(tags) == 0 {
+		t.Fatalf("scenario %s declares no tags", scenario)
+	}
+	return tags
+}
+
+// nextRevision is a revision certainly higher than any a previous run left in
+// the retained desired message, which the gateway would otherwise ignore.
+func nextRevision() int {
+	return int(time.Now().Unix())
+}
+
+// deployConfig publishes a desired configuration covering a scenario's tags
+// and waits for the gateway to report it applied.
+func deployConfig(t *testing.T, revision int, scenario string) {
+	t.Helper()
+	tags := scenarioTags(t, scenario)
+
+	cfg := map[string]any{
+		"revision":   revision,
+		"gateway_id": gatewayID,
+		"sources": []any{map[string]any{
+			"source_id":            sourceID,
+			"endpoint":             "opc.tcp://testserver:4840",
+			"security_policy":      "None",
+			"security_mode":        "None",
+			"tags":                 tags,
+			"sampling_interval_ms": 0,
+			"queue_size":           100,
+		}},
+	}
+	payload, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("encode desired config: %v", err)
+	}
+
+	pub := connect(t, "tester", fmt.Sprintf("deployer-%d", time.Now().UnixNano()), true)
+	if code := publishPayload(t, pub, desiredTopic, payload, true); code >= 0x80 {
+		t.Fatalf("publishing desired config: reason 0x%02x", code)
+	}
+	waitForReport(t, revision, "applied", 120*time.Second)
+}
+
+// waitForReport waits for the gateway's retained report to show an outcome.
+func waitForReport(t *testing.T, revision int, status string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var lastRev int
+	var lastStatus, lastErr string
+
+	for time.Now().Before(deadline) {
+		rev, st, errText, ok := readReport(t)
+		if ok {
+			lastRev, lastStatus, lastErr = rev, st, errText
+			if rev == revision && st == status {
+				return
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Fatalf("%s did not report revision %d as %q within %s "+
+		"(last seen revision %d, status %q, error %q)",
+		reportedTopic, revision, status, timeout, lastRev, lastStatus, lastErr)
+}
+
+func readReport(t *testing.T) (revision int, status, errText string, ok bool) {
+	t.Helper()
+	got := make(chan [3]string, 1)
+
+	conn, err := tls.Dial("tcp", brokerAddr, tlsConfigFor(t, "tester"))
+	if err != nil {
+		return 0, "", "", false
+	}
+	defer conn.Close()
+
+	c := paho.NewClient(paho.ClientConfig{
+		Conn: packets.NewThreadSafeConn(conn),
+		OnPublishReceived: []func(paho.PublishReceived) (bool, error){
+			func(pr paho.PublishReceived) (bool, error) {
+				var r struct {
+					Revision int    `json:"revision"`
+					Status   string `json:"status"`
+					Error    string `json:"error"`
+				}
+				if err := json.Unmarshal(pr.Packet.Payload, &r); err == nil {
+					select {
+					case got <- [3]string{strconv.Itoa(r.Revision), r.Status, r.Error}:
+					default:
+					}
+				}
+				return true, nil
+			},
+		},
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := c.Connect(ctx, &paho.Connect{
+		ClientID:   fmt.Sprintf("report-reader-%d", time.Now().UnixNano()),
+		CleanStart: true,
+		KeepAlive:  30,
+	}); err != nil {
+		return 0, "", "", false
+	}
+	defer func() { _ = c.Disconnect(&paho.Disconnect{ReasonCode: 0}) }()
+
+	if _, err := c.Subscribe(ctx, &paho.Subscribe{
+		Subscriptions: []paho.SubscribeOptions{{Topic: reportedTopic, QoS: 1}},
+	}); err != nil {
+		return 0, "", "", false
+	}
+
+	select {
+	case v := <-got:
+		rev, _ := strconv.Atoi(v[0])
+		return rev, v[1], v[2], true
+	case <-time.After(3 * time.Second):
+		return 0, "", "", false
+	}
+}
+
+// --- waiting ---------------------------------------------------------------
+
+// waitDepthZero waits until the gateway reports an empty buffer, which is how
+// a drill knows a backlog has been published.
+//
+// It reads the gateway's own /metrics endpoint rather than its metrics topic.
+// The topic would be more faithful, and TestSustained1000PerSecond does judge
+// the gateway by it, but a subscriber here has to survive the broker being
+// stopped and started mid-drill: a plain MQTT session dropped while the broker
+// settles stays dead and the helper then waits out its whole timeout seeing
+// nothing, which is how the first run of the broker outage drill failed. The
+// HTTP endpoint has no session to lose, and gatewayMetric already treats an
+// unreachable endpoint as "not yet".
+func waitDepthZero(t *testing.T, timeout time.Duration) {
+	t.Helper()
+	waitFor(t, timeout, "the gateway's buffer to reach zero", func() bool {
+		depth, ok := gatewayMetric(t, "buffer_depth")
+		return ok && depth == 0
+	})
+}
+
+func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Fatalf("timed out after %s waiting for %s", timeout, what)
+}
+
+// envDuration reads a duration from the environment, so the long runs the plan
+// asks for can be made by hand without editing code.
+func envDuration(t *testing.T, name string, def time.Duration) time.Duration {
+	t.Helper()
+	raw := os.Getenv(name)
+	if raw == "" {
+		return def
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		t.Fatalf("%s %q is not a duration: %v", name, raw, err)
+	}
+	return d
+}
+
+// outageDuration is how long a drill breaks something. E2E_OUTAGE overrides
+// it, so the one-hour broker outage can be run by hand.
+func outageDuration(t *testing.T, def time.Duration) time.Duration {
+	t.Helper()
+	return envDuration(t, "E2E_OUTAGE", def)
+}
+
+// encodeNodeID is the gateway's own topic encoding, imported rather than
+// reimplemented: a second copy here would drift from the one the gateway
+// publishes with and the drills would stop checking anything.
+func encodeNodeID(nodeID string) string {
+	return topic.EncodeNodeID(nodeID)
+}

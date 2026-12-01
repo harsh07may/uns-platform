@@ -15,7 +15,7 @@ import (
 
 	"uns/gateway/internal/buffer"
 	"uns/gateway/internal/health"
-	"uns/gateway/internal/mqtt"
+	"uns/gateway/mqtt"
 )
 
 const (

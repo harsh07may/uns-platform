@@ -8,127 +8,14 @@ package e2e
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"net"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/eclipse/paho.golang/packets"
 	"github.com/eclipse/paho.golang/paho"
-	"github.com/jackc/pgx/v5"
 )
-
-const (
-	brokerAddr  = "localhost:8883"
-	brokerHost  = "localhost"
-	databaseURL = "postgres://uns:uns@localhost:5432/uns"
-	composeFile = "../deploy/docker-compose.yml"
-	certsOut    = "../deploy/certs/out"
-)
-
-// --- helpers ---------------------------------------------------------------
-
-// tlsConfigFor builds a client TLS config trusting the stack CA. When client
-// is empty the config carries no client certificate, which the broker must
-// reject because it sets require_certificate true.
-func tlsConfigFor(t *testing.T, client string) *tls.Config {
-	t.Helper()
-	caPEM, err := os.ReadFile(filepath.Join(certsOut, "ca.crt"))
-	if err != nil {
-		t.Fatalf("read CA (run `make certs`): %v", err)
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(caPEM) {
-		t.Fatal("CA certificate did not parse")
-	}
-	cfg := &tls.Config{RootCAs: pool, ServerName: brokerHost, MinVersion: tls.VersionTLS12}
-	if client == "" {
-		return cfg
-	}
-	pair, err := tls.LoadX509KeyPair(
-		filepath.Join(certsOut, client+".crt"),
-		filepath.Join(certsOut, client+".key"),
-	)
-	if err != nil {
-		t.Fatalf("load %s key pair: %v", client, err)
-	}
-	cfg.Certificates = []tls.Certificate{pair}
-	return cfg
-}
-
-// connect opens an MQTT 5 session as the named client. The broker takes the
-// certificate CN as the username, so the client name decides the ACL applied.
-func connect(t *testing.T, client, clientID string, cleanStart bool) *paho.Client {
-	t.Helper()
-	conn, err := tls.Dial("tcp", brokerAddr, tlsConfigFor(t, client))
-	if err != nil {
-		t.Fatalf("dial broker as %s: %v", client, err)
-	}
-	// A tls.Conn is not safe for concurrent writes and paho writes from the
-	// calling goroutine, so wrap it as autopaho does for its own connections.
-	c := paho.NewClient(paho.ClientConfig{Conn: packets.NewThreadSafeConn(conn)})
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	ack, err := c.Connect(ctx, &paho.Connect{
-		ClientID:   clientID,
-		CleanStart: cleanStart,
-		KeepAlive:  30,
-	})
-	if err != nil {
-		t.Fatalf("connect as %s: %v", client, err)
-	}
-	if ack.ReasonCode != 0 {
-		t.Fatalf("connect as %s refused: reason 0x%02x", client, ack.ReasonCode)
-	}
-	t.Cleanup(func() {
-		_ = c.Disconnect(&paho.Disconnect{ReasonCode: 0})
-		_ = conn.Close()
-	})
-	return c
-}
-
-// publishReason publishes at QoS 1 and reports the PUBACK reason code.
-//
-// In MQTT 5 every code below 0x80 is a success: a publish with no subscribers
-// answers 0x10 ("no matching subscribers"), which is an accepted message, not
-// a refusal. A broker that refuses on ACL grounds answers at or above 0x80
-// (0x87 is "not authorized"). paho may also surface a refusal as an error, so
-// both paths are folded into one reason code for the caller to assert on.
-func publishReason(t *testing.T, c *paho.Client, topic string, retain bool) byte {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	resp, err := c.Publish(ctx, &paho.Publish{
-		Topic:   topic,
-		QoS:     1,
-		Retain:  retain,
-		Payload: []byte(`{"probe":true}`),
-	})
-	if resp != nil {
-		return resp.ReasonCode
-	}
-	if err != nil {
-		t.Fatalf("publish to %s: no PUBACK and no reason code: %v", topic, err)
-	}
-	t.Fatalf("publish to %s: neither response nor error", topic)
-	return 0
-}
-
-func connectDB(t *testing.T) *pgx.Conn {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	conn, err := pgx.Connect(ctx, databaseURL)
-	if err != nil {
-		t.Fatalf("connect to database (run `make stack-up`): %v", err)
-	}
-	t.Cleanup(func() { _ = conn.Close(context.Background()) })
-	return conn
-}
 
 // waitForBroker blocks until the broker accepts a TLS connection again, so a
 // restart does not race the next test step.
@@ -225,10 +112,7 @@ func TestRetainedSurvivesRestart(t *testing.T) {
 		}
 	})
 
-	cmd := exec.Command("docker", "compose", "-f", composeFile, "restart", "mosquitto")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("restart mosquitto: %v\n%s", err, out)
-	}
+	compose(t, "restart", "mosquitto")
 	waitForBroker(t, 60*time.Second)
 
 	received := make(chan *paho.Publish, 1)

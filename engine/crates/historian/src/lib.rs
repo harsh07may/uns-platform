@@ -5,6 +5,7 @@
 //! loses nothing.
 
 pub mod batch;
+pub mod broker;
 pub mod decode;
 pub mod metrics;
 pub mod store;

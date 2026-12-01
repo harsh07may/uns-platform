@@ -46,6 +46,38 @@ jobs:
       - name: Test
         run: cd gateway && go test ./...
 
+  # The drills need the whole stack, which takes minutes to build and run, so
+  # they are a job of their own rather than part of the unit suites.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: gateway/go.mod
+          cache-dependency-path: gateway/go.sum
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+      - name: Start the stack
+        run: make stack-up
+      # One step, running everything. Three steps with hand-written name
+      # filters read better and had already rotted:
+      # TestMetricsTopicCarriesBufferDepth matched none of them and was never
+      # run in CI. RUN defaults to everything, so a test added later is
+      # covered without anyone remembering to list it.
+      - name: Drills, pipeline and load
+        run: make e2e
+      # The historian's store tests need a database, so they are ignored by
+      # default and the Rust job cannot run them. Here the stack is up.
+      - name: Historian store tests
+        run: cd engine && cargo test -p historian --test store -- --ignored
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose -f deploy/docker-compose.yml logs --tail 200
+
   rust:
     runs-on: ubuntu-latest
     steps:

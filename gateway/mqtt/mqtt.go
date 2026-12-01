@@ -1,10 +1,13 @@
 // Package mqtt is the gateway's broker connection: TLS with a client
 // certificate, MQTT 5, QoS 1, and automatic reconnection.
 //
-// It exists as its own package because the gateway and its integration tests
-// need the same connection, reconnection included. A test that built its own
-// client out of raw paho would not reconnect, and would then be testing
-// something the gateway does not do.
+// It exists as its own package because the gateway and its tests need the same
+// connection, reconnection included. A test that built its own client out of
+// raw paho would not reconnect, and would then be testing something the
+// gateway does not do -- which is exactly what happened: the end-to-end
+// watcher was a bare paho client, so stopping the broker silenced it for good
+// and the drill reported no data flowing when the gateway had resumed. It sits
+// outside internal/ so the end-to-end module can use it too.
 package mqtt
 
 import (

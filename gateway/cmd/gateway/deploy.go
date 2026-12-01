@@ -10,7 +10,7 @@ import (
 	"uns/gateway/internal/bootstrap"
 	"uns/gateway/internal/config"
 	"uns/gateway/internal/contracts"
-	"uns/gateway/internal/mqtt"
+	"uns/gateway/mqtt"
 )
 
 // deployHandler takes desired configurations off the broker and answers on the

@@ -1,4 +1,10 @@
-//! Store tests against the compose database. Run `make stack-up` first.
+//! Store tests against the compose database.
+//!
+//! Every test here is `#[ignore]`d, because it needs a database and a plain
+//! `cargo test` has to pass without one -- CI's Rust job has no stack, and
+//! these seven tests failed it. Run them with `make test-integration`, or
+//! directly with `cargo test -p historian --test store -- --ignored`, once
+//! `make stack-up` has brought the database up.
 
 use std::time::{Duration, Instant};
 
@@ -81,6 +87,7 @@ async fn count(client: &Client, topic: &str) -> i64 {
 /// message arrives twice as a matter of course. Storing it twice would make
 /// every count and every average wrong.
 #[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
 async fn same_message_twice_stores_once() {
     let mut client = connect().await;
     let p = prefix("dedup");
@@ -110,6 +117,7 @@ async fn same_message_twice_stores_once() {
 /// A tag's id is looked up once. In a steady state of known tags the hot path
 /// does no topic queries at all.
 #[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
 async fn topic_cache_reuses_ids() {
     let mut client = connect().await;
     let p = prefix("cache");
@@ -142,6 +150,7 @@ async fn topic_cache_reuses_ids() {
 /// keep arriving, so rows reach the database out of order. All of them must be
 /// stored: the history is ordered by its event time, not by arrival.
 #[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
 async fn out_of_order_times_all_stored() {
     let mut client = connect().await;
     let p = prefix("order");
@@ -173,6 +182,7 @@ async fn out_of_order_times_all_stored() {
 /// The replay target is 12,000 messages a second, so a 5,000 row batch has to
 /// commit well inside half a second.
 #[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
 async fn flush_5000_rows_under_500ms() {
     let mut client = connect().await;
     let p = prefix("rate");
@@ -214,6 +224,7 @@ async fn flush_5000_rows_under_500ms() {
 /// read back exactly, and num must still hold the approximation so numeric
 /// queries work for every tag.
 #[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
 async fn large_integer_round_trips_exactly() {
     const EXACT: i64 = 9007199254740993; // 2^53 + 1
 
@@ -259,6 +270,7 @@ async fn large_integer_round_trips_exactly() {
 /// A UInt64 above i64::MAX is stored as exact digits in txt, which is the one
 /// corner the decision record calls out.
 #[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
 async fn uint64_above_i64_max_round_trips_as_text() {
     let mut client = connect().await;
     let p = prefix("huge");
@@ -297,6 +309,7 @@ async fn uint64_above_i64_max_round_trips_as_text() {
 
 /// An empty flush must not open a transaction or report anything.
 #[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
 async fn empty_flush_does_nothing() {
     let mut client = connect().await;
     let mut topics = TopicCache::new();

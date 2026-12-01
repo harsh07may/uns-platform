@@ -106,7 +106,24 @@ fn config_topics_produce_nothing() {
 #[test]
 fn malformed_json_is_decode_error() {
     assert!(decode("raw/gw1/plc1/x", b"{not json").is_err());
-    assert!(decode("demo/lab/x", b"").is_err());
+    assert!(decode("demo/lab/x", b"{\"value\":").is_err());
+}
+
+/// A zero-length retained publish is how MQTT clears a retained message, and
+/// every subscriber receives it. Treating it as malformed counted thousands of
+/// decode errors for something that is not data at all.
+#[test]
+fn an_empty_payload_is_not_an_error() {
+    for topic in [
+        "raw/gw1/plc1/x",
+        "demo/lab/press1/state",
+        "_meta/gw1/health",
+        "_meta/gw1/metrics",
+    ] {
+        let rows = decode(topic, b"")
+            .unwrap_or_else(|e| panic!("clearing {topic} should not be an error: {e}"));
+        assert!(rows.is_empty(), "clearing {topic} should store nothing");
+    }
 }
 
 /// The envelope contract is what the historian relies on. A payload that does

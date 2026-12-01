@@ -12,24 +12,19 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use clap::Parser;
 use historian::batch::{Batcher, Pending};
+use historian::broker;
 use historian::decode::decode;
 use historian::metrics::Metrics;
 use historian::store::{flush, TopicCache};
-use rumqttc::v5::mqttbytes::v5::{ConnectProperties, LastWill, Packet, Publish};
+use rumqttc::v5::mqttbytes::v5::{Packet, Publish};
 use rumqttc::v5::mqttbytes::QoS;
-use rumqttc::v5::{AsyncClient, Event, MqttOptions};
-use rumqttc::Transport;
+use rumqttc::v5::{AsyncClient, Event};
 use serde_json::json;
 use tokio_postgres::{Client, NoTls};
-
-/// A week, so a historian that is down over a weekend still has its messages
-/// waiting when it comes back.
-const SESSION_EXPIRY_SECS: u32 = 604_800;
 
 /// How often health and metrics are published.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
 
-const SERVICE: &str = "historian";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Parser, Debug)]
@@ -83,13 +78,6 @@ async fn main() -> Result<()> {
     let mut db = connect_database(&args.database_url).await?;
     let (client, mut eventloop) = connect_broker(&args)?;
 
-    // Subscribe to everything. The historian is the one service that stores
-    // the whole tree, raw and modelled alike.
-    client
-        .subscribe("#", QoS::AtLeastOnce)
-        .await
-        .context("subscribe to #")?;
-
     tokio::spawn(serve_metrics(args.metrics_addr.clone(), metrics.clone()));
     tokio::spawn(report(client.clone(), metrics.clone()));
 
@@ -110,6 +98,18 @@ async fn main() -> Result<()> {
         match event {
             Ok(Ok(Event::Incoming(Packet::Publish(publish)))) => {
                 take(&mut pending, &publish, &metrics);
+            }
+            Ok(Ok(ref e)) if broker::should_subscribe(e) => {
+                // Every connection, not just the first: see should_subscribe.
+                if let Err(e) = client
+                    .subscribe(broker::SUBSCRIBE_FILTER, QoS::AtLeastOnce)
+                    .await
+                {
+                    tracing::error!(error = %e,
+                        "subscribe failed; it will be retried on the next connection");
+                } else {
+                    tracing::info!(filter = broker::SUBSCRIBE_FILTER, "subscribed");
+                }
             }
             Ok(Ok(_)) => {}
             Ok(Err(e)) => {
@@ -221,33 +221,14 @@ fn redact(url: &str) -> String {
 }
 
 fn connect_broker(args: &Args) -> Result<(AsyncClient, rumqttc::v5::EventLoop)> {
-    let mut options = MqttOptions::new(SERVICE, &args.mqtt_host, args.mqtt_port);
-
-    // A persistent session is what makes a historian outage lossless: the
-    // broker holds every message published while it was away.
-    options.set_clean_start(false);
-    // The session has to outlive a long outage, or the broker would discard
-    // the queue the historian depends on.
-    let mut connect_properties = ConnectProperties::new();
-    connect_properties.session_expiry_interval = Some(SESSION_EXPIRY_SECS);
-    options.set_connect_properties(connect_properties);
-    // Acknowledge by hand, after the database commit.
-    options.set_manual_acks(true);
-    options.set_keep_alive(Duration::from_secs(20));
-
-    let ca = std::fs::read(&args.ca).with_context(|| format!("read CA {}", args.ca))?;
-    let cert = std::fs::read(&args.cert).with_context(|| format!("read cert {}", args.cert))?;
-    let key = std::fs::read(&args.key).with_context(|| format!("read key {}", args.key))?;
-    options.set_transport(Transport::tls(ca, Some((cert, key)), None));
-
-    let last_will = LastWill::new(
-        format!("_meta/{SERVICE}/health"),
-        health_payload("offline"),
-        QoS::AtLeastOnce,
-        true,
-        None,
-    );
-    options.set_last_will(last_will);
+    let options = broker::options(broker::Settings {
+        host: args.mqtt_host.clone(),
+        port: args.mqtt_port,
+        ca: std::fs::read(&args.ca).with_context(|| format!("read CA {}", args.ca))?,
+        cert: std::fs::read(&args.cert).with_context(|| format!("read cert {}", args.cert))?,
+        key: std::fs::read(&args.key).with_context(|| format!("read key {}", args.key))?,
+        will_payload: health_payload("offline"),
+    });
 
     // A generous capacity: the ingest loop is what drains this, and a stall
     // there should not drop messages the broker has already delivered.
@@ -266,8 +247,8 @@ fn health_payload(status: &str) -> Vec<u8> {
 
 /// report publishes health and metrics on the usual interval.
 async fn report(client: AsyncClient, metrics: Arc<Metrics>) {
-    let health_topic = format!("_meta/{SERVICE}/health");
-    let metrics_topic = format!("_meta/{SERVICE}/metrics");
+    let health_topic = broker::health_topic();
+    let metrics_topic = broker::metrics_topic();
 
     // Say online once as soon as possible, so an operator sees the historian
     // before the first interval elapses.

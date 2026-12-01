@@ -9,9 +9,6 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -20,13 +17,14 @@ import (
 	"github.com/eclipse/paho.golang/paho"
 )
 
-const metricsURL = "http://localhost:9101/metrics"
-
 // TestMetricsEndpoint checks that the gateway reports itself in Prometheus
 // text format, which is how its throughput and buffer depth are watched
 // without running a Prometheus server.
 func TestMetricsEndpoint(t *testing.T) {
-	body := get(t, metricsURL)
+	body, ok := httpGet(t, metricsURL)
+	if !ok {
+		t.Fatalf("GET %s (run `make stack-up`)", metricsURL)
+	}
 
 	for _, name := range []string{
 		"published_total",
@@ -42,33 +40,6 @@ func TestMetricsEndpoint(t *testing.T) {
 	}
 }
 
-func get(t *testing.T, url string) string {
-	t.Helper()
-	req, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		t.Fatalf("build request: %v", err)
-	}
-	// The gateway is on localhost; an HTTP proxy in the environment must not
-	// be consulted for it.
-	client := &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: &http.Transport{Proxy: nil},
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("GET %s (run `make stack-up`): %v", url, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		t.Fatalf("GET %s: status %d", url, resp.StatusCode)
-	}
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read %s: %v", url, err)
-	}
-	return string(b)
-}
-
 // TestWillFiresOnKill is the case a gateway cannot report itself: power loss,
 // or the process killed outright. Without the will the broker would keep
 // serving a stale "online" health message and nothing would notice the gateway
@@ -80,17 +51,8 @@ func TestWillFiresOnKill(t *testing.T) {
 	// stale offline message from an earlier run.
 	waitForHealth(t, topic, "online", 60*time.Second)
 
-	cmd := exec.Command("docker", "compose", "-f", composeFile, "kill",
-		"-s", "SIGKILL", "gateway")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("SIGKILL the gateway: %v\n%s", err, out)
-	}
-	t.Cleanup(func() {
-		restart := exec.Command("docker", "compose", "-f", composeFile, "up", "-d", "gateway")
-		if out, err := restart.CombinedOutput(); err != nil {
-			t.Errorf("restart the gateway: %v\n%s", err, out)
-		}
-	})
+	compose(t, "kill", "-s", "SIGKILL", "gateway")
+	t.Cleanup(func() { compose(t, "up", "-d", "gateway") })
 
 	waitForHealth(t, topic, "offline", 60*time.Second)
 }

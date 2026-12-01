@@ -13,9 +13,19 @@ services:
       - ./certs/out:/mosquitto/certs:ro
       - mosquitto-data:/mosquitto/data
     healthcheck:
-      # The listener requires a client certificate, so a handshake probe would
-      # need credentials. A listening port is what the drills wait for.
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 8883"]
+      # A bare TCP probe opens a socket and closes it without a handshake,
+      # which mosquitto logs as an SSL error every two seconds and makes the
+      # broker log useless for reading a drill. This completes a real
+      # handshake, authenticates, and publishes at QoS 0 to a config/ topic,
+      # which the historian classifies as not-history and ignores.
+      test:
+        - "CMD-SHELL"
+        - >-
+          mosquitto_pub -h 127.0.0.1 -p 8883
+          --cafile /mosquitto/certs/ca.crt
+          --cert /mosquitto/certs/tester.crt
+          --key /mosquitto/certs/tester.key
+          -t config/_healthcheck -m ok -q 0
       interval: 2s
       timeout: 3s
       retries: 30
@@ -101,10 +111,12 @@ services:
     restart: unless-stopped
     environment:
       GW_ID: gw1
-      # Through toxiproxy, so a drill can cut this link. The broker
-      # certificate carries toxiproxy in its SAN, so TLS still verifies the
-      # name the gateway dialled.
-      GW_MQTT_URL: mqtts://toxiproxy:18883
+      # Direct to the broker, as in production. Routing every connection
+      # through toxiproxy halved throughput -- 6,474 msg/s against 16,105
+      # direct -- so only the drill that needs a cuttable link recreates the
+      # gateway pointed at the proxy, by overriding this. The broker
+      # certificate carries both names in its SAN, so TLS verifies either way.
+      GW_MQTT_URL: ${GW_MQTT_URL:-mqtts://mosquitto:8883}
       GW_CA: /certs/ca.crt
       GW_CERT: /certs/gw1.crt
       GW_KEY: /certs/gw1.key
@@ -117,7 +129,7 @@ services:
       - ./certs/out:/certs:ro
       - gateway-data:/var/lib/uns-gateway
     depends_on:
-      toxiproxy:
+      mosquitto:
         condition: service_healthy
       testserver:
         condition: service_started

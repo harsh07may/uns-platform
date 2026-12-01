@@ -93,8 +93,10 @@ stack-up: certs testserver-image gateway-image historian-image
 stack-down:
 	$(COMPOSE) down -v
 
+# 40 minutes because RUN defaults to everything and the whole suite -- five
+# failure drills and two minutes of sustained load -- takes about twenty.
 e2e:
-	cd e2e && go test -tags e2e -count=1 -timeout 20m -run '$(RUN)' ./...
+	cd e2e && go test -tags e2e -count=1 -timeout 40m -run '$(RUN)' ./...
 
 e2e-stack:
 	$(MAKE) e2e RUN='TestGatewayCertCanWriteRawOnly|TestTesterCannotConnectWithoutCert|TestRetainedSurvivesRestart|TestSchemaExists|TestSamplesStoresLargeIntegerExactly'
@@ -105,11 +107,15 @@ e2e-stack:
 test-integration:
 	cd engine && cargo build --release -p opcua-testserver
 	cd gateway && go test -tags integration -count=1 -timeout 20m ./...
+	cd engine && cargo test -p historian --test store -- --ignored
 
 test: test-go test-rust
 
 test-go:
 	cd gateway && go vet ./... && go test ./...
+	# The e2e module compiles only under its build tag, so vet it explicitly;
+	# running it needs the stack and is the `e2e` target's job.
+	cd e2e && go vet -tags e2e ./...
 
 test-rust:
 	cd engine && cargo clippy --all-targets -- -D warnings && cargo test

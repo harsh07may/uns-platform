@@ -20,7 +20,7 @@ import (
 	"uns/gateway/internal/buffer"
 	"uns/gateway/internal/config"
 	"uns/gateway/internal/health"
-	"uns/gateway/internal/mqtt"
+	"uns/gateway/mqtt"
 	"uns/gateway/internal/publish"
 	"uns/gateway/internal/raw"
 	"uns/gateway/internal/source"
