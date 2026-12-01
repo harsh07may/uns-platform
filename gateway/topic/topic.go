@@ -44,7 +44,11 @@ func mustEscape(c byte) bool {
 	case '%', '/', '+', '#':
 		return true
 	}
-	return c < 0x20
+	// MQTT 5 forbids only U+0000 in a topic name, so escaping the rest of the
+	// C0 range and DEL is a readability choice rather than a conformance one:
+	// a node id carrying one should show up as %7F in a topic a human reads,
+	// not as an invisible byte.
+	return c < 0x20 || c == 0x7F
 }
 
 // DecodeNodeID reverses EncodeNodeID, so the historian can name the tag a row

@@ -3,6 +3,7 @@ package publish
 import (
 	"context"
 	"errors"
+	"fmt"
 	"hash/fnv"
 	"sync"
 )
@@ -34,7 +35,7 @@ func NewPool(clients ...Client) (*Pool, error) {
 	}
 	for i, c := range clients {
 		if c == nil {
-			return nil, errors.New("publish: pool client " + string(rune('0'+i)) + " is nil")
+			return nil, fmt.Errorf("publish: pool client %d is nil", i)
 		}
 	}
 	return &Pool{clients: clients, locks: make([]sync.Mutex, len(clients))}, nil

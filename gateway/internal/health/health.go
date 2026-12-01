@@ -218,24 +218,64 @@ func msOf(d time.Duration) float64 {
 	return float64(d.Microseconds()) / 1000.0
 }
 
+// exported describes every metric the endpoint serves, in order, with the
+// Prometheus type its name claims to be.
+//
+// The type matters as much as the name. These were all registered as gauges,
+// including the two _total names, and a counter served as a gauge makes rate()
+// and increase() quietly wrong for whoever builds the first dashboard on it --
+// a reset to zero on restart reads as a real drop rather than a reset.
+var exported = []struct {
+	name string
+	help string
+	kind prometheus.ValueType
+}{
+	{"published_total", "Messages acknowledged by the broker since start.", prometheus.CounterValue},
+	{"publish_latency_p95_ms", "95th percentile time from sample to PUBACK, over the last 10 s.", prometheus.GaugeValue},
+	{"buffer_depth", "Messages waiting in the write-ahead buffer.", prometheus.GaugeValue},
+	{"buffer_bytes", "Bytes held in the write-ahead buffer.", prometheus.GaugeValue},
+	{"buffer_dropped_total", "Messages dropped because the buffer reached its cap.", prometheus.CounterValue},
+	{"clock_skew_ms_max", "Largest |gateway time - source time| over the last 10 s.", prometheus.GaugeValue},
+}
+
+// collector reports all of the metrics from one Snapshot.
+//
+// One snapshot per scrape, not one per metric: the GaugeFunc version called
+// Snapshot six times for a single scrape, which took the lock six times, merged
+// the two 11-bucket histograms six times, and could serve six different
+// instants in one response -- so buffer_depth and published_total in the same
+// scrape did not necessarily describe the same moment.
+type collector struct {
+	m     *Metrics
+	descs []*prometheus.Desc
+}
+
+func newCollector(m *Metrics) *collector {
+	c := &collector{m: m, descs: make([]*prometheus.Desc, len(exported))}
+	for i, e := range exported {
+		c.descs[i] = prometheus.NewDesc(e.name, e.help, nil, nil)
+	}
+	return c
+}
+
+func (c *collector) Describe(ch chan<- *prometheus.Desc) {
+	for _, d := range c.descs {
+		ch <- d
+	}
+}
+
+func (c *collector) Collect(ch chan<- prometheus.Metric) {
+	snap := c.m.Snapshot()
+	for i, e := range exported {
+		ch <- prometheus.MustNewConstMetric(c.descs[i], e.kind, snap.Values[e.name])
+	}
+}
+
 // Handler serves the metrics in Prometheus text format. The values are read on
 // scrape, so the endpoint and the published message never disagree.
 func (m *Metrics) Handler() http.Handler {
 	reg := prometheus.NewRegistry()
-	for name, help := range map[string]string{
-		"published_total":        "Messages acknowledged by the broker since start.",
-		"publish_latency_p95_ms": "95th percentile time from sample to PUBACK, over the last 10 s.",
-		"buffer_depth":           "Messages waiting in the write-ahead buffer.",
-		"buffer_bytes":           "Bytes held in the write-ahead buffer.",
-		"buffer_dropped_total":   "Messages dropped because the buffer reached its cap.",
-		"clock_skew_ms_max":      "Largest |gateway time - source time| over the last 10 s.",
-	} {
-		metric := name
-		reg.MustRegister(prometheus.NewGaugeFunc(
-			prometheus.GaugeOpts{Name: metric, Help: help},
-			func() float64 { return m.Snapshot().Values[metric] },
-		))
-	}
+	reg.MustRegister(newCollector(m))
 	return promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
 }
 

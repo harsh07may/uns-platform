@@ -195,9 +195,13 @@ func run() error {
 		}
 	}()
 
+	// Closed when the publisher has returned, so the shutdown drain can wait
+	// for it rather than racing it. See the drain below.
+	publisherDone := make(chan struct{})
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		defer close(publisherDone)
 		if err := publish.Run(ctx, pool, buf, metrics, pool.Size()); err != nil {
 			slog.Error("publisher", "error", err)
 		}
@@ -239,6 +243,15 @@ func run() error {
 	// Give messages already with the broker a chance to be acknowledged. The
 	// publisher's own context is already done, so this is the buffer draining
 	// what it can rather than new work starting.
+	//
+	// Wait for the first publisher to return first. Two publish.Run calls on
+	// one pool and buffer keep two independent delivered sets and two busy
+	// maps, so between them they can hand the same key out twice and let a
+	// tag's newer value overtake its older one -- the two things the single
+	// publisher goes to some trouble to prevent. The overlap would be brief,
+	// but it is in the data path, so it is closed rather than reasoned about.
+	<-publisherDone
+
 	drainCtx, cancelDrain := context.WithTimeout(context.Background(), shutdownDrain)
 	defer cancelDrain()
 	if err := publish.Run(drainCtx, pool, buf, metrics, pool.Size()); err != nil {

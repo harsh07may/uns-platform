@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -284,17 +285,6 @@ func highestSeq(t *testing.T, topicPrefix string) int {
 	t.Helper()
 	_, high, _ := distinctSeqRange(t, topicPrefix, 0)
 	return high
-}
-
-// truncateSamples clears stored history. Only safe when nothing is flowing:
-// the drills use a sequence watermark instead, because deleting rows while
-// batches are committing leaves a ragged boundary.
-func truncateSamples(t *testing.T) {
-	t.Helper()
-	conn := connectDB(t)
-	if _, err := conn.Exec(context.Background(), "DELETE FROM samples"); err != nil {
-		t.Fatalf("clear samples: %v", err)
-	}
 }
 
 // --- HTTP ------------------------------------------------------------------
@@ -579,8 +569,19 @@ func scenarioTags(t *testing.T, scenario string) []string {
 
 // nextRevision is a revision certainly higher than any a previous run left in
 // the retained desired message, which the gateway would otherwise ignore.
+//
+// Strictly increasing within a run, not merely second-resolution. Two
+// deployConfig calls in the same wall-clock second used to produce the same
+// number, and a revision at or below the one in effect is ignored on purpose
+// -- so the second deploy never happened and waitForReport sat out its whole
+// 120 s. useScenario's cleanup redeploys, so this was one fast test away.
+var (
+	revisionBase = time.Now().Unix() * 1000
+	revisionSeq  atomic.Int64
+)
+
 func nextRevision() int {
-	return int(time.Now().Unix())
+	return int(revisionBase + revisionSeq.Add(1))
 }
 
 // deployConfig publishes a desired configuration covering a scenario's tags
@@ -615,81 +616,52 @@ func deployConfig(t *testing.T, revision int, scenario string) {
 }
 
 // waitForReport waits for the gateway's retained report to show an outcome.
+//
+// One subscription for the whole wait. The previous version opened a fresh TLS
+// connection and MQTT session on every 500 ms poll -- up to 240 of them per
+// call, each one a handshake and three lines in the broker log, which is the
+// log a drill is read from. config/<gw>/reported is retained, so a single
+// subscription is handed the current value at once and every update after it.
 func waitForReport(t *testing.T, revision int, status string, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+
+	var mu sync.Mutex
 	var lastRev int
 	var lastStatus, lastErr string
+	done := make(chan struct{})
+	var once sync.Once
 
-	for time.Now().Before(deadline) {
-		rev, st, errText, ok := readReport(t)
-		if ok {
-			lastRev, lastStatus, lastErr = rev, st, errText
-			if rev == revision && st == status {
+	subscribeJSON(t, reportedTopic, fmt.Sprintf("report-reader-%d", time.Now().UnixNano()),
+		func(_ string, payload []byte) {
+			var r struct {
+				Revision int    `json:"revision"`
+				Status   string `json:"status"`
+				Error    string `json:"error"`
+			}
+			// A zero-length payload is how a retained message is cleared, and
+			// every subscriber receives one. It is not a report.
+			if err := json.Unmarshal(payload, &r); err != nil {
 				return
 			}
-		}
-		time.Sleep(500 * time.Millisecond)
+			mu.Lock()
+			lastRev, lastStatus, lastErr = r.Revision, r.Status, r.Error
+			mu.Unlock()
+			if r.Revision == revision && r.Status == status {
+				once.Do(func() { close(done) })
+			}
+		})
+
+	select {
+	case <-done:
+		return
+	case <-time.After(timeout):
 	}
+
+	mu.Lock()
+	defer mu.Unlock()
 	t.Fatalf("%s did not report revision %d as %q within %s "+
 		"(last seen revision %d, status %q, error %q)",
 		reportedTopic, revision, status, timeout, lastRev, lastStatus, lastErr)
-}
-
-func readReport(t *testing.T) (revision int, status, errText string, ok bool) {
-	t.Helper()
-	got := make(chan [3]string, 1)
-
-	conn, err := tls.Dial("tcp", brokerAddr, tlsConfigFor(t, "tester"))
-	if err != nil {
-		return 0, "", "", false
-	}
-	defer conn.Close()
-
-	c := paho.NewClient(paho.ClientConfig{
-		Conn: packets.NewThreadSafeConn(conn),
-		OnPublishReceived: []func(paho.PublishReceived) (bool, error){
-			func(pr paho.PublishReceived) (bool, error) {
-				var r struct {
-					Revision int    `json:"revision"`
-					Status   string `json:"status"`
-					Error    string `json:"error"`
-				}
-				if err := json.Unmarshal(pr.Packet.Payload, &r); err == nil {
-					select {
-					case got <- [3]string{strconv.Itoa(r.Revision), r.Status, r.Error}:
-					default:
-					}
-				}
-				return true, nil
-			},
-		},
-	})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := c.Connect(ctx, &paho.Connect{
-		ClientID:   fmt.Sprintf("report-reader-%d", time.Now().UnixNano()),
-		CleanStart: true,
-		KeepAlive:  30,
-	}); err != nil {
-		return 0, "", "", false
-	}
-	defer func() { _ = c.Disconnect(&paho.Disconnect{ReasonCode: 0}) }()
-
-	if _, err := c.Subscribe(ctx, &paho.Subscribe{
-		Subscriptions: []paho.SubscribeOptions{{Topic: reportedTopic, QoS: 1}},
-	}); err != nil {
-		return 0, "", "", false
-	}
-
-	select {
-	case v := <-got:
-		rev, _ := strconv.Atoi(v[0])
-		return rev, v[1], v[2], true
-	case <-time.After(3 * time.Second):
-		return 0, "", "", false
-	}
 }
 
 // --- waiting ---------------------------------------------------------------

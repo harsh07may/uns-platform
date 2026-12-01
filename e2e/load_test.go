@@ -24,6 +24,8 @@ func loadDuration(t *testing.T) time.Duration {
 type sample struct {
 	latencyP95 float64
 	depth      float64
+	published  float64
+	hasCount   bool
 }
 
 // collectMetrics records every metrics message the gateway publishes, which is
@@ -43,9 +45,12 @@ func collectMetrics(t *testing.T) func() []sample {
 				return
 			}
 			mu.Lock()
+			published, ok := m.Values["published_total"]
 			samples = append(samples, sample{
 				latencyP95: m.Values["publish_latency_p95_ms"],
 				depth:      m.Values["buffer_depth"],
+				published:  published,
+				hasCount:   ok,
 			})
 			mu.Unlock()
 		})
@@ -60,15 +65,29 @@ func collectMetrics(t *testing.T) func() []sample {
 // TestMetricsTopicCarriesBufferDepth keeps the metrics topic covered now that
 // waitDepthZero reads the HTTP endpoint instead. The topic is what a consumer
 // without access to the gateway's port sees.
+//
+// It used to assert `depth < 0`, which buffer_depth being a count means can
+// never happen -- so the loop checked nothing and the test's only real content
+// was that a message arrived at all. It now requires the messages to carry
+// published_total and for that count never to go backwards across them, which
+// is what a consumer reading only this topic actually depends on.
 func TestMetricsTopicCarriesBufferDepth(t *testing.T) {
 	read := collectMetrics(t)
-	waitFor(t, 60*time.Second, "a metrics message on the topic", func() bool {
-		return len(read()) > 0
+	waitFor(t, 60*time.Second, "two metrics messages on the topic", func() bool {
+		return len(read()) >= 2
 	})
-	for _, s := range read() {
-		if s.depth < 0 {
-			t.Errorf("metrics message reported a negative buffer depth: %v", s.depth)
+
+	previous := -1.0
+	for i, s := range read() {
+		if !s.hasCount {
+			t.Fatalf("metrics message %d carries no published_total; a consumer "+
+				"with only this topic cannot see throughput", i)
 		}
+		if s.published < previous {
+			t.Errorf("metrics message %d reports published_total %v after %v; "+
+				"a counter must not go backwards", i, s.published, previous)
+		}
+		previous = s.published
 	}
 }
 

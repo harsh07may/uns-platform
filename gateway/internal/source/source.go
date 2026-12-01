@@ -97,6 +97,14 @@ func Run(
 				"endpoint", string(cfg.Endpoint),
 				"retry_in", backoff.String(),
 				"error", err)
+			// session reports disconnected from its own defer, but only once it
+			// has reached the point of streaming. Every failure before that --
+			// no route, bad certificate, every tag rejected -- returns without
+			// ever having said anything, and those are exactly the ones an
+			// operator needs health to show. So this is not redundant with the
+			// defer; it is the only report on the paths that matter most.
+			// sourceStates.set ignores a repeat of the same state, which is what
+			// makes the overlap on the streaming path harmless.
 			state(string(cfg.SourceId), false, time.Now().UTC())
 		}
 

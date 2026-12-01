@@ -76,7 +76,13 @@ services:
       - "--host"
       - "testserver"
     healthcheck:
-      test: ["CMD-SHELL", "test -f /proc/1/cmdline"]
+      # A real connect to the OPC UA port. `test -f /proc/1/cmdline` is true
+      # for any running container, so it reported healthy for a server that
+      # was up but not listening -- which is the only failure worth catching
+      # here, since compose starts the gateway on it.
+      test:
+        - CMD-SHELL
+        - bash -c 'exec 3<>/dev/tcp/127.0.0.1/4840'
       interval: 2s
       timeout: 3s
       retries: 30
