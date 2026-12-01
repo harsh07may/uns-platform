@@ -375,6 +375,15 @@ func TestAcksOnlyAfterPuback(t *testing.T) {
 
 // An hour of backlog has to be caught up in under five minutes, which is
 // 12,000 messages a second. This drills a smaller backlog at the same rate.
+//
+// It needs a broker that is not being hammered by something else on the same
+// host, which is why `make test-integration` stops the compose historian for
+// the duration. The historian subscribes to everything and writes each message
+// to Postgres, and with it running this measured 11,313 to 12,283 msg/s --
+// straddling the target -- against 14,838 to 16,031 with it stopped. In
+// production the historian is another machine; here it is the same CPU and the
+// same broker, so leaving it running measures the whole stack rather than the
+// publisher, and makes a 12,000 msg/s gate a coin toss.
 func TestReplayRate(t *testing.T) {
 	const total = 60000
 	prefix := fmt.Sprintf("replay%d", time.Now().UnixNano()%100000)

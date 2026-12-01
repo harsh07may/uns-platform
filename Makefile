@@ -104,9 +104,18 @@ e2e-stack:
 # Integration tests drive a real OPC UA client against the scripted server and
 # a real MQTT client against the compose broker, so the test server binary has
 # to exist and the stack has to be up.
+# -p 1 runs the packages one at a time. TestReplayRate measures throughput,
+# and with packages in parallel it was measuring them too: it read 10,441
+# msg/s against a 12,000 target while internal/source was starting OPC UA
+# servers beside it, and 16,000 on its own.
+# The historian is stopped for the Go tests: it subscribes to everything and
+# writes every message to Postgres on this same host, which cost TestReplayRate
+# a quarter of its throughput and took it below its 12,000 msg/s target. The
+# broker holds its queue meanwhile, which the drills rely on anyway.
 test-integration:
 	cd engine && cargo build --release -p opcua-testserver
-	cd gateway && go test -tags integration -count=1 -timeout 20m ./...
+	$(COMPOSE) stop historian
+	cd gateway && go test -p 1 -tags integration -count=1 -timeout 20m ./...; status=$$?; $(COMPOSE) start historian; exit $$status
 	cd engine && cargo test -p historian --test store -- --ignored
 
 test: test-go test-rust

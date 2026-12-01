@@ -471,6 +471,15 @@ func useScenario(t *testing.T, name string) {
 		scenarioMu.Unlock()
 		compose(t, "up", "-d", "--force-recreate", "testserver")
 		waitForStats(t, 60*time.Second)
+
+		// The script and the gateway's configuration are one unit. A
+		// configuration naming tags the running script does not define leaves
+		// the gateway retrying forever, and a full suite run used to end
+		// exactly that way: the odd-node-id test restored the scenario and
+		// nothing restored the configuration, so the gateway sat logging
+		// "StatusBadNodeIDUnknown" every thirty seconds and collected nothing.
+		// `make test-integration` afterwards was measuring a dead stack.
+		deployConfig(t, nextRevision(), previous)
 	})
 }
 
