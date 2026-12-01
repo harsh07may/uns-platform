@@ -25,8 +25,14 @@ reads 11,313 to 12,283 msg/s and the gate becomes a coin toss.
 `TestCatchUpRate`, in the end-to-end drills, measures the whole pipeline: the
 gateway replaying while still collecting a thousand changes a second, the
 broker relaying, and the historian committing every row to TimescaleDB — all in
-containers on one machine. Observed rates across runs of identical code: 367,
-666, 3,458 and 6,485 msg/s. A factor of seventeen.
+containers on one machine. Observed rates across runs of identical code: 112,
+367, 666, 1,746, 3,458 and 6,485 msg/s. A factor of 58.
+
+The spread is not random. The 112 msg/s run was this drill running last in a
+full suite, after four other drills had put half a million rows into `samples`;
+the 1,746 msg/s run was the same drill, same code, on a stack brought up
+seconds earlier. What the drill measures most strongly is how much history the
+database already holds.
 
 ## Decision
 

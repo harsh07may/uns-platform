@@ -85,14 +85,18 @@ func loadFor(t *testing.T, d time.Duration) {
 // hours to come back. A fixed ten minutes was right for the short drills and
 // would have failed the long one while it was still working perfectly.
 //
-// Four times the outage, floored at ten minutes: the floor keeps the short
-// drills exactly as they were.
+// Four times the outage, floored at twenty minutes. The floor was ten, and one
+// full-suite run drained 66,839 messages in 9m58s -- 99.7% of the budget. That
+// run was the slowest observed by a wide margin and it came last, after four
+// drills had put half a million rows in the database; the same drill on a fresh
+// stack drained 68,623 messages in 39s. The budget is a liveness bound, not the
+// measurement, so it should sit well clear of the slowest real run.
 func drainBudget(t *testing.T) time.Duration {
 	t.Helper()
-	if scaled := 4 * outageDuration(t, 0); scaled > 10*time.Minute {
+	if scaled := 4 * outageDuration(t, 0); scaled > 20*time.Minute {
 		return scaled
 	}
-	return 10 * time.Minute
+	return 20 * time.Minute
 }
 
 // quiesce brings the pipeline to a stop so what is stored can be counted.
@@ -337,11 +341,14 @@ func TestCatchUpRate(t *testing.T) {
 	// The figure here is not a clean measure of the gateway. The whole stack
 	// is running in containers on shared hardware: the gateway is collecting a
 	// thousand changes a second while it replays, the historian is writing
-	// every one of them to Postgres, and observed rates have ranged from 367
-	// to 6,485 msg/s across runs on the same code -- a factor of seventeen. A
-	// threshold on that would test the machine, so what is asserted is the
+	// every one of them to Postgres, and observed rates have ranged from 112
+	// to 6,485 msg/s across runs on the same code -- a factor of 58. The slow
+	// end is this drill running last in a full suite, with half a million rows
+	// already in the database; on a fresh stack the same drill reads 1,746.
+	// A threshold on that would test the machine, so what is asserted is the
 	// behaviour that must hold: the backlog drains completely, and the rate is
-	// reported for a human to read.
+	// reported for a human to read. See
+	// docs/decisions/0002-end-to-end-catch-up-rate.md.
 	if backlog <= 0 {
 		t.Error("no backlog to drain; the drill proved nothing")
 	}

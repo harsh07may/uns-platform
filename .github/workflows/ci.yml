@@ -41,6 +41,11 @@ jobs:
         with:
           go-version-file: gateway/go.mod
           cache-dependency-path: gateway/go.sum
+      # Nothing gated formatting, so it drifted: the final review found
+      # cmd/gateway unformatted. make fmt exists; this is the gate.
+      - name: Formatting
+        run: |
+          test -z "$(gofmt -l gateway e2e)" || { gofmt -l gateway e2e; exit 1; }
       - name: Vet
         run: cd gateway && go vet ./...
       - name: Test
@@ -99,6 +104,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine
+      - name: Formatting
+        run: cd engine && cargo fmt --check
       - name: Clippy
         run: cd engine && cargo clippy --all-targets -- -D warnings
       - name: Test
