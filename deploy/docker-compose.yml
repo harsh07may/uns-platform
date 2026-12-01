@@ -128,6 +128,42 @@ services:
       retries: 45
       start_period: 5s
 
+  historian:
+    build:
+      context: ..
+      dockerfile: deploy/historian.Dockerfile
+    restart: unless-stopped
+    command:
+      - "--mqtt-host"
+      - "mosquitto"
+      - "--mqtt-port"
+      - "8883"
+      - "--ca"
+      - "/certs/ca.crt"
+      - "--cert"
+      - "/certs/historian.crt"
+      - "--key"
+      - "/certs/historian.key"
+      - "--metrics-addr"
+      - ":9102"
+    environment:
+      DATABASE_URL: postgres://uns:uns@timescale:5432/uns
+    ports:
+      - "9102:9102"
+    volumes:
+      - ./certs/out:/certs:ro
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      timescale:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9102'"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+      start_period: 5s
+
 volumes:
   mosquitto-data:
   timescale-data:

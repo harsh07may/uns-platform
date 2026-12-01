@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/contracts", "crates/opcua-testserver"]
+members = ["crates/contracts", "crates/historian", "crates/opcua-testserver"]
 
 [workspace.package]
 edition = "2021"
@@ -14,8 +14,14 @@ chrono = { version = "0.4.41", features = ["serde"] }
 regress = "0.10.3"
 tokio = { version = "1.43.0", features = ["full"] }
 async-opcua = "0.19.0"
-clap = { version = "4.5.27", features = ["derive"] }
+clap = { version = "4.5.27", features = ["derive", "env"] }
 axum = "0.8.1"
 anyhow = "1.0.95"
 tracing = "0.1.41"
-tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3.19", features = ["env-filter", "json"] }
+rumqttc = "0.24.0"
+tokio-postgres = { version = "0.7.13", features = ["with-chrono-0_4"] }
+jsonschema = "0.30.0"
+hdrhistogram = "7.5.4"
+thiserror = "2.0.11"
+url = "2.5.4"

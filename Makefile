@@ -8,7 +8,8 @@ RUST_CONTRACTS_DIR := engine/crates/contracts/src
 CARGO_TYPIFY_VERSION := 0.4.3
 
 .PHONY: tools gen gen-go gen-rust test test-go test-rust fmt \
-	certs testserver-image gateway-image stack-up stack-down e2e e2e-stack \
+	certs testserver-image gateway-image historian-image stack-up stack-down \
+	e2e e2e-stack \
 	test-integration
 
 tools:
@@ -82,7 +83,11 @@ gateway-image:
 		-o build/gateway ./cmd/gateway
 	$(COMPOSE) build gateway
 
-stack-up: certs testserver-image gateway-image
+historian-image:
+	cd engine && cargo build --release -p historian
+	$(COMPOSE) build historian
+
+stack-up: certs testserver-image gateway-image historian-image
 	$(COMPOSE) up -d --wait
 
 stack-down:

@@ -13,3 +13,4 @@ gateway/**/*.test
 deploy/certs/out/
 **/pki-*/
 **/*.log
+!engine/target/release/historian

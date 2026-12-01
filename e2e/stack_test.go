@@ -211,6 +211,19 @@ func TestRetainedSurvivesRestart(t *testing.T) {
 	if got := publishReason(t, pub, topic, true); got >= 0x80 {
 		t.Fatalf("publishing the retained probe: reason 0x%02x", got)
 	}
+	// A retained message outlives the test, and the historian stores the whole
+	// tree: left behind, this probe would be a decode error on every restart
+	// for the life of the broker's persistence file.
+	t.Cleanup(func() {
+		clear := connect(t, "tester", "tester-retain-clear", true)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := clear.Publish(ctx, &paho.Publish{
+			Topic: topic, QoS: 1, Retain: true, Payload: nil,
+		}); err != nil {
+			t.Logf("clearing the retained probe: %v", err)
+		}
+	})
 
 	cmd := exec.Command("docker", "compose", "-f", composeFile, "restart", "mosquitto")
 	if out, err := cmd.CombinedOutput(); err != nil {

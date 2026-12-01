@@ -33,12 +33,12 @@ const (
 func connectAs(t *testing.T, url, identity, clientID string) *mqtt.Client {
 	t.Helper()
 	c, err := mqtt.Connect(context.Background(), mqtt.Options{
-		URL:            url,
-		ClientID:       clientID,
-		CAFile:         filepath.Join(certsOut, "ca.crt"),
-		CertFile:       filepath.Join(certsOut, identity+".crt"),
-		KeyFile:        filepath.Join(certsOut, identity+".key"),
-		ConnectTimeout: 30 * time.Second,
+		URL:      url,
+		ClientID: clientID,
+		CAFile:   filepath.Join(certsOut, "ca.crt"),
+		CertFile: filepath.Join(certsOut, identity+".crt"),
+		KeyFile:  filepath.Join(certsOut, identity+".key"),
+		WaitFor:  30 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("connect to %s as %s (run `make stack-up`): %v", url, identity, err)
@@ -111,19 +111,26 @@ func openBigBuffer(t *testing.T) *buffer.Buffer {
 	return b
 }
 
+// The payloads are real raw envelopes. They are published retained to the live
+// broker, where the historian subscribes to everything: a payload that did not
+// match the contract would be counted as a decode error there and would sit on
+// the broker as retained junk for every later run to trip over. The envelope's
+// own `seq` is the ordering marker, which the buffer assigns in append order.
 func fillTopics(t *testing.T, b *buffer.Buffer, prefix string, n, topics int) {
 	t.Helper()
 	const chunk = 2000
 	items := make([]buffer.Item, 0, chunk)
 	for i := 0; i < n; i++ {
 		topic := fmt.Sprintf("raw/gw1/%s/tag%03d", prefix, i%topics)
-		n := i
 		items = append(items, buffer.Item{
 			SourceID: prefix,
 			Topic:    topic,
 			Enqueued: time.Now().UTC(),
 			Encode: func(seq uint64) ([]byte, error) {
-				return []byte(fmt.Sprintf(`{"n":%d,"seq":%d}`, n, seq)), nil
+				now := time.Now().UTC().Format(time.RFC3339Nano)
+				return []byte(fmt.Sprintf(
+					`{"value":%d,"type":"Int64","quality":"good","ts":%q,"gw_ts":%q,"seq":%d}`,
+					seq, now, now, seq)), nil
 			},
 		})
 		if len(items) == chunk {
@@ -136,6 +143,25 @@ func fillTopics(t *testing.T, b *buffer.Buffer, prefix string, n, topics int) {
 	if len(items) > 0 {
 		if err := b.Append(items); err != nil {
 			t.Fatalf("append: %v", err)
+		}
+	}
+	// Retained messages outlive the test, so clear them rather than leaving
+	// thousands on the broker for every later run and the historian to read.
+	t.Cleanup(func() { clearRetained(t, prefix, topics) })
+}
+
+// clearRetained removes the retained messages a test left behind, by
+// publishing an empty payload to each of its topics.
+func clearRetained(t *testing.T, prefix string, topics int) {
+	t.Helper()
+	c := connectAs(t, "mqtts://"+directBroker, "gw1", "clear-"+prefix)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	for i := 0; i < topics; i++ {
+		topic := fmt.Sprintf("raw/gw1/%s/tag%03d", prefix, i)
+		if err := c.Publish(ctx, topic, nil, true); err != nil {
+			t.Logf("clearing %s: %v", topic, err)
+			return
 		}
 	}
 }
@@ -188,12 +214,14 @@ func subscribeAndCollect(t *testing.T, prefix string) (*sync.Mutex, map[string][
 
 	sub := connectAs(t, "mqtts://"+directBroker, "tester", "collect-"+prefix)
 	sub.OnPublish(func(topic string, payload []byte) {
-		var msg struct{ N int }
-		if err := json.Unmarshal(payload, &msg); err != nil {
-			return
+		var msg struct {
+			Seq int `json:"seq"`
+		}
+		if err := json.Unmarshal(payload, &msg); err != nil || msg.Seq == 0 {
+			return // not one of this test's messages, or a cleared retained one
 		}
 		mu.Lock()
-		received[topic] = append(received[topic], msg.N)
+		received[topic] = append(received[topic], msg.Seq)
 		mu.Unlock()
 	})
 
