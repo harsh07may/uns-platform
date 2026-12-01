@@ -75,14 +75,46 @@ async fn main() -> Result<()> {
         max_wait: Duration::from_millis(args.max_wait_ms),
     };
 
-    let mut db = connect_database(&args.database_url).await?;
+    let db = connect_database(&args.database_url).await?;
     let (client, mut eventloop) = connect_broker(&args)?;
 
     tokio::spawn(serve_metrics(args.metrics_addr.clone(), metrics.clone()));
     tokio::spawn(report(client.clone(), metrics.clone()));
 
-    let mut topics = TopicCache::new();
-    let mut pending = Pending::new();
+    // Storing and acknowledging happen on their own task, and the event loop
+    // does nothing but poll. They must not share a task, because each needs
+    // the other to make progress and both channels between them are bounded:
+    //
+    //   poll task --(publishes)--> store task --(acks)--> rumqttc requests
+    //                    ^                                      |
+    //                    +------- drained only by poll ---------+
+    //
+    // rumqttc's acknowledgement is a request on a bounded channel that only
+    // its event loop drains, and `readb` buffers up to ten packets per read
+    // which `poll` then returns one at a time without re-entering its select,
+    // so a busy historian produces acknowledgements about ten times faster
+    // than one call in ten can drain them. With both jobs on one task the
+    // 10,000th unsent acknowledgement parked the task inside `ack` for good:
+    // no more pings, no more inserts, and nothing logged, because `poll` was
+    // never called again to notice. The broker dropped the session thirty
+    // seconds later and the historian carried on reporting itself healthy
+    // while storing nothing. Found by TestHistorianOutageLosesNothing after
+    // the broker's inflight window went from 500 to 20,000: a 500 message
+    // window had been throttling the whole pipeline below the deadlock.
+    //
+    // The publish channel is unbounded so the poll task never waits on the
+    // store task, which is what breaks the cycle. It cannot grow without
+    // limit: the broker sends at most `max_inflight_messages` unacknowledged
+    // messages, so its own Receive Maximum is the backpressure, and that
+    // setting and this channel are two ends of one decision.
+    let (publishes, incoming) = tokio::sync::mpsc::unbounded_channel::<Publish>();
+    tokio::spawn(ingest(
+        db,
+        client.clone(),
+        metrics.clone(),
+        batcher,
+        incoming,
+    ));
 
     tracing::info!(
         max_rows = batcher.max_rows,
@@ -90,16 +122,17 @@ async fn main() -> Result<()> {
         "historian started"
     );
 
+    // Poll in a tight loop. The timeout that used to wrap this call is gone:
+    // rumqttc's poll is not cancel-safe, and the batch's wait limit belongs
+    // with the batch, which is now on the store task.
     loop {
-        // Poll with a timeout so a quiet broker still lets a part-filled batch
-        // reach its wait limit and be stored.
-        let event = tokio::time::timeout(batcher.max_wait, eventloop.poll()).await;
-
-        match event {
-            Ok(Ok(Event::Incoming(Packet::Publish(publish)))) => {
-                take(&mut pending, &publish, &metrics);
+        match eventloop.poll().await {
+            Ok(Event::Incoming(Packet::Publish(publish))) => {
+                if publishes.send(publish).is_err() {
+                    anyhow::bail!("the store task stopped; nothing can be stored");
+                }
             }
-            Ok(Ok(ref e)) if broker::should_subscribe(e) => {
+            Ok(ref e) if broker::should_subscribe(e) => {
                 // Every connection, not just the first: see should_subscribe.
                 if let Err(e) = client
                     .subscribe(broker::SUBSCRIBE_FILTER, QoS::AtLeastOnce)
@@ -111,14 +144,43 @@ async fn main() -> Result<()> {
                     tracing::info!(filter = broker::SUBSCRIBE_FILTER, "subscribed");
                 }
             }
-            Ok(Ok(_)) => {}
-            Ok(Err(e)) => {
+            Ok(_) => {}
+            Err(e) => {
                 // rumqttc reconnects on its own; nothing pending is lost,
                 // because none of it has been acknowledged.
                 tracing::warn!(error = %e, "broker connection error");
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
-            Err(_) => {} // the poll timed out, which is how a quiet broker looks
+        }
+    }
+}
+
+/// ingest decodes, batches, stores and acknowledges, off the polling task.
+///
+/// Waiting on the channel with a timeout is what gives a part-filled batch its
+/// wait limit: a quiet broker looks like a receive that times out, and tokio's
+/// mpsc receive is cancel-safe, unlike the event loop poll this used to wrap.
+async fn ingest(
+    mut db: Client,
+    client: AsyncClient,
+    metrics: Arc<Metrics>,
+    batcher: Batcher,
+    mut incoming: tokio::sync::mpsc::UnboundedReceiver<Publish>,
+) {
+    let mut topics = TopicCache::new();
+    let mut pending = Pending::new();
+
+    loop {
+        match tokio::time::timeout(batcher.max_wait, incoming.recv()).await {
+            Ok(Some(publish)) => take(&mut pending, &publish, &metrics),
+            Ok(None) => {
+                tracing::error!("the broker connection stopped; storing what is pending");
+                if !pending.is_empty() {
+                    store(&mut db, &mut topics, &mut pending, &client, &metrics).await;
+                }
+                return;
+            }
+            Err(_) => {} // nothing arrived, which is how a quiet broker looks
         }
 
         if pending.ready(&batcher) {
