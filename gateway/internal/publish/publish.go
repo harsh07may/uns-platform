@@ -9,6 +9,7 @@ package publish
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -45,6 +46,11 @@ const (
 	// which is what it did before this was batched.
 	ackBatchMax  = 500
 	ackBatchWait = 20 * time.Millisecond
+
+	// failureLogEvery is the most often a failed publish is reported. Every
+	// publish fails during a broker outage, and the dispatcher retries
+	// continuously: one line each filled the disk.
+	failureLogEvery = 5 * time.Second
 
 	// idleWait is how long to wait before looking again when the buffer is
 	// empty, so an idle gateway does not spin.
@@ -102,6 +108,8 @@ type publisher struct {
 	// them is ever published again.
 	delivered *deliveredSet
 
+	failures failureLog
+
 	slots    chan struct{}
 	progress chan struct{}
 	acks     chan uint64
@@ -139,7 +147,17 @@ func (p *publisher) dispatch(ctx context.Context) error {
 		// from the front costs nothing because acked messages are deleted.
 		messages, err := p.b.Peek(0, peekBatch)
 		if err != nil {
-			return err
+			// Returning here stopped publishing for the life of the process:
+			// main logged the error, the goroutine exited, and the gateway
+			// went on collecting into a buffer nothing drained until it hit
+			// its cap and began dropping the oldest -- reporting itself online
+			// throughout. One unreadable record is not a reason to stop
+			// draining the buffer, so it is reported and retried.
+			p.failures.report("", 0, fmt.Errorf("listing the buffer: %w", err))
+			if !sleep(ctx, retryWait) {
+				return nil
+			}
+			continue
 		}
 		if len(messages) == 0 {
 			if !sleep(ctx, idleWait) {
@@ -217,6 +235,45 @@ func (p *publisher) dispatch(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// failureLog reports publish failures at most once per interval, with a count
+// of what it swallowed.
+//
+// One line per failed publish is what the code did, and a broker outage makes
+// every publish fail: the dispatcher retries continuously across every
+// connection in the pool, so a one-hour outage drill wrote 54 GB into the
+// gateway's container log and filled the disk. The gateway then cannot write
+// its own buffer either, which is worse than the outage it was reporting, and
+// on the industrial PC this is meant to run on it takes the machine with it.
+type failureLog struct {
+	mu       sync.Mutex
+	last     time.Time
+	suppress int
+}
+
+func (f *failureLog) report(topic string, key uint64, cause error) {
+	f.mu.Lock()
+	if time.Since(f.last) < failureLogEvery {
+		f.suppress++
+		f.mu.Unlock()
+		return
+	}
+	suppressed := f.suppress
+	f.suppress = 0
+	f.last = time.Now()
+	f.mu.Unlock()
+
+	slog.Warn("publish failed, message stays buffered",
+		"topic", topic, "key", key, "error", cause,
+		"further_failures_not_logged", suppressed)
+}
+
+// suppressed is how many failures have been swallowed since the last report.
+func (f *failureLog) suppressed() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.suppress
 }
 
 // deliveredSet holds the keys the broker has acknowledged.
@@ -325,8 +382,7 @@ func (p *publisher) send(ctx context.Context, msg buffer.Message) {
 
 	if err != nil {
 		if ctx.Err() == nil {
-			slog.Warn("publish failed, message stays buffered",
-				"topic", msg.Topic, "key", msg.Key, "error", err)
+			p.failures.report(msg.Topic, msg.Key, err)
 		}
 		return
 	}

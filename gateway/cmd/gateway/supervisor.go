@@ -103,14 +103,79 @@ func (s *supervisor) start(ctx context.Context, cfg *contracts.GatewayConfig) er
 		}()
 	}
 
+	// cancel and wg are recorded now so stop can take these sources down, but
+	// the configuration is not in effect until its sources are up. Recording
+	// it as running before the wait left a gateway whose sources had just been
+	// cancelled still reporting that revision in effect -- and HandleDesired
+	// ignores a desired revision at or below the one in effect, so the
+	// retained deploy carrying exactly that revision was dropped on every
+	// reconnect, and rolling back to an earlier one was impossible too.
 	s.mu.Lock()
-	s.running, s.cancel, s.wg = cfg, cancel, wg
+	s.cancel, s.wg = cancel, wg
 	s.mu.Unlock()
 
 	if err := s.waitForSources(ctx, cfg); err != nil {
 		s.stop()
 		return err
 	}
+
+	s.mu.Lock()
+	s.running = cfg
+	s.mu.Unlock()
+	return nil
+}
+
+// StartCached brings up the configuration read from disk at start-up and
+// leaves its sources running even if they do not connect in time.
+//
+// Apply's contract is for a deploy: a configuration whose sources do not come
+// up is rolled back, so one bad deploy cannot take a line down. The cached
+// configuration is a different case. There is nothing to roll back to and
+// nobody waiting for a report, and the reason it is being used at all is that
+// the broker is unreachable -- so abandoning it after connectWait left the
+// gateway idle with a configuration it knew was good, unable to be told
+// anything, while its PLC was perhaps still booting. The source's own
+// backoff is the retry; this just stops cancelling it.
+func (s *supervisor) StartCached(ctx context.Context, cfg *contracts.GatewayConfig) error {
+	if err := s.start(ctx, cfg); err == nil {
+		return nil
+	} else {
+		s.mu.Lock()
+		alreadyStopped := s.cancel == nil
+		s.mu.Unlock()
+		if alreadyStopped {
+			// start cancelled the sources on its way out; bring them back and
+			// leave them to keep trying.
+			if again := s.startWithoutWaiting(ctx, cfg); again != nil {
+				return again
+			}
+		}
+		return err
+	}
+}
+
+// startWithoutWaiting runs cfg's sources and records it as in effect without
+// waiting for them to connect.
+func (s *supervisor) startWithoutWaiting(ctx context.Context, cfg *contracts.GatewayConfig) error {
+	s.stop()
+
+	sourcesCtx, cancel := context.WithCancel(ctx)
+	wg := &sync.WaitGroup{}
+	for i := range cfg.Sources {
+		src := cfg.Sources[i]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := source.Run(sourcesCtx, src, s.settings.AllowInsecure,
+				s.samples, s.states.set); err != nil {
+				slog.Error("source stopped", "source_id", src.SourceId, "error", err)
+			}
+		}()
+	}
+
+	s.mu.Lock()
+	s.running, s.cancel, s.wg = cfg, cancel, wg
+	s.mu.Unlock()
 	return nil
 }
 
@@ -153,7 +218,9 @@ func (s *supervisor) notConnected(cfg *contracts.GatewayConfig) []string {
 func (s *supervisor) stop() {
 	s.mu.Lock()
 	cancel, wg := s.cancel, s.wg
-	s.cancel, s.wg = nil, nil
+	// No sources running means no configuration in effect. Leaving a revision
+	// behind here is what made a failed apply unrescuable.
+	s.running, s.cancel, s.wg = nil, nil, nil
 	s.mu.Unlock()
 
 	if cancel != nil {

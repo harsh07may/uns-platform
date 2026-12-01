@@ -407,3 +407,45 @@ func TestDeliveredKeysSurviveRemovalAndArePrunedByListing(t *testing.T) {
 		t.Errorf("the set holds %d keys after pruning; it must stay bounded", d.size())
 	}
 }
+
+// A broker outage must not be reported one line per failed message.
+//
+// Every publish fails while the broker is away and the dispatcher retries
+// continuously across the whole pool, so a line each is unbounded: the
+// one-hour outage drill wrote 54 GB into the gateway's container log and
+// filled the disk, at which point the gateway could no longer write the
+// write-ahead buffer either -- a worse failure than the outage it was
+// reporting.
+func TestPublishFailuresAreReportedAtMostOncePerInterval(t *testing.T) {
+	var f failureLog
+	var lines int
+	var lastSuppressed int
+
+	report := func() {
+		// Count what slog would have emitted by observing the side effect we
+		// can see: report only resets its counter when it decides to log.
+		before := f.suppressed()
+		f.report("raw/gw1/plc1/tag00", 1, errBrokerGone)
+		if f.suppressed() <= before {
+			lines++
+			lastSuppressed = before
+		}
+	}
+
+	for i := 0; i < 10_000; i++ {
+		report()
+	}
+
+	if lines != 1 {
+		t.Errorf("%d failures logged for 10,000 failed publishes in one interval, want 1", lines)
+	}
+	if lastSuppressed != 0 {
+		t.Errorf("the first report should carry no suppressed count, got %d", lastSuppressed)
+	}
+	if got := f.suppressed(); got != 9_999 {
+		t.Errorf("suppressed count = %d, want 9999: the operator must be told how "+
+			"many were swallowed", got)
+	}
+}
+
+var errBrokerGone = errors.New("broker gone")
