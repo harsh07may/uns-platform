@@ -72,6 +72,63 @@ services:
       retries: 30
       start_period: 3s
 
+  # Lets a drill cut the gateway's path to the broker without touching either
+  # of them: the gateway connects to toxiproxy:8883, which forwards to
+  # mosquitto:8883 until a test adds a toxic.
+  toxiproxy:
+    image: shopify/toxiproxy@sha256:a6b080af39986b863a1f7c5a3b9bacf2afeb48abab8f0eb7e243f8f7ad38c645
+    restart: unless-stopped
+    command: ["-host", "0.0.0.0", "-config", "/config/proxies.json"]
+    ports:
+      - "8474:8474"
+      - "18883:18883"
+    volumes:
+      - ./toxiproxy/proxies.json:/config/proxies.json:ro
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8474"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 2s
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: deploy/gateway.Dockerfile
+    restart: unless-stopped
+    environment:
+      GW_ID: gw1
+      # Through toxiproxy, so a drill can cut this link. The broker
+      # certificate carries toxiproxy in its SAN, so TLS still verifies the
+      # name the gateway dialled.
+      GW_MQTT_URL: mqtts://toxiproxy:18883
+      GW_CA: /certs/ca.crt
+      GW_CERT: /certs/gw1.crt
+      GW_KEY: /certs/gw1.key
+      GW_DATA_DIR: /var/lib/uns-gateway
+      GW_METRICS_ADDR: ":9101"
+      GW_ALLOW_INSECURE: "1"
+    ports:
+      - "9101:9101"
+    volumes:
+      - ./certs/out:/certs:ro
+      - gateway-data:/var/lib/uns-gateway
+    depends_on:
+      toxiproxy:
+        condition: service_healthy
+      testserver:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9101/healthz >/dev/null"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+      start_period: 5s
+
 volumes:
   mosquitto-data:
   timescale-data:
+  gateway-data:

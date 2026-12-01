@@ -35,15 +35,17 @@ openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days "$days" \
     -keyout "$out/ca.key" -out "$out/ca.crt" \
     -subj "/O=uns-local/CN=uns-local-ca" 2>/dev/null
 
-# The broker is reached as localhost from the host and as mosquitto from inside
-# the compose network, so both names are in the SAN.
+# The broker is reached as localhost from the host, as mosquitto from inside
+# the compose network, and as toxiproxy when a drill routes a client through
+# the proxy, so all three names are in the SAN. A client then verifies the name
+# it actually dialled rather than being told to skip the check.
 echo "issuing broker certificate"
 openssl req -newkey rsa:2048 -nodes -sha256 \
     -keyout "$out/server.key" -out "$out/server.csr" \
     -subj "/O=uns-local/CN=localhost" 2>/dev/null
 openssl x509 -req -in "$out/server.csr" -sha256 -days "$days" \
     -CA "$out/ca.crt" -CAkey "$out/ca.key" -CAcreateserial \
-    -extfile <(printf 'subjectAltName=DNS:localhost,DNS:mosquitto,IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n') \
+    -extfile <(printf 'subjectAltName=DNS:localhost,DNS:mosquitto,DNS:toxiproxy,IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n') \
     -out "$out/server.crt" 2>/dev/null
 
 for c in "${clients[@]}"; do

@@ -8,7 +8,8 @@ RUST_CONTRACTS_DIR := engine/crates/contracts/src
 CARGO_TYPIFY_VERSION := 0.4.3
 
 .PHONY: tools gen gen-go gen-rust test test-go test-rust fmt \
-	certs testserver-image stack-up stack-down e2e e2e-stack test-integration
+	certs testserver-image gateway-image stack-up stack-down e2e e2e-stack \
+	test-integration
 
 tools:
 	cargo install cargo-typify --version $(CARGO_TYPIFY_VERSION) --locked
@@ -69,13 +70,19 @@ RUN ?= .
 certs:
 	deploy/certs/make-certs.sh
 
-# The testserver image packages a host-built binary; see
-# deploy/testserver.Dockerfile for why it is not compiled in the container.
+# Both images package host-built binaries; see deploy/testserver.Dockerfile
+# for why they are not compiled in the container.
 testserver-image:
 	cd engine && cargo build --release -p opcua-testserver
 	$(COMPOSE) build testserver
 
-stack-up: testserver-image
+gateway-image:
+	cd gateway && CGO_ENABLED=0 go build -trimpath \
+		-ldflags "-s -w -X uns/gateway/internal/health.Version=$(shell git describe --always --dirty 2>/dev/null || echo dev)" \
+		-o build/gateway ./cmd/gateway
+	$(COMPOSE) build gateway
+
+stack-up: certs testserver-image gateway-image
 	$(COMPOSE) up -d --wait
 
 stack-down:
@@ -87,11 +94,12 @@ e2e:
 e2e-stack:
 	$(MAKE) e2e RUN='TestGatewayCertCanWriteRawOnly|TestTesterCannotConnectWithoutCert|TestRetainedSurvivesRestart|TestSchemaExists|TestSamplesStoresLargeIntegerExactly'
 
-# Integration tests drive a real OPC UA client against the scripted server, so
-# that binary has to exist first.
+# Integration tests drive a real OPC UA client against the scripted server and
+# a real MQTT client against the compose broker, so the test server binary has
+# to exist and the stack has to be up.
 test-integration:
 	cd engine && cargo build --release -p opcua-testserver
-	cd gateway && go test -tags integration -count=1 -timeout 15m ./internal/source/
+	cd gateway && go test -tags integration -count=1 -timeout 20m ./...
 
 test: test-go test-rust
 

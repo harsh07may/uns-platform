@@ -6,6 +6,8 @@ engine/target/
 # host; see deploy/testserver.Dockerfile.
 !engine/target/release/opcua-testserver
 gateway/**/*.test
+# ...except the gateway binary the image packages.
+!gateway/build/gateway
 .git/
 .superpowers/
 deploy/certs/out/

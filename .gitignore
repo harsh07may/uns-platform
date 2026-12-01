@@ -1,3 +1,4 @@
 .superpowers/
 /engine/target/
 /deploy/certs/out/
+/gateway/build/

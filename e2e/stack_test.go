@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eclipse/paho.golang/packets"
 	"github.com/eclipse/paho.golang/paho"
 	"github.com/jackc/pgx/v5"
 )
@@ -67,7 +68,9 @@ func connect(t *testing.T, client, clientID string, cleanStart bool) *paho.Clien
 	if err != nil {
 		t.Fatalf("dial broker as %s: %v", client, err)
 	}
-	c := paho.NewClient(paho.ClientConfig{Conn: conn})
+	// A tls.Conn is not safe for concurrent writes and paho writes from the
+	// calling goroutine, so wrap it as autopaho does for its own connections.
+	c := paho.NewClient(paho.ClientConfig{Conn: packets.NewThreadSafeConn(conn)})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	ack, err := c.Connect(ctx, &paho.Connect{
@@ -222,7 +225,7 @@ func TestRetainedSurvivesRestart(t *testing.T) {
 	}
 	defer conn.Close()
 	sub := paho.NewClient(paho.ClientConfig{
-		Conn: conn,
+		Conn: packets.NewThreadSafeConn(conn),
 		OnPublishReceived: []func(paho.PublishReceived) (bool, error){
 			func(pr paho.PublishReceived) (bool, error) {
 				select {
