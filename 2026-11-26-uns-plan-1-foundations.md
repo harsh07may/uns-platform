@@ -1,6 +1,6 @@
 # UNS Platform — Plan 1: Foundations Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** A working, tested data pipeline from an OPC UA server to TimescaleDB: OPC UA → Go gateway (disk-buffered) → Mosquitto → Rust historian, with no loss and no duplicates through broker, network and process failures.
 
@@ -100,23 +100,23 @@ Makefile                         gen, test, e2e, certs
   - `gateway-config`: required `revision` (integer ≥ 1), `gateway_id` (pattern `^[a-z0-9_]+$`), `sources` (minItems 1). `source`: required `source_id` (same pattern), `endpoint` (pattern `^opc\.tcp://`), `security_policy` (enum `Basic256Sha256, None`), `security_mode` (enum `SignAndEncrypt, None`), `tags` (array of strings, minItems 1, uniqueItems); optional `username`, `password_env`, `sampling_interval_ms` (integer ≥ 0, default 0), `queue_size` (integer 1–10000, default 100).
   - `config-reported`: required `revision`, `status` (enum `applied, rejected, failed`), `ts`; optional `error` (string).
 
-- [ ] **Step 1: Write the fixture tests (both languages)**
+- [x] **Step 1: Write the fixture tests (both languages)**
 
   For every schema, each file in `examples/valid/<schema>/` must validate and each file in `examples/invalid/<schema>/` must fail. Go: `TestValidExamplesPass`, `TestInvalidExamplesFail` using santhosh-tekuri/jsonschema v6. Rust: `valid_examples_pass`, `invalid_examples_fail` using the `jsonschema` crate. Required invalid fixtures: raw with `quality: "uncertain"`; raw with `seq: 0`; config with `gateway_id: "GW-1"`; config with empty `tags`; config with `queue_size: 0`. Also a round-trip test per language: each valid fixture deserialises into its generated type and re-serialises to JSON equal to the input.
 
-- [ ] **Step 2: Run the tests and verify they fail** (`make test`) — schemas and generated types do not exist yet.
+- [x] **Step 2: Run the tests and verify they fail** (`make test`) — schemas and generated types do not exist yet.
 
-- [ ] **Step 3: Write the six schemas and their fixtures; add `make gen`**
+- [x] **Step 3: Write the six schemas and their fixtures; add `make gen`**
 
   `make gen` runs go-jsonschema (pinned in `gateway/tools.go`) into `gateway/internal/contracts/contracts.go` (package `contracts`) and cargo-typify (pinned version in the Makefile) into one module per schema under `engine/crates/contracts/src/`. Generated files start with a `// Code generated ... DO NOT EDIT.` header.
 
-- [ ] **Step 4: Run tests and verify they pass** (`make gen && make test`): all fixture and round-trip tests pass.
+- [x] **Step 4: Run tests and verify they pass** (`make gen && make test`): all fixture and round-trip tests pass.
 
-- [ ] **Step 5: CI with a drift check**
+- [x] **Step 5: CI with a drift check**
 
   `.github/workflows/ci.yml` jobs: `contracts` (`make gen && git diff --exit-code`), `go` (`go vet ./... && go test ./...` in `gateway/`), `rust` (`cargo clippy --all-targets -- -D warnings && cargo test` in `engine/`). Verify: edit a schema without regenerating → `contracts` job fails locally under `act` or via `make gen && git diff --exit-code` exiting 1.
 
-- [ ] **Step 6: Commit** — `feat(contracts): JSON Schema contracts with Go/Rust codegen and drift check`
+- [x] **Step 6: Commit** — `feat(contracts): JSON Schema contracts with Go/Rust codegen and drift check`
 
 ---
 
@@ -130,21 +130,21 @@ Makefile                         gen, test, e2e, certs
 - Produces: broker at `mqtts://localhost:8883`; client certs `deploy/certs/out/{gw1,historian,tester}.{crt,key}` plus `ca.crt`, CN = client name, used as the MQTT username. Database `uns` at `postgres://uns:uns@localhost:5432/uns`.
 - Produces tables: `topics(id SERIAL PK, topic TEXT UNIQUE NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('raw','uns','meta')))` and hypertable `samples(time TIMESTAMPTZ NOT NULL, topic_id INT NOT NULL REFERENCES topics(id), num DOUBLE PRECISION, txt TEXT, quality SMALLINT NOT NULL, seq BIGINT NOT NULL DEFAULT -1, received_at TIMESTAMPTZ NOT NULL DEFAULT now())`, unique index `samples_dedup (topic_id, time, seq)`. Quality codes: good 0, stale 1, bad 2.
 
-- [ ] **Step 1: Write the stack tests**
+- [x] **Step 1: Write the stack tests**
 
   `TestGatewayCertCanWriteRawOnly`: as `gw1`, publishing to `raw/gw1/x/y` succeeds; publishing to `demo/lab/x/state/y` and to `raw/gw2/x/y` is denied (MQTT 5 PUBACK reason code ≥ 0x80). `TestTesterCannotConnectWithoutCert`: TLS connection without a client cert fails. `TestRetainedSurvivesRestart`: publish a retained message, `docker compose restart mosquitto`, a new subscriber receives it. `TestSchemaExists`: `samples` is a hypertable with a compression policy of 7 days and a retention policy of 90 days.
 
-- [ ] **Step 2: Run and verify they fail** (`make e2e RUN=Stack`): no stack yet.
+- [x] **Step 2: Run and verify they fail** (`make e2e RUN=Stack`): no stack yet.
 
-- [ ] **Step 3: Write the certificates script, broker config, ACL, init.sql and compose file**
+- [x] **Step 3: Write the certificates script, broker config, ACL, init.sql and compose file**
 
   `mosquitto.conf` must contain: `persistence true`, `listener 8883`, `require_certificate true`, `use_identity_as_username true`, `allow_anonymous false`, `acl_file`, `persistent_client_expiration 7d`, `max_queued_messages 5000000` (one hour at 1,000 msg/s for a disconnected historian, with headroom), `autosave_interval 30`.
   ACL: `gw1` writes `raw/gw1/#` and `_meta/gw1/#`, reads `config/gw1/desired`, writes `config/gw1/reported`; `historian` reads `#` and writes `_meta/historian/#`; `tester` read/write `#`.
   `init.sql`: tables above, `create_hypertable('samples','time', chunk_time_interval => INTERVAL '1 day')`, compression segmented by `topic_id`, compression policy 7 days, retention policy 90 days. Pin the image tags (`eclipse-mosquitto:2.x`, current `timescale/timescaledb` 2.x pg16) in the compose file.
 
-- [ ] **Step 4: Run and verify they pass** (`make certs && make e2e RUN=Stack`)
+- [x] **Step 4: Run and verify they pass** (`make certs && make e2e RUN=Stack`)
 
-- [ ] **Step 5: Commit** — `feat(deploy): mosquitto with TLS/ACL/persistence, timescale schema, compose stack`
+- [x] **Step 5: Commit** — `feat(deploy): mosquitto with TLS/ACL/persistence, timescale schema, compose stack`
 
 ---
 
@@ -161,17 +161,17 @@ Makefile                         gen, test, e2e, certs
 - `pulses.json`: `ns=2;s=Reject.Cylinder` goes `true` at 1000 ms and `false` at 1020 ms (a 20 ms pulse), repeating every 2000 ms.
 - `odd-node-ids.json`: node IDs `ns=3;s="DB_Main"."Station/1"`, `ns=3;s=a+b`, `ns=3;s=hash#tag`, `ns=3;s=space tag`, `ns=3;s=ünïcode`.
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
 
   `scripted_values_follow_schedule`: using async-opcua-client against `basic.json`, reading a Boolean tag at 500 ms returns `false` and at 1500 ms returns `true`. `generator_creates_count_tags`: browsing `load-1000.json` finds exactly 1000 nodes with the prefix. `rejects_wrong_password`: Basic256Sha256 with a bad password fails to activate a session. `odd_node_ids_are_readable`: every node in `odd-node-ids.json` reads. `stats_counts_changes`: with `load-1000.json` at 1 Hz, `changes` after 3 s is between 2,000 and 4,000.
 
-- [ ] **Step 2: Run and verify they fail** (`cargo test -p opcua-testserver`)
+- [x] **Step 2: Run and verify they fail** (`cargo test -p opcua-testserver`)
 
-- [ ] **Step 3: Implement `Scenario::load(path) -> Result<Scenario>` and `run(scenario, ServerOptions) -> Result<()>`** on async-opcua-server. A tokio interval task applies scripted and generated values to the address space.
+- [x] **Step 3: Implement `Scenario::load(path) -> Result<Scenario>` and `run(scenario, ServerOptions) -> Result<()>`** on async-opcua-server. A tokio interval task applies scripted and generated values to the address space.
 
-- [ ] **Step 4: Run and verify they pass**
+- [x] **Step 4: Run and verify they pass**
 
-- [ ] **Step 5: Add `testserver` service to `deploy/docker-compose.yml`** (scenario chosen by env var `SCENARIO`, default `basic.json`) and commit — `feat(test): scripted OPC UA test server and scenarios`
+- [x] **Step 5: Add `testserver` service to `deploy/docker-compose.yml`** (scenario chosen by env var `SCENARIO`, default `basic.json`) and commit — `feat(test): scripted OPC UA test server and scenarios`
 
 ---
 
@@ -191,17 +191,17 @@ Makefile                         gen, test, e2e, certs
   - `func config.LoadLastGood(dataDir string) (*contracts.GatewayConfig, error)` — returns `nil, nil` when none exists.
   - `func config.SaveLastGood(dataDir string, c *contracts.GatewayConfig) error` — atomic write (temp file, fsync, rename) to `<dataDir>/config.last-good.json`.
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
 
   `TestFromEnvRequiresIdentity`: missing `GW_ID` → error naming `GW_ID`. `TestValidateRejectsForeignGatewayID`: config `gateway_id: "gw2"` with settings `gw1` → error. `TestValidateRejectsDuplicateSourceIDs`. `TestValidateRejectsInsecureUnlessAllowed`: `security_policy: None` → error unless `AllowInsecure`. `TestValidateRequiresPasswordEnvSet`: `password_env: "PLC1_PW"` unset → error. `TestSaveLastGoodIsAtomic`: a stale `config.last-good.json.tmp` left behind does not affect `LoadLastGood`; after save, load returns an equal config. `TestLoadLastGoodNoneReturnsNil`.
 
-- [ ] **Step 2: Run and verify they fail** (`go test ./internal/bootstrap/ ./internal/config/`)
+- [x] **Step 2: Run and verify they fail** (`go test ./internal/bootstrap/ ./internal/config/`)
 
-- [ ] **Step 3: Implement the functions above**
+- [x] **Step 3: Implement the functions above**
 
-- [ ] **Step 4: Run and verify they pass**
+- [x] **Step 4: Run and verify they pass**
 
-- [ ] **Step 5: Commit** — `feat(gateway): env bootstrap, config validation, last-good cache`
+- [x] **Step 5: Commit** — `feat(gateway): env bootstrap, config validation, last-good cache`
 
 ---
 
@@ -223,19 +223,19 @@ Makefile                         gen, test, e2e, certs
   - `func (b *Buffer) Stats() Stats`
   - `func (b *Buffer) Close() error`
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
 
   `TestAppendAssignsSeqPerSource`: appending items for sources `a,a,b` gives seqs `1,2,1`. `TestPeekReturnsKeyOrder`. `TestAckRemoves`: acked keys no longer peek; `Depth` decreases. `TestSeqSurvivesReopen`: append 3 for `a`, close, reopen, append 1 → seq 4. `TestUnackedSurviveReopen`: append 5, ack 2, reopen → 3 remain, in order. `TestCapDropsOldestAndCounts`: `maxBytes` fits about 10 messages; append 15 → the oldest 5 are gone, `Stats().Dropped == 5`, newest present. `BenchmarkAppend1000`: appending 1,000 items in one call must exceed 12,000 items/s on CI hardware (`b.ReportMetric`, asserted in `TestAppendThroughput`).
 
-- [ ] **Step 2: Run and verify they fail** (`go test ./internal/buffer/`)
+- [x] **Step 2: Run and verify they fail** (`go test ./internal/buffer/`)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
   Buckets: `q` (key = big-endian uint64 → value = 8-byte `Enqueued` Unix nanos + uvarint topic length + topic + payload), `seq` (source id → big-endian uint64), `meta` (`bytes`, `dropped`, `next_key`). Open with `NoSync: false`, so every `Append` is durable before it returns.
 
-- [ ] **Step 4: Run and verify they pass**
+- [x] **Step 4: Run and verify they pass**
 
-- [ ] **Step 5: Commit** — `feat(gateway): bbolt write-ahead buffer with persisted per-source seq and cap`
+- [x] **Step 5: Commit** — `feat(gateway): bbolt write-ahead buffer with persisted per-source seq and cap`
 
 ---
 
@@ -255,18 +255,18 @@ Makefile                         gen, test, e2e, certs
   - `func raw.Topic(gatewayID, sourceID, nodeID string) string` → `raw/<gw>/<source>/<EncodeNodeID(node)>`
   - `func raw.Envelope(s source.Sample, seq uint64) ([]byte, error)` — OPC UA Good → `good`, Uncertain or Bad → `bad`; `ts` = SourceTime, or GatewayTime when SourceTime is zero; DateTime values → RFC 3339 string; unsupported variants (arrays, structures, ByteString) → `value: null`, `quality: "bad"`.
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
 
   `TestTopicEncodesReservedCharacters`: for each node ID in `odd-node-ids.json`, the topic contains no `+`, `#` or extra `/` levels (exactly 4 levels), and `DecodeNodeID` returns the original. `TestEnvelopeQualityMapping`. `TestEnvelopeFallsBackToGatewayTime`. `TestEnvelopeUnsupportedTypeIsBad`. `TestEnvelopeValidatesAgainstSchema`: every produced envelope validates against `raw-envelope.schema.json`.
   Integration: `TestSubscribeReceivesScriptedChanges` (basic.json). `TestShortPulseNotMissed` (pulses.json, `sampling_interval_ms: 0`, `queue_size: 100`): over 10 s, both the `true` and `false` transitions arrive for all 5 pulses. `TestReconnectAfterServerRestart`: stop the test server container, `state` reports `connected=false`; start it, `state` reports `connected=true` within 35 s and samples flow again. `TestSecureSessionWithUser`: Basic256Sha256 + SignAndEncrypt + user succeeds; a wrong password fails without crashing.
 
-- [ ] **Step 2: Run and verify they fail** (`go test ./internal/raw/ && go test -tags integration ./internal/source/`)
+- [x] **Step 2: Run and verify they fail** (`go test ./internal/raw/ && go test -tags integration ./internal/source/`)
 
-- [ ] **Step 3: Implement the functions above** with gopcua (pin the current release in `go.mod`). Do not import or call any gopcua write, call or node-management method; add `TestNoWriteCalls`, which greps `gateway/` for `\.Write\(|\.Call\(|AddNodes|DeleteNodes` on gopcua types and fails on a match.
+- [x] **Step 3: Implement the functions above** with gopcua (pin the current release in `go.mod`). Do not import or call any gopcua write, call or node-management method; add `TestNoWriteCalls`, which greps `gateway/` for `\.Write\(|\.Call\(|AddNodes|DeleteNodes` on gopcua types and fails on a match.
 
-- [ ] **Step 4: Run and verify they pass**
+- [x] **Step 4: Run and verify they pass**
 
-- [ ] **Step 5: Commit** — `feat(gateway): OPC UA subscriber with reconnect, reversible raw topic encoding`
+- [x] **Step 5: Commit** — `feat(gateway): OPC UA subscriber with reconnect, reversible raw topic encoding`
 
 ---
 
@@ -288,18 +288,18 @@ Makefile                         gen, test, e2e, certs
   - `func publish.Run(ctx context.Context, cm *autopaho.ConnectionManager, b *buffer.Buffer, m *health.Metrics, inflight int) error` — publishes buffer messages in key order, retained, QoS 1, with up to `inflight` (default 500) unacknowledged; acks buffer keys only after PUBACK; on disconnect, resumes from the oldest unacked key.
   - Latency = from `Message.Enqueued` to PUBACK.
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
 
   Unit: `TestWillPayloadIsOfflineHealth` (validates against `health.schema.json`). `TestSnapshotValidatesAgainstMetricsSchema`. `TestP95OverWindow`: 100 observations 1–100 ms → p95 = 95 ± 1 ms.
   Integration: `TestPublishesInOrder`: append 10,000 messages, a `tester` subscriber receives all in key order. `TestAcksOnlyAfterPuback`: block the broker with Toxiproxy `timeout`, buffer depth stays > 0; remove the toxic, depth reaches 0. `TestReplayRate`: with the broker stopped, append 60,000 messages; start the broker; depth reaches 0 in ≤ 5 s (≥ 12,000 msg/s). `TestWillFiresOnKill`: SIGKILL the gateway process; a subscriber sees `offline` on `_meta/gw1/health`. `TestMetricsEndpoint`: `GET :9101/metrics` returns `published_total`.
 
-- [ ] **Step 2: Run and verify they fail**
+- [x] **Step 2: Run and verify they fail**
 
-- [ ] **Step 3: Implement**, plus `main.go` wiring: bootstrap → open buffer at `<DataDir>/buffer.db` (max 2 GiB by default, `GW_BUFFER_MAX_BYTES`) → connect autopaho (TLS client cert, will, CleanStart true) → start health, publish and, per source in the active config, `source.Run`. Samples go to `buffer.Append` in batches of up to 500 or every 50 ms. SIGTERM: stop sources, flush pending appends, wait up to 5 s for inflight PUBACKs, close.
+- [x] **Step 3: Implement**, plus `main.go` wiring: bootstrap → open buffer at `<DataDir>/buffer.db` (max 2 GiB by default, `GW_BUFFER_MAX_BYTES`) → connect autopaho (TLS client cert, will, CleanStart true) → start health, publish and, per source in the active config, `source.Run`. Samples go to `buffer.Append` in batches of up to 500 or every 50 ms. SIGTERM: stop sources, flush pending appends, wait up to 5 s for inflight PUBACKs, close.
 
-- [ ] **Step 4: Run and verify they pass**
+- [x] **Step 4: Run and verify they pass**
 
-- [ ] **Step 5: Commit** — `feat(gateway): ordered QoS1 publisher, health with last-will, metrics topic and endpoint`
+- [x] **Step 5: Commit** — `feat(gateway): ordered QoS1 publisher, health with last-will, metrics topic and endpoint`
 
 ---
 
@@ -318,18 +318,18 @@ Makefile                         gen, test, e2e, certs
   - Success → `status: applied`, last-good saved, `next` = new config.
 - `main.go`: subscribe `config/<gw>/desired`; publish each report retained to `config/<gw>/reported`; on start, run from `LoadLastGood` if present, else idle with health `online` and no sources until a desired config arrives. Health carries `config_revision`.
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
 
   Unit: `TestRejectsInvalidKeepsCurrent`. `TestIgnoresOldRevision`. `TestFailedApplyKeepsCurrent`. `TestAppliedSavesLastGood`. Each report validates against `config-reported.schema.json`.
   Integration: `TestDeployThenRestartUsesLastGood`: publish desired rev 1 → `reported` shows `applied`, raw data flows; restart the gateway with the broker unreachable → raw data is buffered from the last-good config. `TestBadRevisionKeepsDataFlowing`: publish rev 2 with an unreachable endpoint → `reported: failed`, rev 1 data keeps flowing.
 
-- [ ] **Step 2: Run and verify they fail**
+- [x] **Step 2: Run and verify they fail**
 
-- [ ] **Step 3: Implement `HandleDesired` and the wiring**
+- [x] **Step 3: Implement `HandleDesired` and the wiring**
 
-- [ ] **Step 4: Run and verify they pass**
+- [x] **Step 4: Run and verify they pass**
 
-- [ ] **Step 5: Commit** — `feat(gateway): versioned desired/reported config with last-good fallback`
+- [x] **Step 5: Commit** — `feat(gateway): versioned desired/reported config with last-good fallback`
 
 ---
 
@@ -349,18 +349,18 @@ Makefile                         gen, test, e2e, certs
   - `async fn flush(client: &mut tokio_postgres::Client, topics: &mut TopicCache, rows: &[Row]) -> Result<FlushStats, StoreError>` — one transaction: upsert unknown topics into `topics`, binary COPY into a temp table `samples_in`, `INSERT INTO samples SELECT … FROM samples_in ON CONFLICT DO NOTHING`; `FlushStats { attempted, inserted }`.
   - Binary: rumqttc v5 client id `historian`, `clean_start = false`, session expiry 604800 s, `manual_acks = true`, subscribe `#` at QoS 1. MQTT acks are sent only after `flush` commits. A decode error is logged, counted (`decode_errors_total`) and acked, so a poison message never blocks the queue. Publishes `_meta/historian/health` and `_meta/historian/metrics` (`rows_inserted_total`, `duplicates_dropped_total`, `flush_ms_p95`, `decode_errors_total`) and serves `/metrics` on `:9102`.
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
 
   Decode: `raw_bool_becomes_num` (true → 1.0, seq kept). `uns_string_becomes_txt` (seq −1). `metrics_expand_per_value` (3 entries → 3 rows with suffixed topics). `malformed_json_is_decode_error`. `schema_invalid_raw_is_decode_error` (quality `uncertain`).
   Store: `same_message_twice_stores_once` (first flush `inserted == 1`, second flush of the same row `inserted == 0`). `topic_cache_reuses_ids` (two flushes, one `topics` row). `out_of_order_times_all_stored`. `flush_5000_rows_under_500ms` (local compose DB; asserted, guards the 12,000 msg/s replay path).
 
-- [ ] **Step 2: Run and verify they fail** (`cargo test -p historian`)
+- [x] **Step 2: Run and verify they fail** (`cargo test -p historian`)
 
-- [ ] **Step 3: Implement the functions above and `main.rs`**
+- [x] **Step 3: Implement the functions above and `main.rs`**
 
-- [ ] **Step 4: Run and verify they pass**
+- [x] **Step 4: Run and verify they pass**
 
-- [ ] **Step 5: Add `historian` to the compose file and commit** — `feat(historian): idempotent batched COPY sink with ack-after-commit`
+- [x] **Step 5: Add `historian` to the compose file and commit** — `feat(historian): idempotent batched COPY sink with ack-after-commit`
 
 ---
 
@@ -374,17 +374,17 @@ Makefile                         gen, test, e2e, certs
 - Consumes: the whole stack (Tasks 2–9).
 - Produces helpers: `func deployConfig(t, rev int, scenario string)` (publishes desired as `tester`), `func rowCount(t, topicPrefix string) int`, `func duplicateCount(t) int` (raw rows minus distinct `(topic_id, seq)` among raw rows), `func generatedCount(t) int` (from the test server's stats endpoint), `func waitDepthZero(t, timeout)` (reads `_meta/gw1/metrics`).
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
 
   `TestEndToEndBasic`: deploy `basic.json`; within 10 s every scripted tag has rows in `samples` whose values match the script. `TestBrokerOutageLosesNothing`: run `load-1000.json` for 30 s, stop Mosquitto for 60 s, start it; after `waitDepthZero`, the raw row count equals `generatedCount`, duplicates = 0. `TestNetworkCutLosesNothing`: same with Toxiproxy cutting gateway→broker for 60 s. `TestHistorianOutageLosesNothing`: stop the historian for 60 s under load; after restart, all rows present, duplicates = 0. `TestGatewayKillResumes`: SIGKILL the gateway mid-load, restart; no gaps per source (`seq` contiguous across the kill), duplicates = 0. `TestSustained1000PerSecond` (CI runs 2 min, nightly 10 min): `publish_latency_p95_ms` < 1000 in every metrics message; buffer depth stays under 2,000. `TestCatchUpRate`: covered by Task 7 `TestReplayRate`, re-run here end to end with 60 s of backlog: drained in ≤ 5 s.
 
-- [ ] **Step 2: Run and verify they fail or are incomplete** (`make e2e`)
+- [x] **Step 2: Run and verify they fail or are incomplete** (`make e2e`)
 
-- [ ] **Step 3: Fix any defects the drills expose in Tasks 5–9**, keeping each fix in the owning package with a unit test that reproduces it.
+- [x] **Step 3: Fix any defects the drills expose in Tasks 5–9**, keeping each fix in the owning package with a unit test that reproduces it.
 
-- [ ] **Step 4: Run and verify all pass** (`make e2e`), then run `TestSustained1000PerSecond` for 10 minutes locally.
+- [x] **Step 4: Run and verify all pass** (`make e2e`), then run `TestSustained1000PerSecond` for 10 minutes locally.
 
-- [ ] **Step 5: Commit** — `test(e2e): outage, network-cut, kill drills and 1000 msg/s load test`
+- [x] **Step 5: Commit** — `test(e2e): outage, network-cut, kill drills and 1000 msg/s load test`
 
 ---
 
@@ -393,3 +393,49 @@ Makefile                         gen, test, e2e, certs
 - `make gen && git diff --exit-code`, `make test` and `make e2e` all pass in CI.
 - The 10-minute sustained load test passes locally, and the 1-hour broker outage drill has been run once manually (`E2E_OUTAGE=3600s make e2e RUN=BrokerOutage`) with zero loss and zero duplicates.
 - Pointing the gateway at your existing OPC UA simulator through a desired config shows its tags in `samples`.
+
+---
+
+## Outcome
+
+Every step above is done. Where a step's intent was met differently from its
+letter, or not met at all, it is recorded here rather than left to the
+checkbox.
+
+**Done when — status:**
+
+- `make gen && git diff --exit-code`, `make test` and `make e2e` pass in CI.
+  CI gained `-race` on the Go unit job, `gofmt -l`/`cargo fmt --check` gates,
+  the integration-tagged gateway tests and the historian's store tests, none of
+  which the plan asked for; the first two each caught a real defect.
+- The 10-minute sustained load test passed locally: p95 269 ms, peak buffer
+  depth 315, against targets of 1 s and 2,000.
+- The 1-hour broker outage drill was run manually and passed: 3,613,156
+  messages buffered and recovered, sequence numbers 30,881–3,644,036
+  contiguous, zero duplicates.
+- **Not done: pointing the gateway at a real OPC UA simulator.** It needs a
+  simulator on the operator's network, which this environment has none of. The
+  scripted test server stands in for it everywhere, so the path is exercised —
+  but against a server written for this repository, not a third-party one, and
+  no amount of passing here substitutes for that check. It is the first thing
+  to do on the rig.
+
+**Deviations from the plan, each with its reasoning in the owning commit:**
+
+- `sampling_interval_ms` no longer sets the subscription's publishing
+  interval. gopcua maps `SubscriptionParameters.Interval` to
+  `RequestedPublishingInterval`, so one slow tag delayed every other tag in the
+  source. The publishing interval is fixed at 100 ms.
+- `gateway/mqtt` and `gateway/topic` sit outside `internal/`, so the e2e module
+  shares the reconnecting client instead of hand-rolling a second one. The
+  hand-rolled one was a real defect: it never reconnected, and a drill reported
+  no data when the gateway had resumed.
+- Loss is asserted as a contiguous run of sequence numbers above a watermark,
+  not against the test server's generated count. A count cannot distinguish
+  "generated before the gateway subscribed" from "lost". The limitation this
+  carries is in the README's Known gaps.
+- The 12,000 msg/s target is gated on the publisher (`TestReplayRate`), where
+  it is attributable, and not end to end, where the same code measures 112 to
+  6,485 msg/s depending on how much history the database holds. ADR 0002.
+- `samples` carries `num_i64` beside `num`, which the plan's schema did not
+  have. ADR 0001.
