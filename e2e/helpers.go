@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -567,27 +566,72 @@ func scenarioTags(t *testing.T, scenario string) []string {
 	return tags
 }
 
+// Revision bookkeeping for the whole suite.
+//
+// issued is the highest number nextRevision has handed out; deployed is the
+// highest a test has actually published. They are separate because a test may
+// publish a revision it did not get from nextRevision, and both have to stay
+// ahead of the gateway.
+var (
+	revisionMu       sync.Mutex
+	revisionIssued   = time.Now().Unix() * 1000
+	revisionDeployed int64
+)
+
 // nextRevision is a revision certainly higher than any a previous run left in
-// the retained desired message, which the gateway would otherwise ignore.
+// the retained desired message, and higher than anything this run has already
+// deployed. The gateway ignores a revision at or below the one in effect, by
+// design, so a stale number is not a small problem: the deploy silently never
+// happens and the wait for it burns its whole timeout.
 //
 // Strictly increasing within a run, not merely second-resolution. Two
 // deployConfig calls in the same wall-clock second used to produce the same
-// number, and a revision at or below the one in effect is ignored on purpose
-// -- so the second deploy never happened and waitForReport sat out its whole
-// 120 s. useScenario's cleanup redeploys, so this was one fast test away.
-var (
-	revisionBase = time.Now().Unix() * 1000
-	revisionSeq  atomic.Int64
-)
-
+// number, and useScenario's cleanup redeploys, so that was one fast test away.
+//
+// Second-resolution did hide a second problem, which making it monotonic
+// exposed: a test that derives a revision by arithmetic -- `bad := good + 1`
+// -- hands the gateway a number this counter never issued, and the next
+// nextRevision then returns one the gateway has already moved past. That cost
+// a full suite run, with the broker outage drill waiting out 120 s for
+// revision ...003 while ...004 was in effect. So nextRevision is not the only
+// thing that moves the floor: claimRevision moves it too, which makes derived
+// revisions safe and a stale one loud.
 func nextRevision() int {
-	return int(revisionBase + revisionSeq.Add(1))
+	revisionMu.Lock()
+	defer revisionMu.Unlock()
+	revisionIssued++
+	if revisionIssued <= revisionDeployed {
+		revisionIssued = revisionDeployed + 1
+	}
+	return int(revisionIssued)
+}
+
+// claimRevision records a revision about to be published, and fails the test
+// now if the gateway would ignore it. Every deploy goes through here, so that
+// this failure reads as what it is instead of as a timeout two tests later.
+func claimRevision(t *testing.T, revision int) {
+	t.Helper()
+	revisionMu.Lock()
+	defer revisionMu.Unlock()
+
+	if int64(revision) <= revisionDeployed {
+		t.Fatalf("revision %d is not above %d, which has already been deployed. "+
+			"The gateway ignores a revision at or below the one in effect, so "+
+			"this deploy would never be applied and the wait for it would time "+
+			"out. Get revisions from nextRevision() rather than deriving them.",
+			revision, revisionDeployed)
+	}
+	revisionDeployed = int64(revision)
+	if int64(revision) > revisionIssued {
+		revisionIssued = int64(revision)
+	}
 }
 
 // deployConfig publishes a desired configuration covering a scenario's tags
 // and waits for the gateway to report it applied.
 func deployConfig(t *testing.T, revision int, scenario string) {
 	t.Helper()
+	claimRevision(t, revision)
 	tags := scenarioTags(t, scenario)
 
 	cfg := map[string]any{

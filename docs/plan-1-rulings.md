@@ -89,6 +89,7 @@ rather than complete.
 | Toxiproxy is opt-in. | Otherwise every drill pays for a proxy only one of them needs. |
 | Where a RED is inherently flaky, mutation verification stands in for it. | "The test failed before the fix" is not available for a 1-in-10 race. Removing the fix and watching the test fail 10 of 10, or 1 in 60 with 20 duplicates, is. |
 | `nextRevision` is strictly increasing within a run, not second-resolution. | Two deploys in one second produce the same revision, which is ignored by design, so the second deploy silently never happens. |
+| Every deploy claims its revision, and a claim moves the floor `nextRevision` works from. | Making revisions monotonic exposed what second-resolution had hidden: a test deriving one by arithmetic (`bad := good + 1`) hands the gateway a number the counter never issued, and the next `nextRevision` then returns one the gateway has already moved past. Caught by the suite after I introduced it; cost a full run. The claim also turns a stale revision into an immediate, named failure instead of a 120 s timeout in whichever test runs next. |
 | `waitForReport` holds one subscription instead of polling. | Up to 240 TLS handshakes and MQTT sessions per call, every one of them in the broker log a drill is read from. |
 
 ## Deferred, with reasons

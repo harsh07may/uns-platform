@@ -51,6 +51,7 @@ func waitForRawFlow(t *testing.T, counter *rawCounter, timeout time.Duration) {
 // on, which is what a configuration that cannot be brought up looks like.
 func deployBadEndpoint(t *testing.T, revision int) {
 	t.Helper()
+	claimRevision(t, revision)
 	cfg := map[string]any{
 		"revision":   revision,
 		"gateway_id": gatewayID,
@@ -119,7 +120,9 @@ func TestBadRevisionKeepsDataFlowing(t *testing.T) {
 	deployConfig(t, good, "basic.json")
 	waitForRawFlow(t, raw, 60*time.Second)
 
-	bad := good + 1
+	// Both from nextRevision, not good+1. All this test needs is "later", and
+	// a derived revision is a number the suite's counter has not issued.
+	bad := nextRevision()
 	deployBadEndpoint(t, bad)
 	waitForReport(t, bad, "failed", 150*time.Second)
 
@@ -127,5 +130,5 @@ func TestBadRevisionKeepsDataFlowing(t *testing.T) {
 	waitForRawFlow(t, raw, 60*time.Second)
 
 	// Leave the stack on a working configuration for whatever runs next.
-	deployConfig(t, bad+1, "basic.json")
+	deployConfig(t, nextRevision(), "basic.json")
 }
