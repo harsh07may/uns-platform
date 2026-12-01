@@ -1,6 +1,6 @@
 //! What the historian reports about itself, over MQTT and on /metrics.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -13,6 +13,9 @@ pub struct Metrics {
     rows_inserted: AtomicU64,
     duplicates_dropped: AtomicU64,
     decode_errors: AtomicU64,
+    /// True while a batch cannot be stored. Read by /healthz, so a historian
+    /// that has stopped storing stops claiming to be healthy.
+    stalled: AtomicBool,
     /// Flush durations in microseconds. Kept whole rather than windowed: the
     /// figure an operator wants from a historian is the behaviour since it
     /// started, not the last ten seconds.
@@ -25,6 +28,7 @@ impl Default for Metrics {
             rows_inserted: AtomicU64::new(0),
             duplicates_dropped: AtomicU64::new(0),
             decode_errors: AtomicU64::new(0),
+            stalled: AtomicBool::new(false),
             // One microsecond to ten minutes, three significant figures.
             flush_us: Mutex::new(
                 Histogram::new_with_bounds(1, 600_000_000, 3).expect("histogram bounds"),
@@ -45,6 +49,14 @@ impl Metrics {
     pub fn add_duplicates(&self, n: usize) {
         self.duplicates_dropped
             .fetch_add(n as u64, Ordering::Relaxed);
+    }
+
+    pub fn set_stalled(&self, stalled: bool) {
+        self.stalled.store(stalled, Ordering::Relaxed);
+    }
+
+    pub fn stalled(&self) -> bool {
+        self.stalled.load(Ordering::Relaxed)
     }
 
     pub fn add_decode_error(&self) {

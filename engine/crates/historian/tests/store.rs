@@ -317,3 +317,60 @@ async fn empty_flush_does_nothing() {
     assert_eq!(stats, Default::default());
     assert!(topics.is_empty());
 }
+
+/// A dropped database connection must be recoverable.
+///
+/// tokio_postgres gives no way back once a connection task has ended: every
+/// later query on that client fails, forever. The historian retried the same
+/// dead client once a second while publishing "online" and answering its
+/// healthcheck, so an ordinary database restart lost everything the broker
+/// could not hold. This pins the two facts the fix rests on -- the client
+/// reports itself closed, and a fresh one stores again.
+#[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
+async fn a_dropped_connection_is_detectable_and_recoverable() {
+    let mut client = connect().await;
+    let prefix = prefix("reconnect");
+    let mut topics = TopicCache::new();
+
+    let rows = vec![row(&format!("{prefix}/a"), at(1), 1)];
+    flush(&mut client, &mut topics, &rows)
+        .await
+        .expect("first flush");
+    assert!(!client.is_closed(), "a working client is not closed");
+
+    // What a database restart does to this connection, from the server side.
+    //
+    // Only this test's own backend is terminated. Killing every other client
+    // backend -- which an earlier version of this did -- takes down the
+    // sibling tests running in parallel and the historian itself, and shows up
+    // as five of these seven tests failing at once.
+    let pid: i32 = client
+        .query_one("SELECT pg_backend_pid()", &[])
+        .await
+        .expect("read this connection's backend pid")
+        .get(0);
+    let killer = connect().await;
+    killer
+        .execute("SELECT pg_terminate_backend($1)", &[&pid])
+        .await
+        .expect("terminate this test's own backend");
+
+    // The next use of the dead client fails, and it says so.
+    let after = flush(&mut client, &mut topics, &rows).await;
+    assert!(
+        after.is_err() || client.is_closed(),
+        "a terminated connection must surface as an error or a closed client"
+    );
+
+    // A fresh client stores again, which is what the historian now does
+    // rather than retrying the dead one forever.
+    let mut fresh = connect().await;
+    let mut fresh_topics = TopicCache::new();
+    let rows = vec![row(&format!("{prefix}/b"), at(2), 2)];
+    flush(&mut fresh, &mut fresh_topics, &rows)
+        .await
+        .expect("a fresh connection must store");
+
+    cleanup(&fresh, &prefix).await;
+}

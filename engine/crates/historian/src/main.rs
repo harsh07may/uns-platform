@@ -110,6 +110,7 @@ async fn main() -> Result<()> {
     let (publishes, incoming) = tokio::sync::mpsc::unbounded_channel::<Publish>();
     tokio::spawn(ingest(
         db,
+        args.database_url.clone(),
         client.clone(),
         metrics.clone(),
         batcher,
@@ -134,15 +135,28 @@ async fn main() -> Result<()> {
             }
             Ok(ref e) if broker::should_subscribe(e) => {
                 // Every connection, not just the first: see should_subscribe.
-                if let Err(e) = client
-                    .subscribe(broker::SUBSCRIBE_FILTER, QoS::AtLeastOnce)
-                    .await
-                {
-                    tracing::error!(error = %e,
-                        "subscribe failed; it will be retried on the next connection");
-                } else {
-                    tracing::info!(filter = broker::SUBSCRIBE_FILTER, "subscribed");
-                }
+                //
+                // Spawned, not awaited. AsyncClient::subscribe awaits a send
+                // on rumqttc's request channel, and this loop is the only
+                // thing that drains it: awaiting here is the same cycle that
+                // deadlocked the historian when acknowledgements were sent
+                // from this task. On reconnect after an outage the store task
+                // can already have that channel full of acknowledgements, and
+                // this loop would then be waiting on a queue only it can
+                // empty.
+                let client = client.clone();
+                tokio::spawn(async move {
+                    match client
+                        .subscribe(broker::SUBSCRIBE_FILTER, QoS::AtLeastOnce)
+                        .await
+                    {
+                        Ok(()) => {
+                            tracing::info!(filter = broker::SUBSCRIBE_FILTER, "subscribed")
+                        }
+                        Err(e) => tracing::error!(error = %e,
+                            "subscribe failed; it will be retried on the next connection"),
+                    }
+                });
             }
             Ok(_) => {}
             Err(e) => {
@@ -162,6 +176,7 @@ async fn main() -> Result<()> {
 /// mpsc receive is cancel-safe, unlike the event loop poll this used to wrap.
 async fn ingest(
     mut db: Client,
+    database_url: String,
     client: AsyncClient,
     metrics: Arc<Metrics>,
     batcher: Batcher,
@@ -185,6 +200,32 @@ async fn ingest(
 
         if pending.ready(&batcher) {
             store(&mut db, &mut topics, &mut pending, &client, &metrics).await;
+
+            // A dropped database connection is permanent for tokio_postgres:
+            // its connection task ends and every later query on that client
+            // fails. Without this the historian retried a corpse once a
+            // second forever, acknowledging nothing, publishing "online" and
+            // answering its TCP healthcheck, while the broker queued until it
+            // hit max_queued_messages and began dropping. An ordinary
+            // database restart lost everything after the first hour, silently.
+            if db.is_closed() {
+                metrics.set_stalled(true);
+                tracing::warn!("the database connection is closed; reconnecting");
+                match connect_database(&database_url).await {
+                    Ok(fresh) => {
+                        db = fresh;
+                        // The topic ids were cached against the old session's
+                        // view; they are stable rows, but re-reading them is
+                        // cheap next to storing a wrong id.
+                        topics = TopicCache::new();
+                        tracing::info!("reconnected to the database");
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "could not reconnect to the database");
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                }
+            }
         }
     }
 }
@@ -219,6 +260,7 @@ async fn store(
     let started = Instant::now();
     match flush(db, topics, pending.rows()).await {
         Ok(stats) => {
+            metrics.set_stalled(false);
             metrics.observe_flush(started.elapsed());
             metrics.add_inserted(stats.inserted);
             metrics.add_duplicates(stats.duplicates());
@@ -247,6 +289,7 @@ async fn store(
             // this batch. The rows are kept too, and the next attempt retries
             // them; the dedup index means a partial earlier attempt cannot
             // double-store.
+            metrics.set_stalled(true);
             tracing::error!(
                 error = %e,
                 rows = pending.rows().len(),
@@ -359,6 +402,8 @@ async fn report(client: AsyncClient, metrics: Arc<Metrics>) {
 async fn serve_metrics(addr: String, metrics: Arc<Metrics>) {
     use axum::{routing::get, Router};
 
+    let health_metrics = metrics.clone();
+
     let bind = if let Some(port) = addr.strip_prefix(':') {
         format!("0.0.0.0:{port}")
     } else {
@@ -373,7 +418,30 @@ async fn serve_metrics(addr: String, metrics: Arc<Metrics>) {
                 async move { metrics.prometheus() }
             }),
         )
-        .route("/healthz", get(|| async { "ok\n" }));
+        .route(
+            "/healthz",
+            get({
+                let metrics = health_metrics.clone();
+                move || {
+                    let metrics = metrics.clone();
+                    async move {
+                        // Unhealthy while a batch cannot be stored, so the
+                        // container healthcheck can act on it. Every failure
+                        // this service has had looked the same from outside:
+                        // it stopped doing its job and went on reporting
+                        // itself fine.
+                        if metrics.stalled() {
+                            (
+                                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                                "cannot store batches\n",
+                            )
+                        } else {
+                            (axum::http::StatusCode::OK, "ok\n")
+                        }
+                    }
+                }
+            }),
+        );
 
     match tokio::net::TcpListener::bind(&bind).await {
         Ok(listener) => {

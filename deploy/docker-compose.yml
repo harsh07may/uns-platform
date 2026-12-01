@@ -170,7 +170,16 @@ services:
       timescale:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9102'"]
+      # Reads /healthz, not just the port. A bare TCP connect said "healthy"
+      # while the historian could not store a thing: its database connection
+      # was dead and every batch was failing. /healthz answers 503 in that
+      # state, so restart: unless-stopped can act on it.
+      test:
+        - CMD-SHELL
+        - |
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/9102 &&
+          printf "GET /healthz HTTP/1.0\r\n\r\n" >&3 &&
+          head -1 <&3 | grep -q " 200 "'
       interval: 2s
       timeout: 3s
       retries: 45
