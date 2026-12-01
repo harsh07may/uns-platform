@@ -116,9 +116,22 @@ func run() error {
 	// The health connection carries the last will, so it uses the gateway's
 	// own client id: that is the session whose disappearance the broker
 	// announces.
+	// Sources feed one channel, and a single batcher owns the buffer writes.
+	samples := make(chan source.Sample, 65536)
+	sup := newSupervisor(settings, samples, states)
+	defer sup.Close()
+
+	// The handler is installed before connecting so the retained desired
+	// message, which the broker sends as soon as the subscription is made, is
+	// not missed.
+	var deploys deployHandler
+
 	willTopic, willPayload := health.Will(settings.GatewayID)
-	client, err := mqtt.Connect(ctx, brokerOptions(settings, settings.GatewayID,
-		&mqtt.Will{Topic: willTopic, Payload: willPayload}))
+	opts := brokerOptions(settings, settings.GatewayID,
+		&mqtt.Will{Topic: willTopic, Payload: willPayload})
+	opts.Subscriptions = []string{config.DesiredTopic(settings.GatewayID)}
+	opts.OnMessage = deploys.handle
+	client, err := mqtt.Connect(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -171,17 +184,13 @@ func run() error {
 		_ = metricsServer.Shutdown(shutdownCtx)
 	}()
 
+	// Health reads the revision from the supervisor rather than from a value
+	// captured at start, so it reports what is actually running after a deploy.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		revision := func() int {
-			if active == nil {
-				return 0
-			}
-			return active.Revision
-		}
 		if err := health.Run(ctx, client, settings.GatewayID, metrics,
-			states.snapshot, revision); err != nil {
+			states.snapshot, sup.Revision); err != nil {
 			slog.Error("health", "error", err)
 		}
 	}()
@@ -194,39 +203,33 @@ func run() error {
 		}
 	}()
 
-	// Sources feed one channel, and a single batcher owns the buffer writes.
-	samples := make(chan source.Sample, 65536)
-	sourcesCtx, stopSources := context.WithCancel(ctx)
-	defer stopSources()
-
-	var sourceWG sync.WaitGroup
-	if active != nil {
-		for i := range active.Sources {
-			src := active.Sources[i]
-			sourceWG.Add(1)
-			go func() {
-				defer sourceWG.Done()
-				if err := source.Run(sourcesCtx, src, settings.AllowInsecure,
-					samples, states.set); err != nil {
-					slog.Error("source", "source_id", src.SourceId, "error", err)
-				}
-			}()
-		}
-	}
-
 	batcherDone := make(chan struct{})
 	go func() {
 		defer close(batcherDone)
 		batch(ctx, settings.GatewayID, buf, metrics, samples)
 	}()
 
+	// Run the cached configuration straight away, so a gateway restarting
+	// during a broker outage keeps collecting instead of waiting for a deploy
+	// it cannot receive.
+	if active != nil {
+		if err := sup.Apply(ctx, active); err != nil {
+			slog.Error("cached configuration did not come up; waiting for a deploy",
+				"revision", active.Revision, "error", err)
+		}
+	}
+
+	// Product configuration arrives only here. The message is retained, so it
+	// is redelivered on every reconnect and HandleDesired ignores a revision
+	// at or below the one running.
+	deploys.init(ctx, client, settings, sup, states)
+
 	<-ctx.Done()
 	slog.Info("stopping")
 
 	// Stop reading first, so the batcher sees a quiet channel and can flush
 	// what it already holds.
-	stopSources()
-	sourceWG.Wait()
+	sup.Close()
 	close(samples)
 	<-batcherDone
 
@@ -398,37 +401,4 @@ func sayGoodbye(client *mqtt.Client, gatewayID string) {
 	if err := client.Publish(ctx, health.Topic(gatewayID), payload, true); err != nil {
 		slog.Warn("publishing the offline health message", "error", err)
 	}
-}
-
-// --- source state ----------------------------------------------------------
-
-type sourceStates struct {
-	mu sync.Mutex
-	by map[string]health.SourceState
-}
-
-func newSourceStates() *sourceStates {
-	return &sourceStates{by: make(map[string]health.SourceState)}
-}
-
-func (s *sourceStates) set(sourceID string, connected bool, at time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	// Only move `Since` when the state actually changes, so health reports how
-	// long a source has been in its current state rather than when it was last
-	// looked at.
-	if existing, ok := s.by[sourceID]; ok && existing.Connected == connected {
-		return
-	}
-	s.by[sourceID] = health.SourceState{Connected: connected, Since: at.UTC()}
-}
-
-func (s *sourceStates) snapshot() map[string]health.SourceState {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make(map[string]health.SourceState, len(s.by))
-	for id, st := range s.by {
-		out[id] = st
-	}
-	return out
 }

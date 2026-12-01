@@ -43,9 +43,24 @@ type Options struct {
 	// announced, which for a gateway is the one carrying its own client id.
 	Will *Will
 
-	// ConnectTimeout bounds the wait for the first connection. The default is
-	// 30 seconds.
-	ConnectTimeout time.Duration
+	// Subscriptions are subscribed on every connection, not just the first.
+	// With a clean start the broker keeps no subscription for this client, so
+	// re-subscribing on reconnect is what makes a subscription survive an
+	// outage.
+	Subscriptions []string
+
+	// OnMessage receives every incoming message. Set it before Connect so no
+	// message delivered on the first connection is missed.
+	OnMessage func(topic string, payload []byte)
+
+	// WaitFor, when positive, blocks Connect until the broker answers.
+	//
+	// Leave it zero for anything that must run whether the broker is reachable
+	// or not. A gateway restarting during an outage has to come up and keep
+	// collecting into its buffer from its cached configuration; blocking here
+	// would make it exit instead, which is the one thing the buffer exists to
+	// prevent.
+	WaitFor time.Duration
 }
 
 // Client publishes at QoS 1 and reconnects on its own.
@@ -74,14 +89,36 @@ func Connect(ctx context.Context, o Options) (*Client, error) {
 		CleanStartOnInitialConnection: true,
 		SessionExpiryInterval:         60,
 		ConnectTimeout:                10 * time.Second,
-		OnConnectionUp: func(*autopaho.ConnectionManager, *paho.Connack) {
+		OnConnectionUp: func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
 			slog.Info("connected to the broker", "url", o.URL, "client_id", o.ClientID)
+			for _, topic := range o.Subscriptions {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				_, err := cm.Subscribe(ctx, &paho.Subscribe{
+					Subscriptions: []paho.SubscribeOptions{{Topic: topic, QoS: 1}},
+				})
+				cancel()
+				if err != nil {
+					slog.Error("subscribe failed; it will be retried on the next connection",
+						"topic", topic, "error", err)
+					continue
+				}
+				slog.Info("subscribed", "topic", topic)
+			}
 		},
 		OnConnectError: func(err error) {
 			slog.Warn("broker connection attempt failed",
 				"url", o.URL, "client_id", o.ClientID, "error", err)
 		},
 		ClientConfig: paho.ClientConfig{ClientID: o.ClientID},
+	}
+	if o.OnMessage != nil {
+		handle := o.OnMessage
+		cfg.OnPublishReceived = []func(paho.PublishReceived) (bool, error){
+			func(pr paho.PublishReceived) (bool, error) {
+				handle(pr.Packet.Topic, pr.Packet.Payload)
+				return true, nil
+			},
+		}
 	}
 	if o.Will != nil {
 		cfg.WillMessage = &paho.WillMessage{
@@ -97,14 +134,12 @@ func Connect(ctx context.Context, o Options) (*Client, error) {
 		return nil, fmt.Errorf("connect to %s: %w", o.URL, err)
 	}
 
-	timeout := o.ConnectTimeout
-	if timeout <= 0 {
-		timeout = 30 * time.Second
-	}
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	if err := cm.AwaitConnection(waitCtx); err != nil {
-		return nil, fmt.Errorf("await broker connection as %s: %w", o.ClientID, err)
+	if o.WaitFor > 0 {
+		waitCtx, cancel := context.WithTimeout(ctx, o.WaitFor)
+		defer cancel()
+		if err := cm.AwaitConnection(waitCtx); err != nil {
+			return nil, fmt.Errorf("await broker connection as %s: %w", o.ClientID, err)
+		}
 	}
 	return &Client{cm: cm, clientID: o.ClientID}, nil
 }
