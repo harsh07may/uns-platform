@@ -45,6 +45,10 @@ jobs:
         run: cd gateway && go vet ./...
       - name: Test
         run: cd gateway && go test ./...
+      # Two of the defects the final review found in cmd/gateway were data
+      # races that -race reports immediately.
+      - name: Test with the race detector
+        run: cd gateway && go test -race -count=1 ./...
 
   # The drills need the whole stack, which takes minutes to build and run, so
   # they are a job of their own rather than part of the unit suites.
@@ -74,6 +78,13 @@ jobs:
       # default and the Rust job cannot run them. Here the stack is up.
       - name: Historian store tests
         run: cd engine && cargo test -p historian --test store -- --ignored
+      # The integration-tagged gateway tests need the stack, which is up here,
+      # and nothing else in CI ran them: the OPC UA pulse and reconnect tests
+      # the plan's Review Focus points at, the secure-session test, the
+      # 12,000 msg/s replay gate and the two publisher tests that catch a
+      # duplicate publish were all hand-run only.
+      - name: Gateway integration tests
+        run: make test-integration
       - name: Stack logs on failure
         if: failure()
         run: docker compose -f deploy/docker-compose.yml logs --tail 200

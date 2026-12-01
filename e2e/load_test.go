@@ -89,6 +89,10 @@ func TestSustained1000PerSecond(t *testing.T) {
 	// Let the first configuration settle before judging anything: the gateway
 	// is still subscribing a thousand monitored items.
 	time.Sleep(20 * time.Second)
+	publishedBefore, ok := gatewayMetric(t, "published_total")
+	if !ok {
+		t.Fatal("could not read published_total before the run")
+	}
 	read() // discard the settling period
 	settled := collectMetrics(t)
 
@@ -113,6 +117,26 @@ func TestSustained1000PerSecond(t *testing.T) {
 	}
 	t.Logf("%d metrics messages: worst p95 %.0f ms, worst buffer depth %.0f",
 		len(samples), worstLatency, worstDepth)
+
+	// The load has to have actually happened. Every threshold below passes
+	// trivially if the gateway is moving ten messages a second -- a scenario
+	// that failed to load, a configuration that subscribed to one tag, a dead
+	// test server -- so the headline test for the headline number was green
+	// whether or not the number was met.
+	publishedAfter, ok := gatewayMetric(t, "published_total")
+	if !ok {
+		t.Fatal("could not read published_total after the run")
+	}
+	published := publishedAfter - publishedBefore
+	wantAtLeast := 0.9 * 1000 * duration.Seconds()
+	rate := published / duration.Seconds()
+	t.Logf("published %.0f messages in %s (%.0f msg/s)", published, duration, rate)
+	if published < wantAtLeast {
+		t.Errorf("published %.0f messages in %s (%.0f msg/s), want at least "+
+			"%.0f: the 1,000 changes/s load did not run, so the latency and "+
+			"buffer figures below mean nothing",
+			published, duration, rate, wantAtLeast)
+	}
 
 	if worstLatency >= 1000 {
 		t.Errorf("publish latency p95 reached %.0f ms, want under 1000 ms", worstLatency)

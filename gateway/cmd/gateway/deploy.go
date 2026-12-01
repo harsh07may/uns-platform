@@ -22,7 +22,16 @@ import (
 // would miss the first one and the gateway would sit idle until the next
 // deploy.
 type deployHandler struct {
-	ready   sync.Once
+	// started is closed once init has stored the fields below, which is what
+	// makes them visible to handle. It is created by newDeployHandler and
+	// never assigned again: creating it lazily, as both init and handle used
+	// to, is itself a race -- each could allocate its own channel, init would
+	// close the one it made, and handle would wait 30 s on the orphan and drop
+	// the retained desired message. That message is the only one the gateway
+	// gets until the next deploy, and the two really do run concurrently:
+	// handle is called from paho's router as soon as the subscription made in
+	// OnConnectionUp delivers, while init runs after eight TLS connections are
+	// built and the cached configuration has been applied.
 	started chan struct{}
 
 	ctx      context.Context
@@ -44,15 +53,11 @@ func (d *deployHandler) init(
 	states *sourceStates,
 ) {
 	d.ctx, d.client, d.settings, d.sup, d.states = ctx, client, settings, sup, states
-	d.ready.Do(func() {})
-	close(d.startedChan())
+	close(d.started)
 }
 
-func (d *deployHandler) startedChan() chan struct{} {
-	if d.started == nil {
-		d.started = make(chan struct{})
-	}
-	return d.started
+func newDeployHandler() *deployHandler {
+	return &deployHandler{started: make(chan struct{})}
 }
 
 // handle processes one desired-configuration message.
@@ -61,7 +66,7 @@ func (d *deployHandler) handle(topic string, payload []byte) {
 	// from the connection callback. Wait rather than drop: the retained
 	// message is the only one that will come until the next deploy.
 	select {
-	case <-d.startedChan():
+	case <-d.started:
 	case <-time.After(30 * time.Second):
 		slog.Error("a desired configuration arrived before the gateway was ready",
 			"topic", topic)

@@ -20,10 +20,10 @@ import (
 	"uns/gateway/internal/buffer"
 	"uns/gateway/internal/config"
 	"uns/gateway/internal/health"
-	"uns/gateway/mqtt"
 	"uns/gateway/internal/publish"
 	"uns/gateway/internal/raw"
 	"uns/gateway/internal/source"
+	"uns/gateway/mqtt"
 )
 
 const (
@@ -124,7 +124,7 @@ func run() error {
 	// The handler is installed before connecting so the retained desired
 	// message, which the broker sends as soon as the subscription is made, is
 	// not missed.
-	var deploys deployHandler
+	deploys := newDeployHandler()
 
 	willTopic, willPayload := health.Will(settings.GatewayID)
 	opts := brokerOptions(settings, settings.GatewayID,

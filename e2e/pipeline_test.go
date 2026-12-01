@@ -45,7 +45,23 @@ func TestEndToEndBasic(t *testing.T) {
 	}
 	rows.Close()
 	if len(running) == 0 {
-		t.Error("Machine.Running stored no values")
+		t.Fatal("Machine.Running stored no values")
+	}
+	// The script toggles it, so both states must be present and nothing else.
+	// Collecting the values and then only checking the slice was non-empty --
+	// which is what this did -- is the same test as "rows exist", and the
+	// comment above claims more than that.
+	var sawTrue, sawFalse bool
+	for _, v := range running {
+		if v {
+			sawTrue = true
+		} else {
+			sawFalse = true
+		}
+	}
+	if !sawTrue || !sawFalse {
+		t.Errorf("Machine.Running stored %v; the script toggles it, so both "+
+			"true and false must appear", running)
 	}
 
 	var state string

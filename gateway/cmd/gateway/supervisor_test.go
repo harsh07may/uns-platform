@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"testing"
+	"time"
 
 	"uns/gateway/internal/bootstrap"
 	"uns/gateway/internal/contracts"
@@ -142,5 +143,45 @@ func TestCachedConfigurationKeepsTryingWhenSourcesAreDown(t *testing.T) {
 		if st.Connected {
 			t.Errorf("source %s reports connected against a dead endpoint", id)
 		}
+	}
+}
+
+// A desired configuration arriving while init is still running must not be
+// dropped.
+//
+// handle is called from paho's router as soon as the subscription made in
+// OnConnectionUp delivers the retained message; init runs in main only after
+// the publisher's connections are built and the cached configuration has been
+// applied, which can be twenty seconds later. The two therefore overlap in
+// every run. While the channel that signals readiness was created lazily by
+// whichever of them got there first, both could allocate one: init closed its
+// own and handle waited thirty seconds on an orphan before giving up on the
+// only configuration message the gateway would receive until the next deploy.
+//
+// Run with -race, this fails on the unsynchronised field writes as well.
+func TestDesiredConfigArrivingDuringInitIsNotDropped(t *testing.T) {
+	for attempt := 0; attempt < 50; attempt++ {
+		d := newDeployHandler()
+		sup := newTestSupervisor(t)
+		states := newSourceStates()
+
+		handled := make(chan struct{})
+		go func() {
+			// Not a desired topic, so handle returns as soon as it is past the
+			// readiness gate: what is under test is the gate itself.
+			d.handle("some/other/topic", []byte("{}"))
+			close(handled)
+		}()
+
+		d.init(context.Background(), nil,
+			bootstrap.Settings{GatewayID: "gw1"}, sup, states)
+
+		select {
+		case <-handled:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("attempt %d: handle was still waiting to be released; a "+
+				"retained desired configuration would have been dropped", attempt)
+		}
+		sup.Close()
 	}
 }
