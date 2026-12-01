@@ -75,6 +75,26 @@ func loadFor(t *testing.T, d time.Duration) {
 	time.Sleep(d)
 }
 
+// drainBudget is how long quiesce waits for the pipeline to empty.
+//
+// It has to scale with the outage, because the backlog does. The default
+// sixty-second drills leave tens of thousands of messages and drain in
+// seconds; the hour-long drill the plan asks for by hand leaves about 3.6
+// million, and end-to-end drain rates on this stack have ranged from 367 to
+// 6,485 msg/s, so the same hour of data can take nine minutes or nearly three
+// hours to come back. A fixed ten minutes was right for the short drills and
+// would have failed the long one while it was still working perfectly.
+//
+// Four times the outage, floored at ten minutes: the floor keeps the short
+// drills exactly as they were.
+func drainBudget(t *testing.T) time.Duration {
+	t.Helper()
+	if scaled := 4 * outageDuration(t, 0); scaled > 10*time.Minute {
+		return scaled
+	}
+	return 10 * time.Minute
+}
+
 // quiesce brings the pipeline to a stop so what is stored can be counted.
 //
 // Without this the count is a moving target and the newest sequence numbers
@@ -90,7 +110,8 @@ func quiesce(t *testing.T) {
 	t.Cleanup(func() { compose(t, "up", "-d", "testserver") })
 
 	// Everything the gateway holds reaches the broker.
-	waitDepthZero(t, 10*time.Minute)
+	budget := drainBudget(t)
+	waitDepthZero(t, budget)
 
 	// And everything the broker holds reaches the database. The gateway's
 	// buffer going empty only means the broker has the messages; it can still
@@ -112,7 +133,7 @@ func quiesce(t *testing.T) {
 	// with messages still queued would itself be a defect worth failing on.
 	stable := 0
 	previous := -1
-	waitFor(t, 10*time.Minute, "the historian to stop storing raw rows", func() bool {
+	waitFor(t, budget, "the historian to stop storing raw rows", func() bool {
 		now := rowCount(t, rawPrefix)
 		if now == previous && now > 0 {
 			stable++
