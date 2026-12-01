@@ -75,15 +75,15 @@ func Run(
 		inflight = defaultInflight
 	}
 	p := &publisher{
-		c:        c,
-		b:        b,
-		m:        m,
-		inflight: inflight,
-		busy:     make(map[string]bool),
-		pending:  make(map[uint64]bool),
-		slots:    make(chan struct{}, inflight),
-		progress: make(chan struct{}, inflight),
-		acks:     make(chan uint64, ackBatchMax*2),
+		c:         c,
+		b:         b,
+		m:         m,
+		inflight:  inflight,
+		busy:      make(map[string]bool),
+		delivered: newDeliveredSet(),
+		slots:     make(chan struct{}, inflight),
+		progress:  make(chan struct{}, inflight),
+		acks:      make(chan uint64, ackBatchMax*2),
 	}
 	return p.run(ctx)
 }
@@ -98,11 +98,9 @@ type publisher struct {
 	// busy holds the topics with a message in flight, which is what keeps one
 	// tag's samples in order.
 	busy map[string]bool
-	// pending holds keys the broker has acknowledged but which have not yet
-	// been removed from the buffer. Without this a batched removal would leave
-	// a window in which a delivered message still looks queued and would be
-	// published a second time.
-	pending map[uint64]bool
+	// delivered holds the keys the broker has acknowledged, so that none of
+	// them is ever published again.
+	delivered *deliveredSet
 
 	slots    chan struct{}
 	progress chan struct{}
@@ -150,10 +148,42 @@ func (p *publisher) dispatch(ctx context.Context) error {
 			continue
 		}
 
+		// Forget delivered keys this listing cannot contain. Peek returns the
+		// oldest entries in key order, so the window only moves up, and a key
+		// already removed from the buffer is never listed again: anything
+		// outside this range can no longer be handed out. This is the only
+		// place the set shrinks, which is what stops a key being republished
+		// while an earlier listing is still being walked.
+		p.delivered.pruneOutside(messages[0].Key, messages[len(messages)-1].Key)
+
+		// A tag's message may only go out once its own previous message has
+		// been delivered.
+		//
+		// Without this the walk carried on past a tag whose message it could
+		// not take -- because that tag had one in flight -- and then dispatched
+		// a LATER message of the same tag once the slot freed, leaving the
+		// skipped one for the next listing. A tag's values then reached the
+		// broker out of order: measured at 339 inversions in 2,000 messages
+		// over ten tags, consistently, on code that passed its own order test
+		// because every payload was identical. On a retained topic that leaves
+		// the broker serving a value for the tag older than one it has already
+		// served, which is the single thing this package promises not to do.
+		//
+		// Keying the gate on delivery rather than on "no publish in flight"
+		// also covers a failed publish: the failed message stays in the buffer
+		// and is not in the delivered set, so nothing newer for that tag
+		// overtakes it while it is retried.
+		previous := make(map[string]uint64, len(messages))
+
 		var dispatched int
 		for _, msg := range messages {
 			if ctx.Err() != nil {
 				return nil
+			}
+			older, seenBefore := previous[msg.Topic]
+			previous[msg.Topic] = msg.Key
+			if seenBefore && !p.delivered.has(older) {
+				continue
 			}
 			if !p.claim(msg) {
 				continue
@@ -189,6 +219,59 @@ func (p *publisher) dispatch(ctx context.Context) error {
 	}
 }
 
+// deliveredSet holds the keys the broker has acknowledged.
+//
+// It exists so a message is never published twice. Its lifetime rule is the
+// subtle part: a key is recorded when its PUBACK arrives and forgotten only
+// once a fresh listing proves it can no longer be handed out -- never when it
+// is removed from the buffer. See removeAcknowledged for what went wrong with
+// the latter.
+type deliveredSet struct {
+	mu   sync.Mutex
+	keys map[uint64]struct{}
+}
+
+func newDeliveredSet() *deliveredSet {
+	return &deliveredSet{keys: make(map[uint64]struct{})}
+}
+
+func (d *deliveredSet) record(key uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.keys[key] = struct{}{}
+}
+
+func (d *deliveredSet) has(key uint64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, ok := d.keys[key]
+	return ok
+}
+
+// pruneOutside forgets every key outside [lo, hi], the range a listing just
+// covered.
+//
+// Correctness never depends on pruning -- it only bounds memory -- so it is
+// skipped until the set is bigger than one listing could possibly protect.
+func (d *deliveredSet) pruneOutside(lo, hi uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.keys) <= peekBatch {
+		return
+	}
+	for key := range d.keys {
+		if key < lo || key > hi {
+			delete(d.keys, key)
+		}
+	}
+}
+
+func (d *deliveredSet) size() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.keys)
+}
+
 // claim reserves a message for publishing, or reports that it should be
 // skipped: its tag already has a message in flight, it has already been
 // delivered and is waiting to be removed, or it is no longer in the buffer.
@@ -196,7 +279,13 @@ func (p *publisher) claim(msg buffer.Message) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.busy[msg.Topic] || p.pending[msg.Key] {
+	// Both conditions are read inside this one critical section, and send
+	// records delivery inside the same one. Checking the delivered set outside
+	// the lock looks harmless -- the set only ever grows -- but it is not: the
+	// walk read "not delivered", the send then recorded delivery and released
+	// the tag, and the walk went on to claim a key that had just been
+	// published. One message in five hundred, published twice.
+	if p.busy[msg.Topic] || p.delivered.has(msg.Key) {
 		return false
 	}
 	p.busy[msg.Topic] = true
@@ -225,11 +314,11 @@ func (p *publisher) send(ctx context.Context, msg buffer.Message) {
 	// without waiting for it to change again.
 	err := p.c.Publish(ctx, msg.Topic, msg.Payload, true)
 
+	// Recorded and the tag released in one critical section, so claim cannot
+	// observe a tag that is free while its last key still looks undelivered.
 	p.mu.Lock()
 	if err == nil {
-		// Marked delivered before the tag is released, so the next listing
-		// cannot hand this key out again while its removal is still queued.
-		p.pending[msg.Key] = true
+		p.delivered.record(msg.Key)
 	}
 	delete(p.busy, msg.Topic)
 	p.mu.Unlock()
@@ -266,11 +355,14 @@ func (p *publisher) removeAcknowledged() {
 			slog.Error("could not remove delivered messages from the buffer; "+
 				"they will be published again", "count", len(batch), "error", err)
 		}
-		p.mu.Lock()
-		for _, key := range batch {
-			delete(p.pending, key)
-		}
-		p.mu.Unlock()
+		// The delivered set is deliberately NOT cleared here. Clearing a key
+		// at this point is what let it be published twice: dispatch walks a
+		// listing taken in an earlier transaction, and a key retired while the
+		// walk was still heading towards it passed claim again. Seen as
+		// "tag09 published sequence 50 after 430" -- an older message
+		// republished after a newer one, which on a retained topic drags the
+		// broker's retained value for that tag backwards. dispatch prunes the
+		// set instead, against a listing that proves the key cannot reappear.
 		batch = batch[:0]
 	}
 

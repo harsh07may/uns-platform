@@ -2,6 +2,7 @@ package publish
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -18,8 +19,13 @@ import (
 type fakeClient struct {
 	mu        sync.Mutex
 	published []string // topics, in the order Publish was entered
-	inflight  int
-	maxSeen   int
+	// sent holds (topic, payload) in the same order. Payloads matter: while
+	// every message carried an identical body, no test here could tell one
+	// message of a tag from another, so neither order nor duplication was
+	// observable.
+	sent     []sentMessage
+	inflight int
+	maxSeen  int
 
 	// gate, when non-nil, holds every Publish until it is closed.
 	gate chan struct{}
@@ -33,6 +39,7 @@ func (f *fakeClient) Publish(ctx context.Context, topic string, payload []byte, 
 	f.calls++
 	shouldFail := f.calls <= f.failUntil
 	f.published = append(f.published, topic)
+	f.sent = append(f.sent, sentMessage{topic: topic, payload: string(payload)})
 	f.inflight++
 	if f.inflight > f.maxSeen {
 		f.maxSeen = f.inflight
@@ -57,6 +64,17 @@ func (f *fakeClient) Publish(ctx context.Context, topic string, payload []byte, 
 		return errors.New("broker refused")
 	}
 	return nil
+}
+
+type sentMessage struct {
+	topic   string
+	payload string
+}
+
+func (f *fakeClient) messages() []sentMessage {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]sentMessage(nil), f.sent...)
 }
 
 func (f *fakeClient) topics() []string {
@@ -91,7 +109,12 @@ func fill(t *testing.T, b *buffer.Buffer, n, topics int) {
 			SourceID: "plc1",
 			Topic:    topic,
 			Enqueued: time.Now().UTC(),
-			Encode:   func(seq uint64) ([]byte, error) { return []byte(`{"value":1}`), nil },
+			// The sequence number goes in the payload so a test can tell
+			// one message of a tag from another. With a constant body,
+			// counting was the only thing a test could do.
+			Encode: func(seq uint64) ([]byte, error) {
+				return []byte(fmt.Sprintf(`{"value":%d}`, seq)), nil
+			},
 		})
 	}
 	if err := b.Append(items); err != nil {
@@ -168,15 +191,40 @@ func TestPerTopicOrderIsPreserved(t *testing.T) {
 
 	// The fill pattern gives tag(i%10) the keys i, i+10, i+20, ..., so within
 	// one topic the publish order must match that sequence.
+	//
+	// Order is asserted on the sequence numbers in the payloads. Counting was
+	// all this test used to do, and counting cannot distinguish a reordering
+	// from a correct run -- remove the busy map entirely and the old version
+	// still passed.
 	counts := map[string]int{}
-	for _, topic := range c.topics() {
-		counts[topic]++
+	last := map[string]uint64{}
+	for _, m := range c.messages() {
+		counts[m.topic]++
+		seq := seqOf(t, m.payload)
+		if previous, seen := last[m.topic]; seen && seq <= previous {
+			t.Fatalf("%s published sequence %d after %d: per-tag order was not kept",
+				m.topic, seq, previous)
+		}
+		last[m.topic] = seq
 	}
 	for topic, n := range counts {
 		if n != 200 {
-			t.Errorf("%s published %d times, want 200", topic, n)
+			t.Errorf("%s published %d times, want 200: a message was published "+
+				"more than once", topic, n)
 		}
 	}
+}
+
+// seqOf reads the sequence number fill put in a payload.
+func seqOf(t *testing.T, payload string) uint64 {
+	t.Helper()
+	var body struct {
+		Value uint64 `json:"value"`
+	}
+	if err := json.Unmarshal([]byte(payload), &body); err != nil {
+		t.Fatalf("payload %q is not what fill wrote: %v", payload, err)
+	}
+	return body.Value
 }
 
 // The buffer is the only thing standing between a broker outage and lost data,
@@ -311,5 +359,51 @@ func TestRunStopsOnContextCancel(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return within 10 s of cancellation")
+	}
+}
+
+// The delivered set is pruned against what a listing actually covered, never
+// against what has left the buffer.
+//
+// This is the invariant behind a 1-in-10 failure of
+// TestPerTopicOrderIsPreserved ("tag09 published sequence 50 after 430").
+// dispatch walks a listing taken in one earlier bbolt transaction; the acker's
+// 20 ms flush lands in the middle of that walk. While the guard was cleared at
+// removal time, a key delivered earlier and retired before the walk reached it
+// passed claim and was published a second time -- and raw topics are retained,
+// so the broker's retained value for that tag went backwards.
+func TestDeliveredKeysSurviveRemovalAndArePrunedByListing(t *testing.T) {
+	d := newDeliveredSet()
+	for _, key := range []uint64{1, 5, 100, 4000} {
+		d.record(key)
+	}
+
+	// Below the threshold nothing is pruned: correctness never depends on
+	// pruning, so the cheap path keeps every key.
+	d.pruneOutside(50, 200)
+	for _, key := range []uint64{1, 5, 100, 4000} {
+		if !d.has(key) {
+			t.Fatalf("key %d was forgotten before the set was worth pruning", key)
+		}
+	}
+
+	// Once it is worth pruning, only keys the listing could still hand out
+	// are kept.
+	for key := uint64(10_000); key < 10_000+peekBatch+1; key++ {
+		d.record(key)
+	}
+	d.pruneOutside(50, 200)
+
+	if !d.has(100) {
+		t.Error("a delivered key inside the listing's range must be kept, or it " +
+			"would be claimed and published a second time")
+	}
+	for _, key := range []uint64{1, 5, 4000, 10_000} {
+		if d.has(key) {
+			t.Errorf("key %d is outside the listing and should have been pruned", key)
+		}
+	}
+	if d.size() > peekBatch {
+		t.Errorf("the set holds %d keys after pruning; it must stay bounded", d.size())
 	}
 }
