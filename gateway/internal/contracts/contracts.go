@@ -417,7 +417,10 @@ type Source struct {
 	// Monitored-item queue size, so short pulses between samples are not lost.
 	QueueSize int `json:"queue_size,omitempty"`
 
-	// Requested sampling interval. 0 asks the server for its fastest.
+	// Requested sampling interval for this source's tags. 0 asks the server for its
+	// fastest. It governs sampling only: the subscription's publishing interval is
+	// fixed and short, so raising this adds no delay for the other tags in the
+	// source. The p95 latency target excludes this interval.
 	SamplingIntervalMs int `json:"sampling_interval_ms,omitempty"`
 
 	// None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.

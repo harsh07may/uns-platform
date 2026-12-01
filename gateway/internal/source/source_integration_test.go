@@ -405,3 +405,82 @@ func TestSecureSessionWithUser(t *testing.T) {
 		}
 	})
 }
+
+// A tag the server rejects must cost that tag and nothing else.
+//
+// Every rejected result used to fail the whole session, so one mistyped or
+// renamed node id stopped the other 999 tags: the gateway retried forever and
+// collected nothing, logging "StatusBadNodeIDUnknown" every thirty seconds.
+// That is not only an operator typo -- a PLC program can change under a
+// configuration that was valid when it was deployed.
+func TestOneRejectedTagDoesNotStopTheOthers(t *testing.T) {
+	server := startServer(t, "basic.json")
+	c := run(t, insecureConfig(server, []string{
+		"ns=2;s=Machine.Running",
+		"ns=9;s=Does.Not.Exist",
+		"ns=2;s=Machine.Temperature",
+	}, 0, 100), true)
+
+	waitFor(t, 20*time.Second, "samples from both tags that do exist", func() bool {
+		return len(c.forNode("ns=2;s=Machine.Running")) > 0 &&
+			len(c.forNode("ns=2;s=Machine.Temperature")) > 0
+	})
+
+	// And the source reports itself connected, rather than cycling through
+	// retries because of the one tag it cannot have.
+	if connected, ok := c.lastState(); !ok || !connected {
+		t.Errorf("source state is %v (reported=%v), want connected: a rejected "+
+			"tag must not take the session down", connected, ok)
+	}
+	if got := c.forNode("ns=9;s=Does.Not.Exist"); len(got) != 0 {
+		t.Errorf("the rejected tag produced %d samples, want none", len(got))
+	}
+}
+
+// A source where nothing can be collected is a failure, not a quiet success.
+func TestEveryTagRejectedFailsTheSource(t *testing.T) {
+	server := startServer(t, "basic.json")
+	cfg := insecureConfig(server, []string{"ns=9;s=Nope.One", "ns=9;s=Nope.Two"}, 0, 100)
+	c := run(t, cfg, true)
+
+	// It must not report itself connected: there is nothing to collect, and an
+	// operator reading health needs to see that.
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if connected, ok := c.lastState(); ok && connected {
+			t.Fatal("a source whose every tag was rejected reported itself connected")
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if c.count() != 0 {
+		t.Errorf("%d samples from a source with no valid tags", c.count())
+	}
+}
+
+// A slow sampling interval on one tag must not delay the others.
+//
+// gopcua maps SubscriptionParameters.Interval to RequestedPublishingInterval,
+// and the source used to pass the configured sampling interval there: a single
+// tag asking for 1,000 ms made the whole subscription publish every 1,000 ms,
+// adding that delay to every other tag after sampling. The p95 target excludes
+// the sampling interval, not the publishing interval, so one setting consumed
+// the entire budget.
+func TestSlowSamplingIntervalDoesNotDelayTheSubscription(t *testing.T) {
+	server := startServer(t, "basic.json")
+	c := run(t, insecureConfig(server, []string{
+		"ns=2;s=Machine.Running",
+		"ns=2;s=Machine.Temperature",
+	}, 2000, 100), true)
+
+	// With the publishing interval tied to sampling, two seconds would pass
+	// before anything at all arrived. The tags themselves are sampled at the
+	// requested rate; what must not be delayed is delivery.
+	start := time.Now()
+	waitFor(t, 20*time.Second, "the first samples to arrive", func() bool {
+		return c.count() > 0
+	})
+	if waited := time.Since(start); waited > 1500*time.Millisecond {
+		t.Errorf("first sample arrived after %s; the subscription's publishing "+
+			"interval is following sampling_interval_ms again", waited)
+	}
+}

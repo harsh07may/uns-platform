@@ -69,7 +69,7 @@
           "type": "integer",
           "minimum": 0,
           "default": 0,
-          "description": "Requested sampling interval. 0 asks the server for its fastest."
+          "description": "Requested sampling interval for this source's tags. 0 asks the server for its fastest. It governs sampling only: the subscription's publishing interval is fixed and short, so raising this adds no delay for the other tags in the source. The p95 latency target excludes this interval."
         },
         "queue_size": {
           "type": "integer",

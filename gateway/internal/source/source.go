@@ -149,8 +149,15 @@ func session(
 	defer func() { _ = client.Close(ctx) }()
 
 	notifications := make(chan *opcua.PublishNotificationData, 1024)
+	// The subscription's publishing interval is how often the server sends
+	// what it has sampled, and it is deliberately NOT the sampling interval.
+	// gopcua maps SubscriptionParameters.Interval to RequestedPublishingInterval,
+	// so sampling_interval_ms: 1000 on a slow tag used to add up to a second
+	// of delay AFTER sampling -- and the p95 target excludes the sampling
+	// interval, not the publishing interval, so that one setting consumed the
+	// whole budget.
 	sub, err := client.Subscribe(ctx, &opcua.SubscriptionParameters{
-		Interval: samplingInterval(cfg),
+		Interval: publishingInterval,
 	}, notifications)
 	if err != nil {
 		return false, fmt.Errorf("source %s: subscribe: %w", sourceID, err)
@@ -182,11 +189,32 @@ func session(
 	if err != nil {
 		return false, fmt.Errorf("source %s: monitor: %w", sourceID, err)
 	}
+
+	// A tag the server rejects costs that tag, not the source. Failing the
+	// whole session meant one mistyped or renamed node id stopped all the
+	// others: the gateway retried forever, collected nothing from the other
+	// 999 tags, and logged "StatusBadNodeIDUnknown" every thirty seconds. A
+	// PLC program can be changed under a validated configuration at any time,
+	// so this is not only an operator typo.
+	rejected := make([]string, 0, len(res.Results))
 	for i, r := range res.Results {
 		if r.StatusCode != ua.StatusOK {
-			return false, fmt.Errorf("source %s: tag %q rejected: %s",
-				sourceID, cfg.Tags[i], r.StatusCode)
+			rejected = append(rejected, fmt.Sprintf("%s (%s)", cfg.Tags[i], r.StatusCode))
+			delete(nodeOf, uint32(i+1))
 		}
+	}
+	if len(rejected) > 0 {
+		slog.Warn("some tags were rejected by the server and are not being collected; "+
+			"they are retried on the next reconnect",
+			"source", sourceID, "rejected", len(rejected),
+			"of", len(cfg.Tags), "tags", strings.Join(rejected, ", "))
+	}
+	if len(rejected) == len(cfg.Tags) {
+		// Nothing at all is being collected, so this is not a working session:
+		// report it and let the retry loop back off, rather than sitting on a
+		// subscription that can never deliver.
+		return false, fmt.Errorf("source %s: every tag was rejected: %s",
+			sourceID, strings.Join(rejected, ", "))
 	}
 
 	// The client runs its own publish loop from Connect, so there is nothing
@@ -303,6 +331,11 @@ func TypeName(t ua.TypeID) string {
 		return ""
 	}
 }
+
+// publishingInterval is how often the server delivers what it has sampled.
+// Short and independent of any tag's sampling interval, because it is pure
+// added latency for every tag in the subscription.
+const publishingInterval = 100 * time.Millisecond
 
 func samplingInterval(cfg contracts.Source) time.Duration {
 	return time.Duration(cfg.SamplingIntervalMs) * time.Millisecond

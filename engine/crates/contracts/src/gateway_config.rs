@@ -194,7 +194,7 @@ impl<'de> ::serde::Deserialize<'de> for GatewayConfigGatewayId {
 #[doc = "      \"minimum\": 1.0"]
 #[doc = "    },"]
 #[doc = "    \"sampling_interval_ms\": {"]
-#[doc = "      \"description\": \"Requested sampling interval. 0 asks the server for its fastest.\","]
+#[doc = "      \"description\": \"Requested sampling interval for this source's tags. 0 asks the server for its fastest. It governs sampling only: the subscription's publishing interval is fixed and short, so raising this adds no delay for the other tags in the source. The p95 latency target excludes this interval.\","]
 #[doc = "      \"default\": 0,"]
 #[doc = "      \"type\": \"integer\","]
 #[doc = "      \"minimum\": 0.0"]
@@ -248,7 +248,7 @@ pub struct Source {
     #[doc = "Monitored-item queue size, so short pulses between samples are not lost."]
     #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 100>")]
     pub queue_size: ::std::num::NonZeroU64,
-    #[doc = "Requested sampling interval. 0 asks the server for its fastest."]
+    #[doc = "Requested sampling interval for this source's tags. 0 asks the server for its fastest. It governs sampling only: the subscription's publishing interval is fixed and short, so raising this adds no delay for the other tags in the source. The p95 latency target excludes this interval."]
     #[serde(default)]
     pub sampling_interval_ms: u64,
     #[doc = "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1."]

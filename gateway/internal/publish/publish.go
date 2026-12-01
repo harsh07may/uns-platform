@@ -193,30 +193,49 @@ func (p *publisher) dispatch(ctx context.Context) error {
 		// overtakes it while it is retried.
 		previous := make(map[string]uint64, len(messages))
 
+		// The listing is walked repeatedly until a sweep can dispatch nothing
+		// more, rather than re-listing after every sweep.
+		//
+		// One sweep carries at most one message per tag, because a tag's next
+		// message waits for its own previous one; with a thousand tags in a
+		// two-thousand entry listing that is half of it, so re-listing each
+		// time doubled the number of Peeks -- each of which reads and copies
+		// two thousand records -- and cost about a third of the replay rate.
+		// Re-walking the snapshot is safe now that the delivered set is never
+		// cleared at removal: a key already stored is skipped by claim, so a
+		// stale entry cannot be published twice.
 		var dispatched int
-		for _, msg := range messages {
-			if ctx.Err() != nil {
-				return nil
-			}
-			older, seenBefore := previous[msg.Topic]
-			previous[msg.Topic] = msg.Key
-			if seenBefore && !p.delivered.has(older) {
-				continue
-			}
-			if !p.claim(msg) {
-				continue
-			}
+		for {
+			sweep := 0
+			clear(previous)
+			for _, msg := range messages {
+				if ctx.Err() != nil {
+					return nil
+				}
+				older, seenBefore := previous[msg.Topic]
+				previous[msg.Topic] = msg.Key
+				if seenBefore && !p.delivered.has(older) {
+					continue
+				}
+				if !p.claim(msg) {
+					continue
+				}
 
-			select {
-			case p.slots <- struct{}{}:
-			case <-ctx.Done():
-				p.release(msg.Topic)
-				return nil
-			}
+				select {
+				case p.slots <- struct{}{}:
+				case <-ctx.Done():
+					p.release(msg.Topic)
+					return nil
+				}
 
-			dispatched++
-			p.wg.Add(1)
-			go p.send(ctx, msg)
+				sweep++
+				p.wg.Add(1)
+				go p.send(ctx, msg)
+			}
+			dispatched += sweep
+			if sweep == 0 {
+				break
+			}
 		}
 
 		// Nothing could be dispatched, because every tag in this listing has a
@@ -284,7 +303,9 @@ func (f *failureLog) suppressed() int {
 // is removed from the buffer. See removeAcknowledged for what went wrong with
 // the latter.
 type deliveredSet struct {
-	mu   sync.Mutex
+	// An RWMutex because has is the hot path: it is called for every entry of
+	// every sweep over a listing, as well as from claim.
+	mu   sync.RWMutex
 	keys map[uint64]struct{}
 }
 
@@ -299,8 +320,8 @@ func (d *deliveredSet) record(key uint64) {
 }
 
 func (d *deliveredSet) has(key uint64) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.mu.RLock()
+	defer d.mu.RUnlock()
 	_, ok := d.keys[key]
 	return ok
 }
@@ -324,8 +345,8 @@ func (d *deliveredSet) pruneOutside(lo, hi uint64) {
 }
 
 func (d *deliveredSet) size() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.mu.RLock()
+	defer d.mu.RUnlock()
 	return len(d.keys)
 }
 
