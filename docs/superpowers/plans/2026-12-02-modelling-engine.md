@@ -114,6 +114,10 @@ git commit -m "feat(contracts): a per-topic seq on the UNS envelope, so a recomp
   - `struct Attribute { id: AttrId, path: String, raw_topic: String, gateway: String, source: String, kind: AttrKind, transform: Transform, unit: Option<String> }`
   - `enum AttrKind { Boolean, Integer, Real, Text }`
   - `struct GatewayId(String)`, `struct SourceId(String)`, `struct AttrId(u32)`
+  - `Attribute.gateway` and `Attribute.source` are plain `String`, with
+    `Attribute::gateway_id()` and `Attribute::source_id()` returning the typed
+    forms. Tasks 5 and 7 key on the typed ids and so must go through the
+    accessors rather than wrapping the strings themselves.
   - `struct Rule { id: RuleId, attr: AttrId, kind: RuleKind, event: String }` and
     `enum RuleKind { RisingEdge, FallingEdge, Threshold { above: f64 }, CounterDelta { max_step: i64 } }`
   - `struct Kpi { id: KpiId, path: String, kind: KpiKind, inputs: Vec<KpiInput>, unit: Option<String>, ideal_cycle_time_s: Option<f64> }`
@@ -177,10 +181,13 @@ git commit -m "feat(modelling): model schema, loading, validation and two fixtur
 - Test: in-file `#[cfg(test)]`
 
 **Interfaces:**
-- Consumes: `AttrKind`, `AttrId`, `SourceId` from Task 2.
+- Consumes: from `crate::model` (Task 2) — `AttrKind`, `AttrId`, `SourceId`,
+  **and `Transform` and `Value`**. Task 2 had to define those two, because
+  `Attribute` holds a `Transform` and `KpiInput::Attr` an `Option<Value>`.
+  `transform.rs` **imports** them with `use crate::model::{Transform, Value};`
+  and must not define its own. A duplicate pair would compile cleanly here and
+  break only at Task 11, when the two halves meet.
 - Produces:
-  - `enum Transform { None, Scale { factor: f64, offset: f64 }, Unit { from: String, to: String }, EnumToText(BTreeMap<i64, String>), BitToState { bit: u8, on: String, off: String } }`
-  - `enum Value { Bool(bool), Int(i64), Real(f64), Text(String), Null }`
   - `enum Quality { Good, Stale, Bad }` — ordered so worst wins, which is what
     Task 6 folds with
   - `struct Sample { attr: AttrId, source: SourceId, value: Value, quality: Quality, ts: DateTime<Utc> }`
