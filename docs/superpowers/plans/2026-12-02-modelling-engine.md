@@ -44,7 +44,10 @@ Five conditions the spec implies that no task's happy-path tests would reach. Ea
 
 **Interfaces:**
 - Consumes: nothing.
-- Produces: the `modelling` crate; `UnsEnvelope.seq: Option<i64>` in generated contracts.
+- Produces: the `modelling` crate; `seq` on the UNS envelope. Note the
+  generated Rust type is `Option<u64>`, not `Option<i64>`, because the schema
+  sets `minimum: 0` — typify decides this and the generated files must not be
+  hand-edited. Task 9 checkpoints it as `i64`, which is what `samples.seq` is.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -391,7 +394,12 @@ git commit -am "feat(modelling): per-source staleness from gateway health"
 - Consumes: everything above.
 - Produces:
   - `struct Publisher { seq: HashMap<String, i64>, last_ts: HashMap<String, DateTime<Utc>> }`
-  - `fn next_seq(p: &mut Publisher, topic: &str) -> i64`
+  - `fn next_seq(p: &mut Publisher, topic: &str) -> i64` — must stay within
+    `i64`, because `samples.seq` is a `BIGINT` and `decode_uns` reads the
+    envelope's `seq` with `as_i64`. A value above `i64::MAX` is schema-valid
+    but would silently fall back to the legacy sentinel and collide with it.
+    Guard it here, at the only place a `seq` is allocated, rather than in the
+    decoder.
   - `fn state_message(p: &mut Publisher, attr: &Attribute, v: &Value, q: Quality, ts: DateTime<Utc>, model: &str) -> Option<Message>`
   - `fn kpi_message(p: &mut Publisher, kpi: &Kpi, v: &KpiValue, window: &WindowKey, window_end: DateTime<Utc>, model: &str) -> Option<Message>`
   - `fn event_message(p: &mut Publisher, root: &str, e: &Emission, model: &str) -> Message`
@@ -407,6 +415,7 @@ git commit -am "feat(modelling): per-source staleness from gateway health"
 #[test] fn an_event_is_never_dropped_for_being_old()
 #[test] fn every_message_validates_against_the_uns_envelope_schema()
 #[test] fn unmapped_topics_are_counted_and_reported_at_most_once_per_interval()  // Review Focus 4
+#[test] fn next_seq_never_leaves_the_i64_range()
 ```
 
 - [ ] **Step 2: Run and verify they fail**
