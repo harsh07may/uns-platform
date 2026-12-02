@@ -7,9 +7,11 @@
 //! cannot.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use thiserror::Error;
 use tokio_postgres::binary_copy::BinaryCopyInWriter;
+use tokio_postgres::error::SqlState;
 use tokio_postgres::types::Type;
 use tokio_postgres::Client;
 
@@ -67,6 +69,29 @@ impl TopicCache {
 /// One transaction matters because the MQTT acknowledgement is sent only after
 /// this commits. A partial write would mean acknowledging messages that were
 /// not stored.
+/// How many times a deadlocked flush is retried before giving up.
+///
+/// Five is generous for what this is: the loser of a deadlock retries, finds
+/// the chunk the winner created, and no longer needs the lock it lost. One
+/// retry is normally enough.
+const DEADLOCK_RETRIES: usize = 5;
+
+/// `samples` is a hypertable whose `topic_id` references `topics`, so creating
+/// a chunk means ALTER TABLE ... ADD CONSTRAINT against `topics`, which wants a
+/// lock that conflicts with an ordinary insert into `topics`. Two writers
+/// inserting a new topic into a time range whose chunk does not exist yet
+/// therefore take the same two locks in opposite orders, and Postgres breaks
+/// the cycle by killing one of them.
+///
+/// A deadlock is transient by definition -- Postgres has already rolled the
+/// loser back -- and this insert is idempotent, so the whole flush is simply
+/// replayed. Plan 1 runs one historian with one connection and never meets
+/// this; the store tests do, because they run eight wide against a fresh
+/// database, and so will anything that adds a second writer to `samples`.
+fn is_deadlock(e: &tokio_postgres::Error) -> bool {
+    e.code() == Some(&SqlState::T_R_DEADLOCK_DETECTED)
+}
+
 pub async fn flush(
     client: &mut Client,
     topics: &mut TopicCache,
@@ -76,6 +101,41 @@ pub async fn flush(
         return Ok(FlushStats::default());
     }
 
+    for attempt in 0..=DEADLOCK_RETRIES {
+        match flush_once(client, topics, rows).await {
+            // The ids are published to the cache only here, after the commit.
+            // Doing it inside the transaction was its own bug: a transaction
+            // that failed after registering a topic left the cache holding an
+            // id Postgres had rolled back, so every later flush wrote rows
+            // against a topic that did not exist and the foreign key rejected
+            // them -- for good, with the service still reporting itself
+            // healthy. A deadlock was enough to trigger it.
+            Ok((stats, fresh)) => {
+                topics.ids.extend(fresh);
+                return Ok(stats);
+            }
+            Err(StoreError::Database(e)) if is_deadlock(&e) && attempt < DEADLOCK_RETRIES => {
+                tracing::warn!(
+                    attempt = attempt + 1,
+                    "a flush deadlocked against another writer; retrying"
+                );
+                tokio::time::sleep(Duration::from_millis(20 * (attempt as u64 + 1))).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("the loop returns on the last attempt")
+}
+
+/// One attempt at a flush. Returns the stats and the topic ids it registered,
+/// which the caller publishes to the cache only once the transaction has
+/// committed.
+async fn flush_once(
+    client: &mut Client,
+    topics: &TopicCache,
+    rows: &[Row],
+) -> Result<(FlushStats, HashMap<String, i32>), StoreError> {
+    let mut fresh: HashMap<String, i32> = HashMap::new();
     let tx = client.transaction().await?;
 
     // Register any topic not already known. ON CONFLICT DO UPDATE rather than
@@ -98,9 +158,7 @@ pub async fn flush(
             .await?;
         for row in unknown {
             let inserted = tx.query_one(&statement, &[&row.topic, &row.kind]).await?;
-            topics
-                .ids
-                .insert(row.topic.clone(), inserted.get::<_, i32>(0));
+            fresh.insert(row.topic.clone(), inserted.get::<_, i32>(0));
         }
     }
 
@@ -134,7 +192,7 @@ pub async fn flush(
             Type::INT8,
         ],
     );
-    futures_write(writer, topics, rows).await?;
+    futures_write(writer, topics, &fresh, rows).await?;
 
     // The dedup index is (topic_id, time, seq), so a message the gateway
     // republished after a missed acknowledgement collides here and is ignored.
@@ -149,10 +207,13 @@ pub async fn flush(
 
     tx.commit().await?;
 
-    Ok(FlushStats {
-        attempted: rows.len(),
-        inserted: inserted as usize,
-    })
+    Ok((
+        FlushStats {
+            attempted: rows.len(),
+            inserted: inserted as usize,
+        },
+        fresh,
+    ))
 }
 
 /// futures_write streams the rows into the COPY sink. Split out because the
@@ -160,6 +221,7 @@ pub async fn flush(
 async fn futures_write(
     writer: BinaryCopyInWriter,
     topics: &TopicCache,
+    fresh: &HashMap<String, i32>,
     rows: &[Row],
 ) -> Result<(), tokio_postgres::Error> {
     let writer = std::pin::pin!(writer);
@@ -168,7 +230,10 @@ async fn futures_write(
         // Every topic was registered above, so a missing id is impossible; 0
         // would violate the foreign key and fail the transaction loudly rather
         // than storing a row against the wrong tag.
-        let topic_id = topics.get(&row.topic).unwrap_or(0);
+        let topic_id = topics
+            .get(&row.topic)
+            .or_else(|| fresh.get(&row.topic).copied())
+            .unwrap_or(0);
         writer
             .as_mut()
             .write(&[
