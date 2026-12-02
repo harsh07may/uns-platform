@@ -218,6 +218,40 @@ mod tests {
     }
 
     #[test]
+    fn a_bad_sample_with_a_non_null_value_is_still_ignored() {
+        // Quality is the primary condition: a Bad sample must be ignored even
+        // if it carries a plausible value, not only when the value is null.
+        let r = rule(RuleKind::RisingEdge);
+        let mut state = RuleState::default();
+        evaluate(&r, &mut state, &good(b(true), 0));
+        assert!(evaluate(&r, &mut state, &sample(b(false), Quality::Bad, 1)).is_empty());
+        assert_eq!(state.last, Some(Value::Bool(true)));
+        // had the bad false been taken, this true would be a rising edge.
+        assert!(evaluate(&r, &mut state, &good(b(true), 2)).is_empty());
+
+        let c = rule(RuleKind::CounterDelta { max_step: 100 });
+        let mut state = RuleState::default();
+        evaluate(&c, &mut state, &good(Value::Int(10), 0));
+        assert!(evaluate(&c, &mut state, &sample(Value::Int(0), Quality::Bad, 1)).is_empty());
+        assert_eq!(state.last, Some(Value::Int(10)));
+        let out = evaluate(&c, &mut state, &good(Value::Int(12), 2));
+        assert_eq!(out.iter().map(|e| e.delta).collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn threshold_equality_is_not_above_and_not_a_crossing_from_above() {
+        let r = rule(RuleKind::Threshold { above: 10.0 });
+        let v = Value::Real;
+        let eps = 1e-9;
+        // Sitting exactly on the threshold is not above it.
+        assert_eq!(run(&r, vec![v(9.0), v(10.0)]), Vec::<i64>::new());
+        // Starting on the threshold and rising past it is a crossing.
+        assert_eq!(run(&r, vec![v(10.0), v(10.0 + eps)]), vec![1]);
+        // Having touched it from below, the next step above still fires once.
+        assert_eq!(run(&r, vec![v(9.0), v(10.0), v(10.0 + eps)]), vec![1]);
+    }
+
+    #[test]
     fn rule_state_survives_a_serde_round_trip() {
         for last in [
             None,

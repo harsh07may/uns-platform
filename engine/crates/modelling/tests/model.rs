@@ -109,6 +109,65 @@ fn validate_rejects_a_rule_referencing_an_unknown_attribute() {
     );
 }
 
+/// A rule whose kind cannot read its attribute's kind loads cleanly and then
+/// counts nothing, forever — the same silent zero as a dangling reference.
+#[test]
+fn validate_rejects_a_rule_kind_that_cannot_read_its_attribute_kind() {
+    let cases = [
+        (RuleKind::RisingEdge, AttrKind::Integer),
+        (RuleKind::FallingEdge, AttrKind::Real),
+        (RuleKind::CounterDelta { max_step: 10 }, AttrKind::Real),
+        (RuleKind::CounterDelta { max_step: 10 }, AttrKind::Boolean),
+        (RuleKind::Threshold { above: 1.0 }, AttrKind::Boolean),
+        (RuleKind::Threshold { above: 1.0 }, AttrKind::Text),
+    ];
+    for (kind, attr_kind) in cases {
+        let mut a = attr(1, "pump", "running");
+        a.kind = attr_kind;
+        let m = model(
+            vec![a],
+            vec![Rule {
+                id: RuleId(7),
+                attr: AttrId(1),
+                kind: kind.clone(),
+                event: "e".to_string(),
+            }],
+            vec![],
+        );
+        let problems = problems(&m);
+        assert!(
+            mentions(&problems, "rule 7") && mentions(&problems, attr_kind.as_str()),
+            "{kind:?} on {attr_kind:?} must be rejected, naming both: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn validate_accepts_each_rule_kind_on_a_kind_it_can_read() {
+    let cases = [
+        (RuleKind::RisingEdge, AttrKind::Boolean),
+        (RuleKind::FallingEdge, AttrKind::Boolean),
+        (RuleKind::CounterDelta { max_step: 10 }, AttrKind::Integer),
+        (RuleKind::Threshold { above: 1.0 }, AttrKind::Integer),
+        (RuleKind::Threshold { above: 1.0 }, AttrKind::Real),
+    ];
+    for (kind, attr_kind) in cases {
+        let mut a = attr(1, "pump", "running");
+        a.kind = attr_kind;
+        let m = model(
+            vec![a],
+            vec![Rule {
+                id: RuleId(7),
+                attr: AttrId(1),
+                kind: kind.clone(),
+                event: "e".to_string(),
+            }],
+            vec![],
+        );
+        assert_eq!(validate(&m), Ok(()), "{kind:?} on {attr_kind:?}");
+    }
+}
+
 /// Ideal cycle time is still something to be measured on the plant. A defaulted
 /// value would make every OEE a fabricated number, so the model must carry one.
 #[test]

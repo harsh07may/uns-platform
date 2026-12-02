@@ -201,6 +201,18 @@ pub enum RuleKind {
     CounterDelta { max_step: i64 },
 }
 
+impl RuleKind {
+    /// The name this kind goes by in a model file.
+    pub fn name(&self) -> &'static str {
+        match self {
+            RuleKind::RisingEdge => "rising_edge",
+            RuleKind::FallingEdge => "falling_edge",
+            RuleKind::Threshold { .. } => "threshold",
+            RuleKind::CounterDelta { .. } => "counter_delta",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
@@ -499,6 +511,28 @@ fn check_rules(model: &Model, problems: &mut Vec<String>) {
         }
         if r.event.is_empty() {
             problems.push(format!("rule {id}: event must not be empty"));
+        }
+        // A rule that cannot read its attribute's kind loads cleanly and then
+        // never emits: the same silent zero as a dangling reference.
+        if let Some(a) = model.attribute(r.attr) {
+            let (needs, ok) = match &r.kind {
+                RuleKind::RisingEdge | RuleKind::FallingEdge => {
+                    ("boolean", a.kind == AttrKind::Boolean)
+                }
+                RuleKind::CounterDelta { .. } => ("integer", a.kind == AttrKind::Integer),
+                RuleKind::Threshold { .. } => (
+                    "integer or real",
+                    matches!(a.kind, AttrKind::Integer | AttrKind::Real),
+                ),
+            };
+            if !ok {
+                problems.push(format!(
+                    "rule {id}: {} needs a {needs} attribute, but attribute {} is {}",
+                    r.kind.name(),
+                    r.attr.0,
+                    a.kind.as_str()
+                ));
+            }
         }
         match &r.kind {
             RuleKind::Threshold { above } if !above.is_finite() => {
