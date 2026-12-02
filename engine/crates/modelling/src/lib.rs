@@ -4,3 +4,4 @@ pub mod model;
 pub mod rule;
 pub mod schema;
 pub mod transform;
+pub mod window;
