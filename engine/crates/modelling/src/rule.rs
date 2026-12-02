@@ -239,6 +239,29 @@ mod tests {
     }
 
     #[test]
+    fn a_good_or_stale_null_is_ignored_and_does_not_overwrite_last() {
+        // The Null half of the guard, independent of quality: a null carries
+        // nothing to compare, and storing it would leave the next real value
+        // with a Null previous, silently missing a genuine edge or count.
+        for quality in [Quality::Good, Quality::Stale] {
+            let r = rule(RuleKind::RisingEdge);
+            let mut state = RuleState::default();
+            evaluate(&r, &mut state, &good(b(false), 0));
+            assert!(evaluate(&r, &mut state, &sample(Value::Null, quality, 1)).is_empty());
+            assert_eq!(state.last, Some(Value::Bool(false)), "{quality:?}");
+            assert_eq!(evaluate(&r, &mut state, &good(b(true), 2)).len(), 1);
+
+            let c = rule(RuleKind::CounterDelta { max_step: 100 });
+            let mut state = RuleState::default();
+            evaluate(&c, &mut state, &good(Value::Int(10), 0));
+            assert!(evaluate(&c, &mut state, &sample(Value::Null, quality, 1)).is_empty());
+            assert_eq!(state.last, Some(Value::Int(10)), "{quality:?}");
+            let out = evaluate(&c, &mut state, &good(Value::Int(12), 2));
+            assert_eq!(out.iter().map(|e| e.delta).collect::<Vec<_>>(), vec![2]);
+        }
+    }
+
+    #[test]
     fn threshold_equality_is_not_above_and_not_a_crossing_from_above() {
         let r = rule(RuleKind::Threshold { above: 10.0 });
         let v = Value::Real;
