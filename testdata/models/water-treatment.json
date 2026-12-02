@@ -1,0 +1,143 @@
+{
+  "revision": "water-treatment-2026-12-02",
+  "root": "demo/plant/water/treatment1",
+
+  "shifts": {
+    "tz": "America/Chicago",
+    "starts": []
+  },
+
+  "attributes": [
+    {
+      "id": 1,
+      "path": "demo/plant/water/treatment1/tank_1/state/level",
+      "raw_topic": "raw/gw-water-1/scada/ns=4;s=Tank1.LevelMm",
+      "gateway": "gw-water-1",
+      "source": "scada",
+      "kind": "real",
+      "transform": { "kind": "scale", "spec": { "factor": 0.001, "offset": 0.0 } },
+      "unit": "m"
+    },
+    {
+      "id": 2,
+      "path": "demo/plant/water/treatment1/tank_2/state/level",
+      "raw_topic": "raw/gw-water-1/scada/ns=4;s=Tank2.LevelMm",
+      "gateway": "gw-water-1",
+      "source": "scada",
+      "kind": "real",
+      "transform": { "kind": "scale", "spec": { "factor": 0.001, "offset": 0.0 } },
+      "unit": "m"
+    },
+    {
+      "id": 3,
+      "path": "demo/plant/water/treatment1/transfer_pump/state/running",
+      "raw_topic": "raw/gw-water-1/scada/ns=4;s=TransferPump.Running",
+      "gateway": "gw-water-1",
+      "source": "scada",
+      "kind": "boolean"
+    },
+    {
+      "id": 4,
+      "path": "demo/plant/water/treatment1/transfer_pump/state/mode",
+      "raw_topic": "raw/gw-water-1/scada/ns=4;s=TransferPump.ModeCode",
+      "gateway": "gw-water-1",
+      "source": "scada",
+      "kind": "integer",
+      "transform": {
+        "kind": "enum_to_text",
+        "spec": { "0": "off", "1": "hand", "2": "auto" }
+      }
+    },
+    {
+      "id": 5,
+      "path": "demo/plant/water/treatment1/dosing_valve/state/open",
+      "raw_topic": "raw/gw-water-1/scada/ns=4;s=DosingValve.Open",
+      "gateway": "gw-water-1",
+      "source": "scada",
+      "kind": "boolean"
+    },
+    {
+      "id": 6,
+      "path": "demo/plant/water/treatment1/dosing_valve/state/position",
+      "raw_topic": "raw/gw-water-1/scada/ns=4;s=DosingValve.PositionPermille",
+      "gateway": "gw-water-1",
+      "source": "scada",
+      "kind": "real",
+      "transform": { "kind": "scale", "spec": { "factor": 0.1, "offset": 0.0 } },
+      "unit": "%"
+    },
+    {
+      "id": 7,
+      "path": "demo/plant/water/treatment1/ph_sensor/state/ph",
+      "raw_topic": "raw/gw-water-1/scada/ns=4;s=PhSensor.Value",
+      "gateway": "gw-water-1",
+      "source": "scada",
+      "kind": "real",
+      "unit": "pH"
+    }
+  ],
+
+  "rules": [
+    {
+      "id": 1,
+      "attr": 1,
+      "kind": { "kind": "threshold", "spec": { "above": 3.5 } },
+      "event": "tank_1_level_high"
+    },
+    {
+      "id": 2,
+      "attr": 2,
+      "kind": { "kind": "threshold", "spec": { "above": 3.5 } },
+      "event": "tank_2_level_high"
+    },
+    {
+      "id": 3,
+      "attr": 7,
+      "kind": { "kind": "threshold", "spec": { "above": 8.5 } },
+      "event": "ph_out_of_band"
+    },
+    {
+      "id": 4,
+      "attr": 3,
+      "kind": { "kind": "rising_edge" },
+      "event": "transfer_started"
+    },
+    {
+      "id": 5,
+      "attr": 5,
+      "kind": { "kind": "falling_edge" },
+      "event": "dosing_closed"
+    }
+  ],
+
+  "kpis": [
+    {
+      "id": 1,
+      "path": "demo/plant/water/treatment1/kpi/transfer_pump_runtime",
+      "kind": "time_in_state",
+      "inputs": [{ "kind": "attr", "spec": { "attr": 3, "equals": true } }],
+      "unit": "s"
+    },
+    {
+      "id": 2,
+      "path": "demo/plant/water/treatment1/kpi/dosing_open_time",
+      "kind": "time_in_state",
+      "inputs": [{ "kind": "attr", "spec": { "attr": 5, "equals": true } }],
+      "unit": "s"
+    },
+    {
+      "id": 3,
+      "path": "demo/plant/water/treatment1/kpi/auto_mode_time",
+      "kind": "time_in_state",
+      "inputs": [{ "kind": "attr", "spec": { "attr": 4, "equals": "auto" } }],
+      "unit": "s"
+    },
+    {
+      "id": 4,
+      "path": "demo/plant/water/treatment1/kpi/high_level_alarm_rate",
+      "kind": "rate",
+      "inputs": [{ "kind": "event", "spec": "tank_1_level_high" }],
+      "unit": "events/h"
+    }
+  ]
+}

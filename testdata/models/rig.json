@@ -1,0 +1,273 @@
+{
+  "revision": "rig-2026-12-02",
+  "root": "demo/lab/assembly/line1",
+
+  "shifts": {
+    "tz": "Europe/London",
+    "starts": []
+  },
+
+  "attributes": [
+    {
+      "id": 1,
+      "path": "demo/lab/assembly/line1/magazine_a/state/part_present",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=MagazineA.PartPresent",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "boolean"
+    },
+    {
+      "id": 2,
+      "path": "demo/lab/assembly/line1/magazine_a/state/parts_dispensed",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=MagazineA.DispensedCount",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "integer",
+      "unit": "parts"
+    },
+    {
+      "id": 3,
+      "path": "demo/lab/assembly/line1/magazine_b/state/part_present",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=MagazineB.PartPresent",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "boolean"
+    },
+    {
+      "id": 4,
+      "path": "demo/lab/assembly/line1/magazine_b/state/parts_dispensed",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=MagazineB.DispensedCount",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "integer",
+      "unit": "parts"
+    },
+    {
+      "id": 5,
+      "path": "demo/lab/assembly/line1/conveyor/state/running",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=Conveyor.Running",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "boolean"
+    },
+    {
+      "id": 6,
+      "path": "demo/lab/assembly/line1/conveyor/state/speed",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=Conveyor.SpeedRaw",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "real",
+      "transform": { "kind": "scale", "spec": { "factor": 2.5, "offset": 0.0 } },
+      "unit": "mm/s"
+    },
+    {
+      "id": 7,
+      "path": "demo/lab/assembly/line1/handling_arm/state/mode",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=HandlingArm.ModeCode",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "integer",
+      "transform": {
+        "kind": "enum_to_text",
+        "spec": { "0": "stopped", "1": "manual", "2": "auto", "3": "fault" }
+      }
+    },
+    {
+      "id": 8,
+      "path": "demo/lab/assembly/line1/handling_arm/state/cycle_complete",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=HandlingArm.CycleComplete",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "boolean"
+    },
+    {
+      "id": 9,
+      "path": "demo/lab/assembly/line1/reject_cylinder_1/state/extended",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=RejectCylinder1.Extended",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "boolean"
+    },
+    {
+      "id": 10,
+      "path": "demo/lab/assembly/line1/reject_cylinder_2/state/extended",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=RejectCylinder2.Extended",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "boolean"
+    },
+    {
+      "id": 11,
+      "path": "demo/lab/assembly/line1/chute_1/state/parts_sorted",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=Chute1.SortedCount",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "integer",
+      "unit": "parts"
+    },
+    {
+      "id": 12,
+      "path": "demo/lab/assembly/line1/chute_2/state/parts_sorted",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=Chute2.SortedCount",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "integer",
+      "unit": "parts"
+    },
+    {
+      "id": 13,
+      "path": "demo/lab/assembly/line1/chute_3/state/parts_sorted",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=Chute3.SortedCount",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "integer",
+      "unit": "parts"
+    },
+    {
+      "id": 14,
+      "path": "demo/lab/assembly/line1/rack/state/slots_filled",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=Rack.SlotsFilled",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "integer",
+      "unit": "slots"
+    },
+    {
+      "id": 15,
+      "path": "demo/lab/assembly/line1/rack/state/fill_state",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=Rack.StatusWord",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "integer",
+      "transform": {
+        "kind": "bit_to_state",
+        "spec": { "bit": 0, "on": "full", "off": "filling" }
+      }
+    },
+    {
+      "id": 16,
+      "path": "demo/lab/assembly/line1/air_supply/state/pressure",
+      "raw_topic": "raw/gw-lab-1/rig-plc/ns=2;s=AirSupply.PressureMbar",
+      "gateway": "gw-lab-1",
+      "source": "rig-plc",
+      "kind": "real",
+      "transform": { "kind": "scale", "spec": { "factor": 0.001, "offset": 0.0 } },
+      "unit": "bar"
+    }
+  ],
+
+  "rules": [
+    {
+      "id": 1,
+      "attr": 8,
+      "kind": { "kind": "rising_edge" },
+      "event": "cycle_completed"
+    },
+    {
+      "id": 2,
+      "attr": 9,
+      "kind": { "kind": "rising_edge" },
+      "event": "part_rejected"
+    },
+    {
+      "id": 3,
+      "attr": 10,
+      "kind": { "kind": "rising_edge" },
+      "event": "part_rejected"
+    },
+    {
+      "id": 4,
+      "attr": 11,
+      "kind": { "kind": "counter_delta", "spec": { "max_step": 100 } },
+      "event": "part_sorted"
+    },
+    {
+      "id": 5,
+      "attr": 12,
+      "kind": { "kind": "counter_delta", "spec": { "max_step": 100 } },
+      "event": "part_sorted"
+    },
+    {
+      "id": 6,
+      "attr": 13,
+      "kind": { "kind": "counter_delta", "spec": { "max_step": 100 } },
+      "event": "part_sorted"
+    },
+    {
+      "id": 7,
+      "attr": 2,
+      "kind": { "kind": "counter_delta", "spec": { "max_step": 100 } },
+      "event": "part_dispensed"
+    },
+    {
+      "id": 8,
+      "attr": 4,
+      "kind": { "kind": "counter_delta", "spec": { "max_step": 100 } },
+      "event": "part_dispensed"
+    },
+    {
+      "id": 9,
+      "attr": 5,
+      "kind": { "kind": "falling_edge" },
+      "event": "transport_stopped"
+    }
+  ],
+
+  "kpis": [
+    {
+      "id": 1,
+      "path": "demo/lab/assembly/line1/kpi/parts_sorted",
+      "kind": "count",
+      "inputs": [{ "kind": "event", "spec": "part_sorted" }],
+      "unit": "parts"
+    },
+    {
+      "id": 2,
+      "path": "demo/lab/assembly/line1/kpi/cycles_completed",
+      "kind": "count",
+      "inputs": [{ "kind": "event", "spec": "cycle_completed" }],
+      "unit": "cycles"
+    },
+    {
+      "id": 3,
+      "path": "demo/lab/assembly/line1/kpi/rejects",
+      "kind": "count",
+      "inputs": [{ "kind": "event", "spec": "part_rejected" }],
+      "unit": "parts"
+    },
+    {
+      "id": 4,
+      "path": "demo/lab/assembly/line1/kpi/reject_rate",
+      "kind": "ratio",
+      "inputs": [
+        { "kind": "event", "spec": "part_rejected" },
+        { "kind": "event", "spec": "cycle_completed" }
+      ]
+    },
+    {
+      "id": 5,
+      "path": "demo/lab/assembly/line1/kpi/throughput",
+      "kind": "rate",
+      "inputs": [{ "kind": "event", "spec": "part_sorted" }],
+      "unit": "parts/h"
+    },
+    {
+      "id": 6,
+      "path": "demo/lab/assembly/line1/kpi/cycle_time",
+      "kind": "cycle_time",
+      "inputs": [{ "kind": "event", "spec": "cycle_completed" }],
+      "unit": "s"
+    },
+    {
+      "id": 7,
+      "path": "demo/lab/assembly/line1/kpi/overall_effectiveness",
+      "kind": "oee",
+      "inputs": [
+        { "kind": "attr", "spec": { "attr": 5, "equals": true } },
+        { "kind": "event", "spec": "cycle_completed" },
+        { "kind": "event", "spec": "part_rejected" }
+      ],
+      "ideal_cycle_time_s": 12.0
+    }
+  ]
+}

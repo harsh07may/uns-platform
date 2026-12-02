@@ -117,6 +117,7 @@ test-integration:
 	$(COMPOSE) stop historian
 	cd gateway && go test -p 1 -tags integration -count=1 -timeout 20m ./...; status=$$?; $(COMPOSE) start historian; exit $$status
 	cd engine && cargo test -p historian --test store -- --ignored
+	cd engine && cargo test -p modelling -- --ignored
 
 test: test-go test-rust
 
