@@ -84,7 +84,7 @@ Last measured: 3,613,156 messages buffered and recovered, sequence numbers
 | `raw/<gw>/<source>/<node-id>` | gateway | One value change. Retained, QoS 1. |
 | `config/<gw>/desired` | operator | The configuration to run. Retained. |
 | `config/<gw>/reported` | gateway | What it did with it. Retained. |
-| `_meta/<gw>/health` | both | `online` / `degraded` / `offline`. Retained; also the last will. |
+| `_meta/<gw>/health` | both | `online` or `offline`, plus a per-source `connected` map. Retained; also the last will. |
 | `_meta/<gw>/metrics` | both | Counters and the p95. |
 
 Node ids are percent-escaped so `/`, `+`, `#`, `%` and control bytes cannot

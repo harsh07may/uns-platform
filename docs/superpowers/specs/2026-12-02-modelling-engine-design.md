@@ -66,7 +66,7 @@ Established facts, not preferences.
 | A Boolean is stored as `num = 1.0/0.0`, indistinguishable from a `Float` of 1.0. | Edge rules read `num != 0`. Correct for a boolean tag, and the model is what declares an attribute to be one. |
 | A `UInt64` above `i64::MAX` lives only as exact digits in `txt`, with an approximate `num`. | The replay path must read `txt` for integral attributes whose `num_i64` is null, or lose precision that ADR 0001 exists to preserve. |
 | `samples` compresses after 7 days and is dropped after 90. | "Re-run a corrected model over past data" is bounded at 90 days, and a replay older than 7 reads compressed chunks. State this to the operator; do not pretend history is unbounded. |
-| The historian is a single writer today, and chunk creation deadlocks against the `topics` insert. | Fixed in `df8c213`: the flush retries on 40P01. The engine must write UNS rows through that same `store::flush`, not its own insert path, or it reintroduces the bug. |
+| The historian subscribes to `#` (`broker::SUBSCRIBE_FILTER`), so it **already stores UNS rows** as `kind = "uns"`. | The engine needs no `samples` write path at all. It writes only its own checkpoint tables and reads `samples` for replay. This makes the crate materially smaller and keeps the historian the single writer. |
 | Raw messages carry a per-source `seq`; UNS envelopes do not. | UNS dedup cannot use `seq`. The engine must make its publishing idempotent by event time instead — see "drop if older". |
 | The broker holds a bounded queue; the gateway buffers 2 GiB. | Recovery cannot rely on the broker still holding what the engine missed. This is the reason for approach B. |
 | 5,000 msg/s on one node, from the design's targets. | Postgres cannot be in the hot path. State lives in memory; durability is a checkpoint. |
@@ -175,6 +175,111 @@ Two fixtures, both seeded, both tested on one binary:
 The test asserts both produce correct UNS trees from the same binary with only
 configuration differing. If the second fixture needs a code change, the test
 fails and the anti-goal has been caught.
+
+## Calls made after the builder check
+
+A fresh engineer read this document cold and reported what they would have to
+guess at. Three of those are the owner's and are in the next section. These are
+mine, settled here so nobody has to guess twice.
+
+**Recovery does not depend on the historian.** The engine keeps its own
+persistent MQTT session with manual acknowledgement, exactly as the historian
+does, so the live stream is its primary source and nothing is skipped while the
+historian is behind or down. The `samples` replay exists for two narrower jobs:
+re-running a corrected model over past data, and covering a gap longer than the
+broker's retention. The stated reason for subscribing in parallel was that a
+slow database must not stall the UNS tree; making `samples` the primary
+recovery path would have reintroduced that coupling through the back door.
+
+**Replay rebuilds, it does not re-announce.** During a replay the engine
+rebuilds window and rule state and recomputes KPIs, but publishes nothing to
+MQTT until it has caught up. Events are not retained, so re-emitting them would
+fire every consumer's webhook again for things that happened days ago; a 90-day
+corrected re-run would publish 90 days of traffic. The lateness horizon is
+suspended during a replay, because replayed data is late by definition and a
+horizon that applied would drop all of it.
+
+**The watermark advances on liveness, not only on data.** Raw publishing is
+change-of-value, so a boolean that has not changed for an hour is
+indistinguishable from a dead source, and a min-over-sources watermark would
+never advance. Three inputs instead: a source's `_meta/<gw>/health`
+`connected` flag, which is a hard signal; a per-source idle timeout derived
+from its configured sampling interval; and a bounded wall-clock fallback so a
+quiet line still closes its windows. A source that is idle but connected does
+not hold the watermark back.
+
+**Quality propagates conservatively.** A `bad` sample neither advances a
+counter nor fires an edge — its value is null by contract, so there is nothing
+to compare. A `stale` value is excluded from KPI windows. A KPI carries the
+worst quality seen among its inputs for that window, so a number computed
+across an outage says so on its own envelope rather than looking clean. This is
+invisible in the output if chosen wrongly, which is why it is written down
+rather than left to the builder.
+
+**A KPI's `ts` is its window end**, and a retained `…/kpi/<kpi>` topic holds
+the most recently *closed* window. Drop-if-older compares window identity, not
+publish time, so a reopened window's recomputed value does replace the retained
+message for that window while a late message for an older window never
+overwrites a newer one.
+
+**Staleness is per source, not per gateway.** `health.schema.json` carries a
+per-source `connected` map, and the project design says "when their gateway's
+last-will fires **or a source disconnects**". So an attribute's configuration
+records a gateway *and* a source id, and a gateway that is online with one dead
+OPC UA source marks only that source's attributes stale.
+
+**One process, several models.** Configuration is keyed per model, the
+watermark is scoped per model, and the anti-goal test runs both fixtures
+together. "One binary" was the weaker claim; this is the stronger one.
+
+**`model` carries a revision, not a path.** Lineage for a corrected re-run is
+the whole point of the field. `uns-envelope.schema.json` currently describes it
+as "the model path that produced this value", which is a wire contract behind a
+CI gate, so the description is corrected as part of this plan's first task.
+
+**The throughput target is 5,000 raw messages a second in, measured with the
+historian stopped.** Fan-out is not counted, because one raw tag may feed
+several attributes and rules and the number would stop meaning anything
+comparable. Measured with the historian stopped for the reason ADR 0002
+records: a gate that shares a host with another writer is not attributable, and
+`make test-integration` already stops the historian for exactly this.
+
+## Open questions for the owner
+
+Three things the builder check raised that I will not decide alone, because
+each changes what gets built.
+
+1. **What is a KPI, mechanically?** This document enumerates transforms and
+   event rules exhaustively and then never says what a KPI is. A fixed library
+   of parameterised kinds (count, ratio, rate, cycle time, OEE) is about a
+   week. A general expression language over attributes and events with
+   event-time semantics is most of the plan. The anti-goal test raises the
+   stakes: fixture 2 is specified as having a threshold-driven KPI nobody has
+   written yet, and if it needs a code change the test fails — so the mechanism
+   has to be general enough for a KPI that does not exist today. Related: is
+   OEE in Plan 2 at all? The project design still lists ideal cycle time as an
+   open question to be measured on the rig, which would leave a known-answer
+   test with no known answer.
+
+2. **Should a correction be visible in history?** `samples_dedup` is
+   `UNIQUE (topic_id, time, seq)`, `decode_uns` writes `seq = -1` for every UNS
+   row, and the insert is `ON CONFLICT DO NOTHING`. A UNS row is therefore
+   unique per topic and event time, so four behaviours this design requires
+   currently write nothing at all: a reopened window's recomputed KPI, a
+   stale-marking republish, a corrected re-run, and two events on one topic at
+   the same event time. Resolving it means changing Plan 1's shipped schema and
+   its gated no-duplicates guarantee, and there is no migration runner —
+   `init.sql` runs once on an empty volume. The options are a per-publication
+   sequence for UNS rows, `time` meaning publish time for derived rows, a
+   revision column, or accepting that corrections are invisible in history.
+
+3. **What is a shift?** "Without resetting a shift's counts" is a goal, but
+   nothing defines shift boundaries, where they are configured, their timezone,
+   or what happens across DST. It adds a calendar to the configuration schema,
+   it is part of the window key and therefore the checkpoint key, and the
+   restart-mid-shift drill needs a fixture built on it. Source timestamps come
+   from the PLC, and `clock_skew_ms` exists because PLC clock sync is already a
+   flagged risk.
 
 ## What is left to the builder
 
