@@ -1,6 +1,6 @@
 # Modelling engine — design
 
-**Status:** awaiting approval. Plan 2 of the UNS platform MVP.
+**Status:** awaiting approval. Plan 2 of the UNS platform MVP. Approaches and the three owner decisions below are settled; the rest is mine to be checked.
 
 ## Intent, and why
 
@@ -25,6 +25,7 @@ design's own anti-goal has been hit.
   retained KPIs, matching `schemas/uns-envelope.schema.json`.
 - Four transforms: scaling, units, enum-to-text, bit-to-state.
 - Four event rules: rising edge, falling edge, threshold, counter delta.
+- Six KPI kinds: `count`, `ratio`, `rate`, `time_in_state`, `cycle_time`, `oee`.
 - Process by **event time**, so data buffered during an outage lands in the
   window it belongs to and that window's KPIs are recomputed.
 - Mark attributes `stale` when their gateway goes offline, `good` on recovery.
@@ -67,7 +68,7 @@ Established facts, not preferences.
 | A `UInt64` above `i64::MAX` lives only as exact digits in `txt`, with an approximate `num`. | The replay path must read `txt` for integral attributes whose `num_i64` is null, or lose precision that ADR 0001 exists to preserve. |
 | `samples` compresses after 7 days and is dropped after 90. | "Re-run a corrected model over past data" is bounded at 90 days, and a replay older than 7 reads compressed chunks. State this to the operator; do not pretend history is unbounded. |
 | The historian subscribes to `#` (`broker::SUBSCRIBE_FILTER`), so it **already stores UNS rows** as `kind = "uns"`. | The engine needs no `samples` write path at all. It writes only its own checkpoint tables and reads `samples` for replay. This makes the crate materially smaller and keeps the historian the single writer. |
-| Raw messages carry a per-source `seq`; UNS envelopes do not. | UNS dedup cannot use `seq`. The engine must make its publishing idempotent by event time instead — see "drop if older". |
+| UNS envelopes had no `seq`, so `decode_uns` wrote `seq = -1` and `samples_dedup` made a UNS row unique per topic and event time — which silently discarded every recomputation. | Resolved by decision 2 below: the UNS envelope gains a `seq`. `samples` is unchanged. |
 | The broker holds a bounded queue; the gateway buffers 2 GiB. | Recovery cannot rely on the broker still holding what the engine missed. This is the reason for approach B. |
 | 5,000 msg/s on one node, from the design's targets. | Postgres cannot be in the hot path. State lives in memory; durability is a checkpoint. |
 
@@ -244,46 +245,67 @@ comparable. Measured with the historian stopped for the reason ADR 0002
 records: a gate that shares a host with another writer is not attributable, and
 `make test-integration` already stops the historian for exactly this.
 
-## Open questions for the owner
+## Decisions made by the owner
 
-Three things the builder check raised that I will not decide alone, because
-each changes what gets built.
+The builder check raised three questions I would not decide alone. All three
+are answered.
 
-1. **What is a KPI, mechanically?** This document enumerates transforms and
-   event rules exhaustively and then never says what a KPI is. A fixed library
-   of parameterised kinds (count, ratio, rate, cycle time, OEE) is about a
-   week. A general expression language over attributes and events with
-   event-time semantics is most of the plan. The anti-goal test raises the
-   stakes: fixture 2 is specified as having a threshold-driven KPI nobody has
-   written yet, and if it needs a code change the test fails — so the mechanism
-   has to be general enough for a KPI that does not exist today. Related: is
-   OEE in Plan 2 at all? The project design still lists ideal cycle time as an
-   open question to be measured on the rig, which would leave a known-answer
-   test with no known answer.
+### 1. A KPI is one of six parameterised kinds
 
-2. **Should a correction be visible in history?** `samples_dedup` is
-   `UNIQUE (topic_id, time, seq)`, `decode_uns` writes `seq = -1` for every UNS
-   row, and the insert is `ON CONFLICT DO NOTHING`. A UNS row is therefore
-   unique per topic and event time, so four behaviours this design requires
-   currently write nothing at all: a reopened window's recomputed KPI, a
-   stale-marking republish, a corrected re-run, and two events on one topic at
-   the same event time. Resolving it means changing Plan 1's shipped schema and
-   its gated no-duplicates guarantee, and there is no migration runner —
-   `init.sql` runs once on an empty volume. The options are a per-publication
-   sequence for UNS rows, `time` meaning publish time for derived rows, a
-   revision column, or accepting that corrections are invisible in history.
+Not an expression language. `count`, `ratio`, `rate`, `time_in_state`,
+`cycle_time`, `oee` — each parameterised over attributes and events, each
+windowed on event time.
 
-3. **What is a shift?** "Without resetting a shift's counts" is a goal, but
-   nothing defines shift boundaries, where they are configured, their timezone,
-   or what happens across DST. It adds a calendar to the configuration schema,
-   it is part of the window key and therefore the checkpoint key, and the
-   restart-mid-shift drill needs a fixture built on it. Source timestamps come
-   from the PLC, and `clock_skew_ms` exists because PLC clock sync is already a
-   flagged risk.
+A general expression evaluator with event-time semantics would have been most
+of this plan on its own, and the MVP needs six KPIs rather than arbitrary ones.
+The anti-goal test still bites, because fixture 2's threshold-driven KPI is
+`time_in_state` over a thresholded attribute: a kind that already exists,
+parameterised differently. If a fixture ever needs a seventh kind, that is the
+signal to revisit this, and the test is what produces the signal.
+
+**OEE is in**, with **ideal cycle time as a required configuration parameter
+with no default**. The project design still lists it as an open question to be
+measured on the rig; making it required rather than defaulted means the
+known-answer tests state their own value and the rig supplies its own later,
+instead of a plan asserting a number nobody has measured.
+
+### 2. Corrections are visible in history, via a `seq` on the UNS envelope
+
+The UNS envelope gains `seq`: a per-topic publication counter written by the
+engine. `decode_uns` uses it instead of `-1`.
+
+A genuine QoS-1 redelivery carries the same `seq` and still collides with
+`samples_dedup`, so the no-duplicates guarantee is unchanged and its drills
+still hold. A recomputation carries a new `seq` and is stored, so a reopened
+window's KPI, a stale-marking republish, a corrected re-run and two events at
+one event time all land in history.
+
+**`samples` is not touched and no migration is needed** — `seq` is already a
+column, `samples_dedup` already carries it, and `init.sql` runs only on an
+empty volume with no migration runner to do better. The alternatives the
+builder check listed (publish-time semantics for derived rows, a revision
+column) all required changing Plan 1's shipped schema. This changes one schema
+file and one decode function.
+
+The envelope's `seq` is a separate thing from drop-if-older, which stays:
+`seq` decides what gets *stored*, and event time decides what gets *published*
+to a retained topic.
+
+### 3. A shift is a per-model calendar
+
+A list of start times plus an IANA timezone, per model. Windows are keyed by
+`(shift_id, local date)`, so the timezone database handles DST rather than
+arithmetic in the engine.
+
+**The default is a single 24-hour shift starting 00:00**, so both fixtures and
+the demo work with nobody authoring a calendar, and the shift machinery is
+exercised rather than bypassed.
 
 ## What is left to the builder
 
-- Table layout for models, attributes, rules and KPIs.
+- Table layout for models, attributes, rules, KPIs and the shift calendar.
+- The exact `seq` allocation scheme per topic, and where its high-water mark is
+  checkpointed.
 - Checkpoint interval and where the watermark is stored.
 - The lateness horizon's default, and whether it is per model or global.
 - Internal module boundaries within the crate.
