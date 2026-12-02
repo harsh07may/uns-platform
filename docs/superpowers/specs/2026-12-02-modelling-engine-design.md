@@ -301,6 +301,47 @@ arithmetic in the engine.
 the demo work with nobody authoring a calendar, and the shift machinery is
 exercised rather than bypassed.
 
+### 4. A published number may be revised, but never silently
+
+When an hour of buffered data arrives late, it is folded into the windows it
+belongs to and those windows' KPIs are republished. So a reject rate shown for
+2pm can change at 4pm.
+
+The goals require this ("that window's KPIs are recomputed") and the anti-goal
+warns against it ("a KPI that is quietly wrong after a replay"). What resolves
+the tension is *silently*: the envelope's `seq` increments on every republish,
+so a consumer can see that a value was revised rather than wondering why it
+moved. A frozen past would have been defensible too, but it would make an
+outage look like a gap in production rather than production that arrived late.
+
+### 5. A quiet line closes its windows after 60 seconds
+
+Configurable per model. This is the wall-clock fallback for when there is no
+data to advance a watermark, and therefore the floor on how stale a displayed
+KPI can be.
+
+### The correction this came out of
+
+The first draft of this design said the lateness horizon is "suspended during
+a replay", meaning the engine's own restart reading `samples`. That misses the
+case that matters: when the *gateway* buffers for an hour and then drains, the
+engine receives that as ordinary live MQTT traffic carrying hour-old
+timestamps, not as a replay. The horizon would have applied and that hour would
+have been counted and dropped — failing the goal outright, on the exact path the
+one-hour drill exercises with 3.6 million messages.
+
+Two mechanisms fix it, and both are in:
+
+- The watermark is genuinely min-over-**active** sources, so a draining source
+  holds its own windows open by construction rather than by special case.
+- `buffer_depth` on `_meta/<gw>/metrics`, which Plan 1 already publishes every
+  ten seconds, is consumed as an explicit signal: a non-zero depth means that
+  gateway is draining a backlog, so windows depending on it are not sealed.
+
+That leaves the sealing horizon a much smaller job — bounding memory, and
+deciding what happens to a message arriving after its window has genuinely
+sealed, which is counted and dropped.
+
 ## What is left to the builder
 
 - Table layout for models, attributes, rules, KPIs and the shift calendar.
