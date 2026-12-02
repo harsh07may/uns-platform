@@ -585,12 +585,17 @@ func (j *Source) UnmarshalJSON(value []byte) error {
 
 // One modelled attribute value published to the UNS tree.
 type UnsEnvelope struct {
-	// The model path that produced this value.
+	// The model revision that produced this value.
 	Model string `json:"model"`
 
 	// Quality carried through from the source, or stale when the source's gateway is
 	// offline.
 	Quality UnsEnvelopeQuality `json:"quality"`
+
+	// Per-topic publication counter. A redelivery repeats it; a recomputation
+	// increments it, so the recomputed value is stored beside the original instead of
+	// being discarded as a duplicate.
+	Seq *int `json:"seq,omitempty"`
 
 	// The raw topic this value was derived from.
 	Source string `json:"source"`
@@ -668,6 +673,9 @@ func (j *UnsEnvelope) UnmarshalJSON(value []byte) error {
 	}
 	if len(plain.Model) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "model", 1)
+	}
+	if plain.Seq != nil && 0 > *plain.Seq {
+		return fmt.Errorf("field %s: must be >= %v", "seq", 0)
 	}
 	if len(plain.Source) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "source", 1)

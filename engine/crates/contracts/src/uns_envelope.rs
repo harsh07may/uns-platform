@@ -49,7 +49,7 @@ pub mod error {
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
 #[doc = "    \"model\": {"]
-#[doc = "      \"description\": \"The model path that produced this value.\","]
+#[doc = "      \"description\": \"The model revision that produced this value.\","]
 #[doc = "      \"type\": \"string\","]
 #[doc = "      \"minLength\": 1"]
 #[doc = "    },"]
@@ -60,6 +60,11 @@ pub mod error {
 #[doc = "        \"stale\","]
 #[doc = "        \"bad\""]
 #[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"seq\": {"]
+#[doc = "      \"description\": \"Per-topic publication counter. A redelivery repeats it; a recomputation increments it, so the recomputed value is stored beside the original instead of being discarded as a duplicate.\","]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"minimum\": 0.0"]
 #[doc = "    },"]
 #[doc = "    \"source\": {"]
 #[doc = "      \"description\": \"The raw topic this value was derived from.\","]
@@ -103,10 +108,13 @@ pub mod error {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct UnsEnvelope {
-    #[doc = "The model path that produced this value."]
+    #[doc = "The model revision that produced this value."]
     pub model: UnsEnvelopeModel,
     #[doc = "Quality carried through from the source, or stale when the source's gateway is offline."]
     pub quality: UnsEnvelopeQuality,
+    #[doc = "Per-topic publication counter. A redelivery repeats it; a recomputation increments it, so the recomputed value is stored beside the original instead of being discarded as a duplicate."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub seq: ::std::option::Option<u64>,
     #[doc = "The raw topic this value was derived from."]
     pub source: UnsEnvelopeSource,
     #[doc = "Event time of the value, carried through from the source."]
@@ -122,13 +130,13 @@ impl ::std::convert::From<&UnsEnvelope> for UnsEnvelope {
         value.clone()
     }
 }
-#[doc = "The model path that produced this value."]
+#[doc = "The model revision that produced this value."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
 #[doc = r" ```json"]
 #[doc = "{"]
-#[doc = "  \"description\": \"The model path that produced this value.\","]
+#[doc = "  \"description\": \"The model revision that produced this value.\","]
 #[doc = "  \"type\": \"string\","]
 #[doc = "  \"minLength\": 1"]
 #[doc = "}"]

@@ -54,7 +54,12 @@
     "model": {
       "type": "string",
       "minLength": 1,
-      "description": "The model path that produced this value."
+      "description": "The model revision that produced this value."
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Per-topic publication counter. A redelivery repeats it; a recomputation increments it, so the recomputed value is stored beside the original instead of being discarded as a duplicate."
     },
     "unit": {
       "type": "string",

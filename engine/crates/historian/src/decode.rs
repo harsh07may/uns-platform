@@ -17,7 +17,7 @@ const QUALITY_BAD: i16 = 2;
 
 /// Rows that are not raw carry no sequence number, and the dedup index needs a
 /// value, so they share this one.
-const NO_SEQ: i64 = -1;
+pub const NO_SEQ: i64 = -1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopicKind {
@@ -153,7 +153,8 @@ fn decode_uns(topic: &str, payload: &[u8]) -> Result<Vec<Row>, DecodeError> {
         num_i64,
         txt,
         quality: quality(&doc)?,
-        seq: NO_SEQ,
+        // Optional on the envelope: Plan 1 publishers never set it.
+        seq: doc.get("seq").and_then(Value::as_i64).unwrap_or(NO_SEQ),
     }])
 }
 
