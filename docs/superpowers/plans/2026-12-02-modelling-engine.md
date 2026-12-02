@@ -78,7 +78,11 @@ Expected: `contracts.go`, `uns_envelope.rs` and the embedded schema copies chang
 
 Read `seq` from the document, falling back to `NO_SEQ` when absent.
 
-- [ ] **Step 6: Create the `modelling` crate** with `lib.rs` declaring the modules this plan adds, and add it to the workspace members.
+- [ ] **Step 6: Create the `modelling` crate** and add it to the workspace members.
+
+`lib.rs` declares **no modules yet** — each later task appends its own
+`pub mod` line when it creates the file. A module declared before its file
+exists breaks the build for every task until the last.
 
 - [ ] **Step 7: Run and verify it passes**
 
@@ -111,6 +115,10 @@ git commit -m "feat(contracts): a per-topic seq on the UNS envelope, so a recomp
     `enum RuleKind { RisingEdge, FallingEdge, Threshold { above: f64 }, CounterDelta { max_step: i64 } }`
   - `struct Kpi { id: KpiId, path: String, kind: KpiKind, inputs: Vec<KpiInput>, unit: Option<String>, ideal_cycle_time_s: Option<f64> }`
     and `enum KpiKind { Count, Ratio, Rate, TimeInState, CycleTime, Oee }`
+  - `enum KpiInput { Event(String), Attr { attr: AttrId, equals: Option<Value> } }`
+    — a KPI folds over emitted events, over an attribute's value, or both
+  - `struct ShiftCalendar { tz: chrono_tz::Tz, starts: Vec<NaiveTime> }` —
+    `starts` empty means the default single 24-hour shift from 00:00
   - These are the *configuration* shapes, defined here because Task 2 loads
     them. Tasks 4 and 6 implement evaluation over them; they do not redefine
     the types.
@@ -343,7 +351,10 @@ git commit -am "feat(modelling): six KPI kinds, each refusing to invent a number
 
 **Interfaces:**
 - Consumes: `Attribute` (Task 2).
-- Produces: `fn on_health(state: &mut StaleState, gw: &GatewayId, health: &Health) -> Vec<AttrId>` — the attributes whose quality changed.
+- Produces:
+  - `struct StaleState { offline_sources: HashSet<SourceId> }`
+  - `fn on_health(state: &mut StaleState, gw: &GatewayId, health: &Health) -> Vec<AttrId>`
+    — the attributes whose quality changed, and only those
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -382,7 +393,8 @@ git commit -am "feat(modelling): per-source staleness from gateway health"
   - `struct Publisher { seq: HashMap<String, i64>, last_ts: HashMap<String, DateTime<Utc>> }`
   - `fn next_seq(p: &mut Publisher, topic: &str) -> i64`
   - `fn state_message(p: &mut Publisher, attr: &Attribute, v: &Value, q: Quality, ts: DateTime<Utc>, model: &str) -> Option<Message>`
-  - `fn kpi_message(...) -> Option<Message>` and `fn event_message(...) -> Message`
+  - `fn kpi_message(p: &mut Publisher, kpi: &Kpi, v: &KpiValue, window: &WindowKey, window_end: DateTime<Utc>, model: &str) -> Option<Message>`
+  - `fn event_message(p: &mut Publisher, root: &str, e: &Emission, model: &str) -> Message`
   - `struct Message { topic: String, payload: Vec<u8>, retain: bool }`
   - `struct Unmapped { count: u64 }` with a rate-limited report
 
@@ -422,6 +434,8 @@ git commit -am "feat(modelling): UNS publishing with per-topic seq and drop-if-o
 **Interfaces:**
 - Consumes: `RuleState` (Task 4), `WindowAccum` (Task 6), `Watermark` (Task 5), `Publisher` seq map (Task 8).
 - Produces:
+  - `struct Checkpoint { watermark: Watermark, windows: HashMap<WindowKey, WindowAccum>, rules: HashMap<RuleId, RuleState>, seq: HashMap<String, i64>, saved_at: DateTime<Utc> }`
+    — all serde-serializable, which is why Tasks 4, 5 and 6 require it of their state types
   - `async fn save(client: &Client, model: &str, cp: &Checkpoint) -> Result<(), CheckpointError>`
   - `async fn restore(client: &Client, model: &str) -> Result<Option<Checkpoint>, CheckpointError>`
 
@@ -458,7 +472,15 @@ git commit -am "feat(modelling): checkpoint and restore, seq high-water marks in
 
 **Interfaces:**
 - Consumes: `Checkpoint` (Task 9).
-- Produces: `async fn replay(client: &Client, from: DateTime<Utc>, topics: &[String], batch: usize, f: impl FnMut(Sample)) -> Result<DateTime<Utc>, ReplayError>`
+- Produces:
+  - `struct StoredRow { topic: String, time: DateTime<Utc>, num: Option<f64>, num_i64: Option<i64>, txt: Option<String>, quality: i16, seq: i64 }`
+  - `async fn replay(client: &Client, from: DateTime<Utc>, topics: &[String], batch: usize, f: impl FnMut(StoredRow)) -> Result<DateTime<Utc>, ReplayError>`
+  - `fn row_to_sample(row: &StoredRow, attr: &Attribute) -> Sample`
+
+`replay` yields raw rows and knows nothing about models; `row_to_sample` is
+where an `AttrKind` decides how a row is read. That keeps one place where a
+stored row becomes a sample, which matters because `samples` records no
+declared type and reading a boolean wrongly is silent.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -546,11 +568,14 @@ git commit -m "feat(modelling): the service, with the poll loop doing nothing bu
 
 ```go
 // e2e/modelling_test.go
-func TestBothModelsRunOnOneBinary(t *testing.T)       // the anti-goal
-func TestLateDataLandsInItsOwnWindow(t *testing.T)    // stop the broker, drain, assert the window
-func TestRestartResumesAShiftRatherThanResetting(t *testing.T)
-func TestStaleMarkingOnGatewayLoss(t *testing.T)
-func TestModellingSustains5000PerSecond(t *testing.T) // historian stopped
+// All five share the Modelling prefix, because step 2 selects them with
+// `make e2e RUN=Modelling` and a name outside that regex would silently not
+// run — making the RED step a false pass.
+func TestModellingRunsBothModelsOnOneBinary(t *testing.T)   // the anti-goal
+func TestModellingLateDataLandsInItsOwnWindow(t *testing.T) // stop the broker, drain, assert the window
+func TestModellingRestartResumesAShift(t *testing.T)
+func TestModellingMarksStaleOnGatewayLoss(t *testing.T)
+func TestModellingSustains5000PerSecond(t *testing.T)       // historian stopped
 ```
 
 - [ ] **Step 2: Run and verify they fail**
@@ -559,7 +584,7 @@ Run: `make e2e RUN=Modelling`
 
 - [ ] **Step 3: Implement the tests and seed both fixtures in `useScenario`'s cleanup contract**
 
-`TestBothModelsRunOnOneBinary` seeds both models and asserts each produces its own correct tree. `TestModellingSustains5000PerSecond` stops the historian first, for ADR 0002's reason: a throughput gate sharing a host with another writer is not attributable.
+`TestModellingRunsBothModelsOnOneBinary` seeds both models and asserts each produces its own correct tree. `TestModellingSustains5000PerSecond` stops the historian first, for ADR 0002's reason: a throughput gate sharing a host with another writer is not attributable.
 
 - [ ] **Step 4: Run and verify they pass**
 
