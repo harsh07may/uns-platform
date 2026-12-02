@@ -1,5 +1,6 @@
 //! Modelling engine: turns raw tags into the ISA-95 UNS tree.
 
 pub mod model;
+pub mod rule;
 pub mod schema;
 pub mod transform;
