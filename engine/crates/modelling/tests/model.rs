@@ -136,6 +136,47 @@ fn validate_rejects_a_kpi_whose_oee_kind_has_no_ideal_cycle_time() {
     );
 }
 
+/// The events a KPI folds over are the ones this model's rules emit; nothing
+/// else ever reaches the evaluator. A typo'd event name is the same silent
+/// failure as a dangling attribute reference, and worse to spot: the KPI
+/// publishes on every window and publishes zero, for the life of the
+/// deployment. The rule set names the valid events, so `validate` can say so.
+#[test]
+fn validate_rejects_a_kpi_input_naming_an_event_no_rule_emits() {
+    let kpi = |event: &str| Kpi {
+        id: KpiId(1),
+        path: format!("{ROOT}/kpi/parts_started"),
+        kind: KpiKind::Count,
+        inputs: vec![KpiInput::Event(event.to_string())],
+        unit: None,
+        ideal_cycle_time_s: None,
+    };
+    let with = |event: &str| {
+        model(
+            vec![attr(1, "pump", "running")],
+            vec![Rule {
+                id: RuleId(1),
+                attr: AttrId(1),
+                kind: RuleKind::RisingEdge,
+                event: "pump_started".to_string(),
+            }],
+            vec![kpi(event)],
+        )
+    };
+
+    let problems = problems(&with("pump_strated"));
+    assert!(
+        mentions(&problems, "pump_strated"),
+        "the event no rule emits must be named: {problems:?}"
+    );
+
+    // And the same KPI, spelled the way the rule emits it, is accepted — the
+    // check must reject the typo, not the shape.
+    if let Err(problems) = validate(&with("pump_started")) {
+        panic!("an event a rule does emit must be accepted, but: {problems:?}");
+    }
+}
+
 /// An operator fixing one error per deploy cycle is the experience to avoid.
 #[test]
 fn validate_reports_every_problem_not_just_the_first() {
@@ -249,16 +290,18 @@ async fn connect() -> Client {
     client
 }
 
+/// Nanoseconds since the epoch, for names that must be unique to one run.
+fn stamp() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+}
+
 /// A model revision unique to this test, so tests can run together without
 /// reading each other's rows.
 fn revision(name: &str) -> String {
-    format!(
-        "test-{name}-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    )
+    format!("test-{name}-{}", stamp())
 }
 
 async fn cleanup(client: &Client, revision: &str) {
@@ -273,23 +316,39 @@ async fn cleanup(client: &Client, revision: &str) {
 ///
 /// Two boots at once must not fail either. `CREATE TABLE IF NOT EXISTS` is not
 /// atomic: both connections pass the existence check and the loser fails on
-/// `pg_type`'s unique index. That only happens on a database that has not got
-/// the tables yet -- which is every fresh one, and is where this failed before
-/// `ensure_schema` retried.
+/// `pg_type`'s unique index.
+///
+/// That race only exists while the tables are still missing, and the compose
+/// volume persists between runs: raced against `public`, this test is green
+/// with or without the retry from the second run onwards, because
+/// `IF NOT EXISTS` on a table that is already there inserts nothing to
+/// collide. So each run creates its own empty schema and points both
+/// connections at it, which forces the precondition every time and makes the
+/// retry the only reason the test passes.
 #[tokio::test]
 #[ignore = "needs the compose database: make stack-up"]
 async fn ensure_schema_is_idempotent() {
     let client = connect().await;
     let other = connect().await;
 
-    let (first, second) = tokio::join!(ensure_schema(&client), ensure_schema(&other));
-    first.expect("one boot must create the schema despite racing another");
-    second.expect("the other boot must succeed despite racing the first");
-
-    ensure_schema(&client)
+    let schema = format!("test_ensure_schema_{}", stamp());
+    client
+        .batch_execute(&format!("CREATE SCHEMA {schema}"))
         .await
-        .expect("a later boot finds the tables and does nothing");
+        .unwrap_or_else(|e| panic!("create schema {schema}: {e}"));
+    for c in [&client, &other] {
+        c.batch_execute(&format!("SET search_path TO {schema}"))
+            .await
+            .unwrap_or_else(|e| panic!("point a connection at {schema}: {e}"));
+    }
 
+    // Both boots create the tables from nothing, so one of them loses the
+    // catalogue race and has to retry.
+    let (first, second) = tokio::join!(ensure_schema(&client), ensure_schema(&other));
+    // And a third, against the tables the race left behind.
+    let third = ensure_schema(&client).await;
+
+    let mut missing = Vec::new();
     for table in [
         "models",
         "model_attributes",
@@ -297,13 +356,41 @@ async fn ensure_schema_is_idempotent() {
         "model_kpis",
         "model_shifts",
     ] {
-        let exists: bool = client
-            .query_one("SELECT to_regclass($1) IS NOT NULL", &[&table])
+        // Schema-qualified, so a copy left in `public` by another test cannot
+        // stand in for one this run was supposed to create.
+        let qualified = format!("{schema}.{table}");
+        let found = client
+            .query_one("SELECT to_regclass($1) IS NOT NULL", &[&qualified])
             .await
-            .unwrap_or_else(|e| panic!("look up {table}: {e}"))
-            .get(0);
-        assert!(exists, "{table} must exist after ensure_schema");
+            .map(|row| row.get::<_, bool>(0))
+            .unwrap_or(false);
+        if !found {
+            missing.push(qualified);
+        }
     }
+
+    // Drop the run's schema before asserting: a failed assertion panics, and
+    // the next run must not inherit the tables this one created.
+    let _ = client
+        .batch_execute(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        .await;
+    for c in [&client, &other] {
+        let _ = c.batch_execute("RESET search_path").await;
+    }
+
+    first.expect("one boot must create the schema despite racing another");
+    second.expect("the other boot must succeed despite racing the first");
+    third.expect("a later boot finds the tables and does nothing");
+    assert!(
+        missing.is_empty(),
+        "ensure_schema returned Ok with tables missing: {missing:?}"
+    );
+
+    // And the engine's real search_path, where the tables now already exist:
+    // still a no-op, and the other tests need them.
+    ensure_schema(&client)
+        .await
+        .expect("a boot against the engine's own schema");
 }
 
 /// Postgres is the source of truth: the JSON fixtures only seed it. What the
@@ -357,4 +444,140 @@ async fn seeding_then_loading_round_trips_a_model() {
         cleanup(&client, &revision).await;
         let _ = std::fs::remove_file(&path);
     }
+}
+
+/// `load_models` reads four tables in four statements. A re-seed landing
+/// between two of them -- which is what Plan 3's control API will be doing,
+/// and what `seed_from_json`'s own transaction exists to make atomic on the
+/// writing side -- would hand back a torn model: one revision's attributes
+/// with the other's rules. That loads without complaint and never fires,
+/// because its rules reference attributes the evaluator does not have.
+///
+/// Two shapes of one revision are seeded alternately, differing in every
+/// attribute id, so any load that mixes them is visible as a rule or KPI
+/// pointing at an attribute the same load did not read.
+#[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
+async fn load_models_does_not_tear_a_model_being_reseeded() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    const LOADS: usize = 400;
+
+    let reader = connect().await;
+    let writer = connect().await;
+    ensure_schema(&reader).await.expect("ensure_schema");
+
+    let revision = revision("torn");
+    let mut first = load_fixture("rig.json");
+    first.revision = revision.clone();
+    let second = with_attr_ids_shifted(&first, 100);
+    let seeds = [write_seed(&first), write_seed(&second)];
+
+    cleanup(&reader, &revision).await;
+    seed_from_json(&writer, &seeds[0])
+        .await
+        .unwrap_or_else(|e| panic!("seed the first shape: {e}"));
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let reseeding = {
+        let stop = Arc::clone(&stop);
+        let seeds = seeds.clone();
+        tokio::spawn(async move {
+            let mut n = 0usize;
+            while !stop.load(Ordering::Relaxed) {
+                if let Err(e) = seed_from_json(&writer, &seeds[n % 2]).await {
+                    return Err(format!("reseed {n}: {e}"));
+                }
+                n += 1;
+            }
+            Ok(n)
+        })
+    };
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut loads = 0usize;
+    let mut torn = None;
+    while loads < LOADS && std::time::Instant::now() < deadline && torn.is_none() {
+        let models = load_models(&reader).await.expect("load the models");
+        loads += 1;
+        let Some(m) = models.iter().find(|m| m.revision == revision) else {
+            // Each re-seed is one transaction, so the revision is never absent.
+            torn = Some(format!(
+                "load {loads} did not see revision {revision} at all"
+            ));
+            break;
+        };
+        let read: Vec<u32> = m.attributes.iter().map(|a| a.id.0).collect();
+        for r in &m.rules {
+            if m.attribute(r.attr).is_none() {
+                torn = Some(format!(
+                    "load {loads}: rule {} references attribute {}, \
+                     but this load read attributes {read:?}",
+                    r.id.0, r.attr.0
+                ));
+                break;
+            }
+        }
+        for k in &m.kpis {
+            for input in &k.inputs {
+                if let KpiInput::Attr { attr, .. } = input {
+                    if m.attribute(*attr).is_none() {
+                        torn = Some(format!(
+                            "load {loads}: kpi {} references attribute {}, \
+                             but this load read attributes {read:?}",
+                            k.id.0, attr.0
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    stop.store(true, Ordering::Relaxed);
+    let reseeds = reseeding.await.expect("the reseeding task");
+    cleanup(&reader, &revision).await;
+    for path in &seeds {
+        let _ = std::fs::remove_file(path);
+    }
+
+    let reseeds = reseeds.unwrap_or_else(|e| panic!("the writer must keep succeeding: {e}"));
+    assert!(torn.is_none(), "{}", torn.unwrap_or_default());
+    // Both sides have to have run, or the test proved nothing.
+    assert_eq!(loads, LOADS, "every load must have been attempted in time");
+    assert!(
+        reseeds > 1,
+        "the model must have been reseeded under the reader, not {reseeds} times"
+    );
+}
+
+/// The same model with every attribute id moved, references included, so two
+/// shapes of one revision share no attribute id.
+fn with_attr_ids_shifted(m: &Model, by: u32) -> Model {
+    let mut m = m.clone();
+    for a in &mut m.attributes {
+        a.id = AttrId(a.id.0 + by);
+    }
+    for r in &mut m.rules {
+        r.attr = AttrId(r.attr.0 + by);
+    }
+    for k in &mut m.kpis {
+        for input in &mut k.inputs {
+            if let KpiInput::Attr { attr, .. } = input {
+                *attr = AttrId(attr.0 + by);
+            }
+        }
+    }
+    m
+}
+
+/// A model written out as JSON, for `seed_from_json` to read back.
+fn write_seed(m: &Model) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("{}-{}.json", m.revision, stamp()));
+    std::fs::write(
+        &path,
+        serde_json::to_vec_pretty(m).expect("encode the model"),
+    )
+    .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+    path
 }

@@ -231,6 +231,29 @@ async fn write(client: &Client, m: &Model) -> Result<(), ModelError> {
 /// Every stored model, each with its attributes, rules and KPIs. Ordered by id
 /// within a model, so a seeded model and a loaded one compare equal.
 pub async fn load_models(client: &Client) -> Result<Vec<Model>, ModelError> {
+    // One snapshot across all four tables. The reads below are separate
+    // statements, and a re-seed landing between two of them — exactly what the
+    // control API does, and what `seed_from_json`'s own transaction exists to
+    // make atomic — would otherwise return a torn model: one revision's
+    // attributes with the previous revision's rules. That loads as a working
+    // model whose rules never fire. Repeatable read gives every statement the
+    // snapshot the first one took; read only, because nothing here writes.
+    client
+        .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .await?;
+    match read_models(client).await {
+        Ok(models) => {
+            client.batch_execute("COMMIT").await?;
+            Ok(models)
+        }
+        Err(e) => {
+            let _ = client.batch_execute("ROLLBACK").await;
+            Err(e)
+        }
+    }
+}
+
+async fn read_models(client: &Client) -> Result<Vec<Model>, ModelError> {
     let rows = client
         .query("SELECT revision, root FROM models ORDER BY revision", &[])
         .await?;

@@ -517,6 +517,12 @@ fn check_rules(model: &Model, problems: &mut Vec<String>) {
 fn check_kpis(model: &Model, problems: &mut Vec<String>) {
     let mut seen_ids = HashSet::new();
     let mut seen_paths = HashSet::new();
+    // Every event a KPI can fold over is one some rule in this model emits:
+    // nothing else ever reaches the evaluator. An input naming an event no
+    // rule emits is the same silent failure as a dangling attribute — the KPI
+    // publishes a number every window and the number is always zero, for the
+    // life of the deployment — so it is caught in the same place.
+    let emitted: HashSet<&str> = model.rules.iter().map(|r| r.event.as_str()).collect();
 
     for k in &model.kpis {
         let id = k.id.0;
@@ -538,13 +544,20 @@ fn check_kpis(model: &Model, problems: &mut Vec<String>) {
         );
 
         for input in &k.inputs {
-            if let KpiInput::Attr { attr, .. } = input {
-                if model.attribute(*attr).is_none() {
+            match input {
+                KpiInput::Attr { attr, .. } if model.attribute(*attr).is_none() => {
                     problems.push(format!(
                         "kpi {id}: attribute {} does not exist in this model",
                         attr.0
                     ));
                 }
+                KpiInput::Event(event) if !emitted.contains(event.as_str()) => {
+                    problems.push(format!(
+                        "kpi {id}: no rule in this model emits the event {event:?}, \
+                         so this input would fold to zero in every window"
+                    ));
+                }
+                _ => {}
             }
         }
         check_kpi_inputs(k, problems);
