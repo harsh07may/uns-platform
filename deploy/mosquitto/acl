@@ -16,6 +16,22 @@ user historian
 topic read #
 topic write _meta/historian/#
 
+# The engine reads the raw namespace and every service's health and metrics,
+# and writes the modelled tree and its own health and metrics. It is never
+# granted `raw/`: a compromised engine must not be able to forge a gateway's
+# data, which the historian would store beside the real thing.
+#
+# mosquitto's ACL has grants and no denials, so the modelled tree cannot be
+# "everything but raw/". Each model's `root` needs its own line here. The two
+# seeded models both live under demo/; a model with another root is silent
+# until a line for it is added, and the engine's publish for it is refused.
+user modelling
+topic read raw/#
+topic read _meta/+/health
+topic read _meta/+/metrics
+topic write demo/#
+topic write _meta/modelling/#
+
 # Test and drill identity. Publishes desired configuration and reads anything.
 user tester
 topic readwrite #

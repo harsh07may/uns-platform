@@ -14,16 +14,41 @@ set -euo pipefail
 cd "$(dirname "$0")"
 out=out
 days=3650
-clients=(gw1 historian tester)
+clients=(gw1 historian modelling tester)
+
+issue_client() {
+    local c=$1
+    echo "issuing client certificate $c"
+    openssl req -newkey rsa:2048 -nodes -sha256 \
+        -keyout "$out/$c.key" -out "$out/$c.csr" \
+        -subj "/O=uns-local/CN=$c" 2>/dev/null
+    openssl x509 -req -in "$out/$c.csr" -sha256 -days "$days" \
+        -CA "$out/ca.crt" -CAkey "$out/ca.key" -CAcreateserial \
+        -extfile <(printf 'extendedKeyUsage=clientAuth\nbasicConstraints=critical,CA:FALSE\n') \
+        -out "$out/$c.crt" 2>/dev/null
+}
 
 if [[ "${FORCE:-0}" != "1" ]]; then
-    have_all=1
-    [[ -f "$out/ca.crt" && -f "$out/server.crt" && -f "$out/server.key" ]] || have_all=0
+    have_ca=1
+    [[ -f "$out/ca.crt" && -f "$out/ca.key" && -f "$out/server.crt" && -f "$out/server.key" ]] || have_ca=0
+    missing=()
     for c in "${clients[@]}"; do
-        [[ -f "$out/$c.crt" && -f "$out/$c.key" ]] || have_all=0
+        [[ -f "$out/$c.crt" && -f "$out/$c.key" ]] || missing+=("$c")
     done
-    if [[ "$have_all" == "1" ]]; then
+    if [[ "$have_ca" == "1" && ${#missing[@]} -eq 0 ]]; then
         echo "certificates already present in $(pwd)/$out (FORCE=1 to reissue)"
+        exit 0
+    fi
+    # A service added after the CA was issued gets a certificate from the
+    # existing CA. Reissuing the CA to do it would invalidate every other
+    # service's certificate and the broker's, which is the thing "left alone"
+    # above is for.
+    if [[ "$have_ca" == "1" ]]; then
+        for c in "${missing[@]}"; do
+            issue_client "$c"
+        done
+        chmod 0644 "$out"/*.crt "$out/server.key"
+        echo "issued ${missing[*]} from the existing CA"
         exit 0
     fi
 fi
@@ -49,14 +74,7 @@ openssl x509 -req -in "$out/server.csr" -sha256 -days "$days" \
     -out "$out/server.crt" 2>/dev/null
 
 for c in "${clients[@]}"; do
-    echo "issuing client certificate $c"
-    openssl req -newkey rsa:2048 -nodes -sha256 \
-        -keyout "$out/$c.key" -out "$out/$c.csr" \
-        -subj "/O=uns-local/CN=$c" 2>/dev/null
-    openssl x509 -req -in "$out/$c.csr" -sha256 -days "$days" \
-        -CA "$out/ca.crt" -CAkey "$out/ca.key" -CAcreateserial \
-        -extfile <(printf 'extendedKeyUsage=clientAuth\nbasicConstraints=critical,CA:FALSE\n') \
-        -out "$out/$c.crt" 2>/dev/null
+    issue_client "$c"
 done
 
 # The broker container runs as the mosquitto user and reads these through a
