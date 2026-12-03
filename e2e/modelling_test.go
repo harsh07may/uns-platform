@@ -1592,6 +1592,17 @@ func TestModellingRestartResumesAShift(t *testing.T) {
 	}
 	t.Logf("stopped in %s; the stored checkpoint was saved %s after the stop began",
 		stopped.Round(time.Millisecond), savedAt.Sub(stopBegan).Round(time.Millisecond))
+	// Written ahead of the backlog, not after it. The broker's
+	// max_inflight_messages (20,000) bounds what can queue in the engine to a
+	// few seconds of work, so a shutdown that waited its turn would still make
+	// the container's ten-second deadline here; what it cannot do is write the
+	// checkpoint at once. Measured: 168-266 ms with the signal checked first,
+	// 1,243 ms when the backlog arm was moved ahead of it.
+	if lag := savedAt.Sub(stopBegan); lag > 700*time.Millisecond {
+		t.Errorf("the checkpoint was written %s after the stop began, with %.0f messages queued: "+
+			"the shutdown waited behind the backlog instead of preempting it",
+			lag.Round(time.Millisecond), queued)
+	}
 	if savedAt.Before(stopBegan) {
 		t.Errorf("the newest checkpoint is %s older than the stop: the shutdown did not write one, "+
 			"so everything since the last periodic save would have to come from a replay",
