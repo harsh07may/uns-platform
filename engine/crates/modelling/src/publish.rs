@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 
 use crate::kpi::KpiValue;
 use crate::model::{Attribute, Kpi, Value};
@@ -15,11 +16,18 @@ use crate::window::WindowKey;
 /// How often unmapped topics are reported at most.
 pub const UNMAPPED_REPORT_EVERY: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Default)]
+/// Everything the publish layer remembers, so one checkpoint carries it all.
+/// `last_window` is the one that matters most across a restart: without it a
+/// replayed KPI for an older window would overwrite a newer retained one.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Publisher {
     pub seq: HashMap<String, i64>,
     pub last_ts: HashMap<String, DateTime<Utc>>,
     pub last_window: HashMap<String, WindowKey>,
+    /// The value last published on each state topic. Staleness republishes it
+    /// with its original event time (`last_ts`) and a changed quality; without
+    /// it a stale attribute could be marked but never republished.
+    pub last_value: HashMap<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +120,7 @@ pub fn state_message(
         return None;
     }
     p.last_ts.insert(attr.path.clone(), ts);
+    p.last_value.insert(attr.path.clone(), v.clone());
     Some(build(
         p,
         &attr.path,
@@ -290,6 +299,40 @@ mod tests {
         let b = state(&mut p, "run", Quality::Stale, t(10)).unwrap();
         assert_eq!(json(&b)["quality"], "stale");
         assert!(json(&b)["seq"].as_i64() > json(&a)["seq"].as_i64());
+    }
+
+    #[test]
+    fn the_last_published_value_is_remembered_and_a_dropped_one_is_not() {
+        let mut p = Publisher::default();
+        state(&mut p, "run", Quality::Good, t(10)).unwrap();
+        assert!(state(&mut p, "idle", Quality::Good, t(9)).is_none());
+        assert_eq!(
+            p.last_value["plant/line1/cell1/state/mode"],
+            Value::Text("run".into())
+        );
+        state(&mut p, "idle", Quality::Good, t(11)).unwrap();
+        assert_eq!(
+            p.last_value["plant/line1/cell1/state/mode"],
+            Value::Text("idle".into())
+        );
+    }
+
+    #[test]
+    fn a_stale_republish_from_the_remembered_value_keeps_the_event_time() {
+        // The path staleness takes: value from `last_value`, event time from
+        // `last_ts`, only the quality changed. Never `now`.
+        let mut p = Publisher::default();
+        state(&mut p, "run", Quality::Good, t(10)).unwrap();
+        let path = "plant/line1/cell1/state/mode";
+        let (v, ts) = (p.last_value[path].clone(), p.last_ts[path]);
+        let m = state_message(&mut p, &attr(), &v, Quality::Stale, ts, "m1").unwrap();
+        let j = json(&m);
+        assert_eq!(j["quality"], "stale");
+        assert_eq!(j["value"], "run");
+        assert_eq!(
+            j["ts"],
+            t(10).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        );
     }
 
     #[test]
