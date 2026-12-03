@@ -4,5 +4,6 @@ pub mod kpi;
 pub mod model;
 pub mod rule;
 pub mod schema;
+pub mod stale;
 pub mod transform;
 pub mod window;

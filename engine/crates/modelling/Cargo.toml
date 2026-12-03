@@ -5,6 +5,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+contracts = { path = "../contracts" }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 serde = { workspace = true }
