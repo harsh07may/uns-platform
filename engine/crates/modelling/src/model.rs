@@ -340,7 +340,24 @@ pub struct Model {
     pub kpis: Vec<Kpi>,
     #[serde(default)]
     pub shifts: ShiftCalendar,
+    /// How long after a window's event-time end this model seals it when no
+    /// source is contributing, in seconds. `None` takes the engine's default
+    /// ([`crate::window::DEFAULT_FALLBACK`]). Per model because a line sampled
+    /// once a minute and one sampled ten times a second do not want one
+    /// horizon, and it is the floor on how stale a displayed KPI can be.
+    #[serde(default)]
+    pub sealing_fallback_s: Option<f64>,
 }
+
+/// The longest sealing fallback a model may ask for: a day. Anything past it
+/// is a unit mistake, and a window held open that long is a KPI nobody sees.
+pub const MAX_SEALING_FALLBACK_S: f64 = 86_400.0;
+
+/// The most shift starts one calendar may hold. `WindowKey::seq_in_day` is a
+/// `u8`, so a local date can number at most 256 windows (0 through 255); the
+/// 257th would collide with the first and two windows would silently share one
+/// key.
+pub const MAX_SHIFT_STARTS: usize = 256;
 
 impl Model {
     /// Parses a model from JSON. Unknown fields are rejected, so a misspelled
@@ -374,6 +391,7 @@ pub fn validate(model: &Model) -> Result<(), Vec<String>> {
     check_rules(model, &mut problems);
     check_kpis(model, &mut problems);
     check_shifts(&model.shifts, &mut problems);
+    check_sealing_fallback(model.sealing_fallback_s, &mut problems);
 
     if problems.is_empty() {
         Ok(())
@@ -679,7 +697,29 @@ fn check_subtree_path(
     }
 }
 
+fn check_sealing_fallback(fallback: Option<f64>, problems: &mut Vec<String>) {
+    if let Some(s) = fallback {
+        // `is_finite` is what rejects NaN: every comparison with it is false.
+        if !s.is_finite() || s <= 0.0 || s > MAX_SEALING_FALLBACK_S {
+            problems.push(format!(
+                "sealing_fallback_s must be a positive number of seconds no greater than \
+                 {MAX_SEALING_FALLBACK_S}, not {s}"
+            ));
+        }
+    }
+}
+
 fn check_shifts(shifts: &ShiftCalendar, problems: &mut Vec<String>) {
+    // The cap is on configured starts. A fall-back can make a start inside the
+    // repeated hour begin two windows on one date, so a calendar at the cap
+    // can still overflow on that one date; `window::key_of` saturates rather
+    // than wrapping for that case, and no real calendar comes near it.
+    if shifts.starts.len() > MAX_SHIFT_STARTS {
+        problems.push(format!(
+            "shifts: {} starts is more than the {MAX_SHIFT_STARTS} a window key can number",
+            shifts.starts.len()
+        ));
+    }
     let mut seen = HashMap::new();
     for (i, start) in shifts.starts.iter().enumerate() {
         if let Some(first) = seen.insert(*start, i) {

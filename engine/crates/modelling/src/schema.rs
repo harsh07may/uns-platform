@@ -34,8 +34,12 @@ const DDL: &str = "
 CREATE TABLE IF NOT EXISTS models (
     revision  TEXT PRIMARY KEY,
     root      TEXT NOT NULL,
-    seeded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    seeded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- NULL takes the engine's default. Added after the table first shipped, so
+    -- the ALTER below is what an existing database gets.
+    sealing_fallback_s DOUBLE PRECISION
 );
+ALTER TABLE models ADD COLUMN IF NOT EXISTS sealing_fallback_s DOUBLE PRECISION;
 
 CREATE TABLE IF NOT EXISTS model_shifts (
     model_revision TEXT PRIMARY KEY REFERENCES models (revision) ON DELETE CASCADE,
@@ -160,8 +164,8 @@ async fn write(client: &Client, m: &Model) -> Result<(), ModelError> {
         .await?;
     client
         .execute(
-            "INSERT INTO models (revision, root) VALUES ($1, $2)",
-            &[&m.revision, &m.root],
+            "INSERT INTO models (revision, root, sealing_fallback_s) VALUES ($1, $2, $3)",
+            &[&m.revision, &m.root, &m.sealing_fallback_s],
         )
         .await?;
     client
@@ -255,7 +259,10 @@ pub async fn load_models(client: &Client) -> Result<Vec<Model>, ModelError> {
 
 async fn read_models(client: &Client) -> Result<Vec<Model>, ModelError> {
     let rows = client
-        .query("SELECT revision, root FROM models ORDER BY revision", &[])
+        .query(
+            "SELECT revision, root, sealing_fallback_s FROM models ORDER BY revision",
+            &[],
+        )
         .await?;
 
     let mut models = Vec::with_capacity(rows.len());
@@ -263,6 +270,7 @@ async fn read_models(client: &Client) -> Result<Vec<Model>, ModelError> {
         let revision: String = row.get("revision");
         models.push(Model {
             root: row.get("root"),
+            sealing_fallback_s: row.get("sealing_fallback_s"),
             shifts: load_shifts(client, &revision).await?,
             attributes: load_attributes(client, &revision).await?,
             rules: load_rules(client, &revision).await?,

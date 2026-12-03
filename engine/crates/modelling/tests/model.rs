@@ -54,6 +54,7 @@ fn model(attributes: Vec<Attribute>, rules: Vec<Rule>, kpis: Vec<Kpi>) -> Model 
         rules,
         kpis,
         shifts: ShiftCalendar::default(),
+        sealing_fallback_s: None,
     }
 }
 

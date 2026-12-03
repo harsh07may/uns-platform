@@ -40,6 +40,11 @@ counts, so it needs no code the rig does not.
   `source` fields beside it — those are what gateway health marks stale.
 - Rules and KPIs reference attributes by `id`, never by raw topic, so a
   re-mapped tag changes one row.
+- `sealing_fallback_s` is how long after a window's end the engine seals it when
+  no source is feeding it, so a quiet shift still publishes its KPIs. Both files
+  set the engine's default of 60 seconds explicitly. It is per model because a
+  line sampled once a minute and one sampled ten times a second do not want one
+  horizon; omit it to take the default.
 - `shifts.starts` is empty in both, which is the default single 24-hour shift
   from 00:00 in the model's timezone. The two timezones differ on purpose.
 - Unknown fields are rejected, so a misspelled key fails the seed rather than

@@ -1,6 +1,7 @@
 {
   "revision": "rig-2026-12-02",
   "root": "demo/lab/assembly/line1",
+  "sealing_fallback_s": 60.0,
 
   "shifts": {
     "tz": "Europe/London",

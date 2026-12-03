@@ -1,6 +1,7 @@
 {
   "revision": "water-treatment-2026-12-02",
   "root": "demo/plant/water/treatment1",
+  "sealing_fallback_s": 60.0,
 
   "shifts": {
     "tz": "America/Chicago",
