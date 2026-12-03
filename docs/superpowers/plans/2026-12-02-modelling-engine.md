@@ -723,3 +723,21 @@ the ledger.
   mid-state does not undercount `time_in_state` and OEE availability (this also
   needs a `WindowAccum` seeding change); and not re-`finish`ing a sealed window
   on every publish, which would repeat the OEE-above-1 warning.
+- **`replay` takes one `from`, but `Watermark` is a per-source map
+  (from Task 10's review).** Task 11 must settle this explicitly. Passing the
+  minimum re-feeds faster sources into restored rule and window state and
+  double-counts them; passing the maximum loses slower sources. Neither is a
+  Task 10 defect — the choice belongs to the caller and needs a test either way.
+- **An unsigned counter above `i64::MAX` silently stops counting
+  (from Task 10's review).** Replay returns `Value::Text` with the exact digits,
+  since `Value` has no unsigned variant, and `counter_delta` only matches
+  `(Int, Int)` — so no emission, silently. The live path is no better: it yields
+  an approximate `f64`. Consistent with ADR 0001's recorded residual gap rather
+  than new, but Task 11's model validation should reject or warn on a
+  `counter_delta` over a possibly-unsigned tag, and the ADR's residual-gap note
+  should say so.
+- **The exclusive watermark loses a row in one corner (from Task 10's review).**
+  A checkpoint falling between two topics that share a timestamp loses the later
+  one, and rows arriving later with a timestamp older than the watermark are
+  skipped. Inherent to an event-time watermark rather than fixable here; belongs
+  in Task 11's hand-off notes so the behaviour is documented, not discovered.
