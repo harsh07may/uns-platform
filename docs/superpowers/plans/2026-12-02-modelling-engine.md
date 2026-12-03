@@ -470,7 +470,13 @@ git commit -am "feat(modelling): UNS publishing with per-topic seq and drop-if-o
 **Interfaces:**
 - Consumes: `RuleState` (Task 4), `WindowAccum` (Task 6), `Watermark` (Task 5), `Publisher` seq map (Task 8).
 - Produces:
-  - `struct Checkpoint { watermark: Watermark, windows: HashMap<WindowKey, WindowAccum>, rules: HashMap<RuleId, RuleState>, seq: HashMap<String, i64>, saved_at: DateTime<Utc> }`
+  - `struct Checkpoint { watermark: Watermark, windows: HashMap<WindowKey, WindowAccum>, rules: HashMap<RuleId, RuleState>, seq: HashMap<String, i64>, last_ts: HashMap<String, DateTime<Utc>>, last_window: HashMap<String, WindowKey>, saved_at: DateTime<Utc> }`
+    — **`last_ts` and `last_window` were missing from the first draft and are
+    load-bearing.** They are `Publisher`'s drop-if-older memory (Task 8, all
+    fields public). Restoring `seq` alone leaves that memory empty, so after a
+    restart a recomputed KPI for an *older* window would overwrite the retained
+    message of a newer one — the design's stated anti-goal, "a KPI that is
+    quietly wrong after a replay". Checkpoint all three together.
     — all serde-serializable, which is why Tasks 4, 5 and 6 require it of their state types
   - `async fn save(client: &Client, model: &str, cp: &Checkpoint) -> Result<(), CheckpointError>`
   - `async fn restore(client: &Client, model: &str) -> Result<Option<Checkpoint>, CheckpointError>`
