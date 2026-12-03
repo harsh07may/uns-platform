@@ -373,10 +373,18 @@ git commit -am "feat(modelling): six KPI kinds, each refusing to invent a number
 
 **Interfaces:**
 - Consumes: `Attribute` (Task 2).
-- Produces:
-  - `struct StaleState { offline_sources: HashSet<SourceId> }`
+- Produces (these differ from the first draft; implementation showed the draft
+  was wrong on both counts):
+  - `StaleState::new(&[Attribute])` with private fields. `on_health` is not
+    handed the attributes, so the state has to be built from them up front.
+  - Disconnected sources are keyed **`(GatewayId, SourceId)`**, not by
+    `SourceId` alone. A source id is unique only within its gateway, so a bare
+    `SourceId` set lets one gateway's dead source mark another gateway's
+    attributes stale. A test pins this.
   - `fn on_health(state: &mut StaleState, gw: &GatewayId, health: &Health) -> Vec<AttrId>`
     — the attributes whose quality changed, and only those
+  - `fn quality(&Attribute) -> Quality`
+  - `contracts` is a path dependency of `modelling` for `Health`.
 
 - [ ] **Step 1: Write the failing tests**
 
