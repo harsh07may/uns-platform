@@ -710,3 +710,16 @@ the ledger.
 - **`Unmapped` has no flush (from Task 8's review).** A pending count is lost if
   unmapped traffic stops mid-interval. **Task 11** owns shutdown and should
   report the remainder.
+- **Task 11 must call `ensure_schema` at boot, before `restore` (from Task 9).**
+  `restore` does not call it. If it is forgotten, a fresh deployment gets a
+  "relation does not exist" error at boot instead of `None` meaning "no
+  checkpoint yet, start clean" — so the first start of a new install fails for
+  a reason that looks nothing like its cause. Pin it with a test.
+- **Three forward items Task 9 judged to be service wiring, and I agree
+  (from Task 9).** The router owns the windows map, so it is the right home for
+  all three: routing samples by window, so `kpi::fold_attr` never receives a
+  sample past the window end and pushes OEE availability above 1; carrying the
+  last attribute state across a window boundary, so a window beginning
+  mid-state does not undercount `time_in_state` and OEE availability (this also
+  needs a `WindowAccum` seeding change); and not re-`finish`ing a sealed window
+  on every publish, which would repeat the OEE-above-1 warning.
