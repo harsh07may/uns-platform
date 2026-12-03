@@ -4,6 +4,7 @@
 //! KPIs, which do remember, are built on top of this in later modules.
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::model::{AttrId, SourceId, Transform, Value};
@@ -11,7 +12,7 @@ use crate::model::{AttrId, SourceId, Transform, Value};
 /// How far to trust a sample. Ordered so the worst wins: a KPI computed across
 /// an outage carries the worst quality any of its inputs had, so folding a
 /// window is `max`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Quality {
     Good,
     Stale,
