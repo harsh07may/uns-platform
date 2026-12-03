@@ -171,7 +171,7 @@ async fn replay_ignores_topics_not_asked_for() {
     let (a, b) = (format!("{p}/a"), format!("{p}/b"));
     put(&client, &a, at(1), Some(1.0), None, None, 0, 0).await;
     put(&client, &b, at(2), Some(2.0), None, None, 0, 0).await;
-    let (rows, _) = collect(&client, at(0), &[a.clone()], 10).await;
+    let (rows, _) = collect(&client, at(0), std::slice::from_ref(&a), 10).await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].topic, a);
     cleanup(&client, &p).await;
@@ -260,13 +260,13 @@ async fn replay_is_chunked_and_does_not_hold_the_whole_range_in_memory() {
     for i in 6..13 {
         put(&client, &a, at(i), Some(i as f64), None, None, 0, i).await;
     }
-    let (all, _) = collect(&client, at(0), &[a.clone()], 1000).await;
+    let (all, _) = collect(&client, at(0), std::slice::from_ref(&a), 1000).await;
     assert_eq!(all.len(), 11);
 
     // Batch of 3 means at most 3 rows are fetched at a time, and the result
     // must be identical: nothing lost or repeated at a boundary, even inside
     // the run of rows with equal time.
-    let (chunked, last) = collect(&client, at(0), &[a.clone()], 3).await;
+    let (chunked, last) = collect(&client, at(0), std::slice::from_ref(&a), 3).await;
     assert_eq!(chunked, all);
     assert_eq!(last, at(12));
     let (single, _) = collect(&client, at(0), &[a], 1).await;
@@ -279,7 +279,7 @@ async fn replay_is_chunked_and_does_not_hold_the_whole_range_in_memory() {
 #[test]
 fn an_integral_attribute_takes_num_i64_exactly_at_i64_max() {
     // num is the rounded double (2^63); reading it would give i64::MAX + 1.
-    let r = row(Some(9.223372036854775807e18), Some(i64::MAX), None, 0);
+    let r = row(Some(9.223372036854776e18), Some(i64::MAX), None, 0);
     assert_eq!(
         row_to_sample(&r, &attr(AttrKind::Integer)).value,
         Value::Int(i64::MAX)
