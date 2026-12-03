@@ -56,7 +56,7 @@ figures! {
     TransformErrors => "transform_errors_total", Counter, "Samples a transform could not apply to.";
     FutureTimestamps => "future_timestamps_total", Counter, "Samples stamped ahead of wall clock and clamped to it.";
     ReplayedRows => "replayed_rows_total", Counter, "Rows read back from samples at start.";
-    WindowsSealed => "windows_sealed_total", Counter, "Windows sealed and their KPIs published.";
+    WindowsClosed => "windows_closed_total", Counter, "Windows closed (computed and published); a reopened window counts again under windows_reopened_total.";
     WindowsReopened => "windows_reopened_total", Counter, "Closed windows reopened by late data and republished.";
     CheckpointsSaved => "checkpoints_saved_total", Counter, "Checkpoints written.";
     CheckpointFailures => "checkpoint_failures_total", Counter, "Checkpoint writes that failed.";

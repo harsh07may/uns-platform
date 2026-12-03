@@ -340,8 +340,12 @@ pub struct Model {
     pub kpis: Vec<Kpi>,
     #[serde(default)]
     pub shifts: ShiftCalendar,
-    /// How long after a window's event-time end this model seals it when no
-    /// source is contributing, in seconds. `None` takes the engine's default
+    /// How long after a window's event-time end this model *closes* it
+    /// (computes and publishes it) when no source is contributing, in seconds.
+    /// Closing is not sealing: a closed window keeps its accumulator and late
+    /// data reopens it, until the engine's lateness horizon. The name predates
+    /// that distinction and is kept, because renaming the column is a schema
+    /// change for a word a comment can disambiguate. `None` takes the engine's default
     /// ([`crate::window::DEFAULT_FALLBACK`]). Per model because a line sampled
     /// once a minute and one sampled ten times a second do not want one
     /// horizon, and it is the floor on how stale a displayed KPI can be.
@@ -517,6 +521,18 @@ fn check_rules(model: &Model, problems: &mut Vec<String>) {
 
     for r in &model.rules {
         let id = r.id.0;
+        // A warning and not a problem: the engine's value type has no unsigned
+        // variant, and the model records only that an attribute is an integer,
+        // so there is no telling a signed tag from an unsigned one. Rejecting
+        // would refuse a valid model whose UInt64 never nears i64::MAX.
+        if matches!(r.kind, RuleKind::CounterDelta { .. }) {
+            tracing::warn!(
+                rule = id,
+                "counter_delta counts an integer attribute exactly only up to i64::MAX; \
+                 if its tag is an unsigned 64-bit counter that can exceed that, those \
+                 readings are dropped and counted on unrepresentable_values_total"
+            );
+        }
         if !seen_ids.insert(r.id) {
             problems.push(format!("rule id {id} is used more than once"));
         }

@@ -152,6 +152,8 @@ struct ModelState {
     /// they accumulate into are being mutated.
     kpis: Arc<Vec<Kpi>>,
     fallback: Duration,
+    /// See [`Config::lateness_horizon`].
+    horizon: Duration,
     gateways: HashSet<GatewayId>,
     stale: StaleState,
     watermark: Watermark,
@@ -204,6 +206,7 @@ impl ModelState {
         }
 
         let mut state = ModelState {
+            horizon: config.lateness_horizon,
             kpis: Arc::new(model.kpis.clone()),
             model,
             fallback,
@@ -431,10 +434,15 @@ impl ModelState {
         // Sealed: closed, and its accumulator already discarded at the
         // lateness horizon. A closed window that is still held is not late: it
         // reopens below.
+        //
+        // Sealed is a matter of age, the same test the horizon sweep uses to
+        // discard accumulators, and not of whether an accumulator is missing:
+        // a window nothing was ever recorded in (no sample, no state carried
+        // in -- a source with no history before an outage) has none either, and
+        // is still within the horizon, so late data opens it.
+        let span = window_span(&self.model.shifts, &key);
         let sealed = !self.windows.contains_key(&key)
-            && self.closed_until.is_some_and(|until| {
-                window_span(&self.model.shifts, &key).is_some_and(|(_, end)| end <= until)
-            });
+            && span.is_some_and(|(_, end)| now - end >= self.horizon);
         if sealed {
             // Nothing is left to fold into, and a number computed from the
             // late sample alone would be wrong. It is counted, and the state
@@ -449,6 +457,11 @@ impl ModelState {
         self.publish_state(&attr, &sample, emit, &rev, &mut out);
 
         self.ensure_window(&key);
+        if span.is_some_and(|(_, end)| self.closed_until.is_some_and(|u| end <= u)) {
+            // A window behind the closed frontier has been published, or
+            // passed over: either way what it now takes is a revision.
+            self.closed.insert(key.clone());
+        }
         if self.closed.contains(&key) {
             // Data for a window already published: it is recomputed and
             // republished by the next tick, with a new `seq`.
@@ -622,7 +635,7 @@ impl ModelState {
                 }
             }
             if self.closed.insert(key.clone()) {
-                metrics.inc(Id::WindowsSealed);
+                metrics.inc(Id::WindowsClosed);
             } else {
                 metrics.inc(Id::WindowsReopened);
             }

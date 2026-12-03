@@ -14,3 +14,4 @@ deploy/certs/out/
 **/pki-*/
 **/*.log
 !engine/target/release/historian
+!engine/target/release/modelling

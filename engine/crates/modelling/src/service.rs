@@ -176,7 +176,6 @@ pub enum Incoming {
     /// A broker connection was made: gateways must be re-asked how much they
     /// still have buffered before their windows may seal.
     Connected,
-    Shutdown,
 }
 
 /// Where the poll task's events come from. rumqttc's event loop in the binary;

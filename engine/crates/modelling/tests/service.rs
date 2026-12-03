@@ -685,6 +685,8 @@ fn late_data_reopens_a_window_the_fallback_closed_and_republishes_it_with_a_new_
     );
     assert_eq!(body(m)["seq"], 1, "a revision, visibly");
     assert_eq!(r.metrics().snapshot().get("windows_reopened_total"), 1.0);
+    // Closed once: a reopened window is a revision, not a second close.
+    assert_eq!(r.metrics().snapshot().get("windows_closed_total"), 1.0);
 
     // And it is published once: nothing new has arrived since.
     assert!(r
@@ -928,6 +930,75 @@ fn a_window_reopened_before_a_crash_is_still_republished_after_the_restore() {
         .all(|m| m.topic != "site/area/line/u1/kpi/produced"));
 }
 
+#[test]
+fn late_data_for_a_window_nothing_was_ever_recorded_in_opens_it() {
+    // A source with no history before an outage: no sample in the morning and
+    // no state carried into it, so the morning never got an accumulator. Then
+    // the afternoon closes, and the morning's buffered data arrives. It is
+    // within the lateness horizon, so it is a revision of a window that was
+    // passed over, and not data for a sealed one.
+    let mut r = live(vec![model()]);
+    running(&mut r, true, at(13, 0, 0), at(13, 0, 1));
+    r.tick(next_day(12, 1, 0));
+    let dropped = r.metrics().snapshot().get("late_dropped_total");
+
+    running(&mut r, true, at(3, 0, 0), next_day(12, 2, 0));
+    assert_eq!(
+        r.metrics().snapshot().get("late_dropped_total"),
+        dropped,
+        "a window nobody recorded in is not a sealed one"
+    );
+    let out = r.tick(next_day(12, 2, 30));
+    assert_eq!(
+        uptime_msgs(&out),
+        vec![(serde_json::json!(32400.0), false)],
+        "on from 03:00 to the 12:00 end, produced and not retained"
+    );
+}
+
+#[test]
+fn a_window_nothing_was_recorded_in_is_dropped_once_past_the_horizon() {
+    // The other side of the same condition: age, and only age.
+    let mut r = live(vec![model()]);
+    running(&mut r, true, at(13, 0, 0), at(13, 0, 1));
+    let far = at(12, 0, 0) + Config::default().lateness_horizon;
+    r.tick(far);
+    running(&mut r, true, at(3, 0, 0), far);
+    assert_eq!(r.metrics().snapshot().get("late_dropped_total"), 1.0);
+}
+
+#[test]
+fn validating_a_counter_delta_rule_warns_and_does_not_reject() {
+    use std::io::Write;
+    #[derive(Clone, Default)]
+    struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl Write for Capture {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
+        type Writer = Capture;
+        fn make_writer(&'a self) -> Capture {
+            self.clone()
+        }
+    }
+    let cap = Capture::default();
+    let sub = tracing_subscriber::fmt().with_writer(cap.clone()).finish();
+    tracing::subscriber::with_default(sub, || {
+        modelling::model::validate(&model()).expect("a counter_delta model is still valid");
+    });
+    let log = String::from_utf8(cap.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        log.contains("WARN") && log.contains("i64::MAX"),
+        "no warning about the unsigned gap: {log:?}"
+    );
+}
+
 // --- lineage ---------------------------------------------------------------
 
 #[test]
@@ -1088,7 +1159,7 @@ fn every_gateway_holds_its_windows_until_it_has_reported_a_depth() {
 // --- the per-model sealing fallback ---------------------------------------
 
 #[test]
-fn a_model_can_set_its_own_sealing_fallback() {
+fn a_model_can_set_its_own_closing_fallback() {
     let mut m = model();
     m.sealing_fallback_s = Some(5.0);
     let mut r = live(vec![m]);
@@ -1816,23 +1887,14 @@ fn a_restored_checkpoint_remembers_what_was_already_sealed() {
 
     let mut r = router_with(vec![model()], HashMap::from([("m1".to_string(), cp)]));
     r.set_publishing(true);
-    produced(
-        &mut r,
-        serde_json::json!(10),
-        "Int64",
-        at(3, 0, 0),
-        at(13, 0, 1),
-    );
+    // Past the lateness horizon, which is what makes a window with no
+    // accumulator sealed rather than merely unrecorded.
+    let later = at(12, 0, 0) + Config::default().lateness_horizon;
+    produced(&mut r, serde_json::json!(10), "Int64", at(3, 0, 0), later);
     assert_eq!(r.metrics().snapshot().get("late_dropped_total"), 1.0);
 
     // The afternoon is not sealed, so it still takes samples.
-    produced(
-        &mut r,
-        serde_json::json!(10),
-        "Int64",
-        at(13, 0, 0),
-        at(13, 0, 2),
-    );
+    produced(&mut r, serde_json::json!(10), "Int64", at(13, 0, 0), later);
     assert_eq!(r.metrics().snapshot().get("late_dropped_total"), 1.0);
 }
 

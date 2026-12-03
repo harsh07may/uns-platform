@@ -119,14 +119,21 @@ async fn main() -> Result<()> {
     tokio::spawn(report(client.clone(), metrics.clone()));
 
     let (to_processor, incoming) = mpsc::unbounded_channel::<Incoming>();
+    // Shutdown does not travel down the channel: queued behind a backlog it
+    // would wait out the whole drain, and the final checkpoint, which a
+    // restart during catch-up needs most, would not be written in time.
+    let shutdown = Arc::new(tokio::sync::Notify::new());
     let mut processor = tokio::spawn(process(
         router,
-        db,
-        args.database_url.clone(),
-        client.clone(),
-        metrics.clone(),
-        Duration::from_secs(args.checkpoint_secs),
+        Io {
+            db,
+            database_url: args.database_url.clone(),
+            client: client.clone(),
+            metrics: metrics.clone(),
+            checkpoint_every: Duration::from_secs(args.checkpoint_secs),
+        },
         incoming,
+        shutdown.clone(),
     ));
 
     // The poll task is `service::pump`: it does nothing but poll, and the only
@@ -156,7 +163,7 @@ async fn main() -> Result<()> {
         }
         _ = shutdown_signal() => {
             tracing::info!("shutting down");
-            let _ = to_processor.send(Incoming::Shutdown);
+            shutdown.notify_one();
             // The processing task saves a last checkpoint and reports what it
             // was holding; give it a bounded time to.
             let _ = tokio::time::timeout(Duration::from_secs(15), &mut processor).await;
@@ -177,16 +184,29 @@ async fn subscribe(client: AsyncClient) {
     }
 }
 
-/// The processing task: everything that is not polling.
-async fn process(
-    mut router: Router,
-    mut db: Client,
+/// What the processing task talks to.
+struct Io {
+    db: Client,
     database_url: String,
     client: AsyncClient,
     metrics: Arc<Metrics>,
     checkpoint_every: Duration,
+}
+
+/// The processing task: everything that is not polling.
+async fn process(
+    mut router: Router,
+    io: Io,
     mut incoming: mpsc::UnboundedReceiver<Incoming>,
+    shutdown: Arc<tokio::sync::Notify>,
 ) {
+    let Io {
+        mut db,
+        database_url,
+        client,
+        metrics,
+        checkpoint_every,
+    } = io;
     // What changed while publishing was off, now that it is on.
     publish_all(&client, router.flush_replayed_state()).await;
 
@@ -200,6 +220,13 @@ async fn process(
         metrics.heartbeat();
 
         tokio::select! {
+            // Biased, and first: a backlog must not be able to starve it.
+            biased;
+            _ = shutdown.notified() => {
+                service::save_checkpoints(&db, &router, &metrics).await;
+                router.shutdown();
+                return;
+            }
             msg = incoming.recv() => match msg {
                 Some(Incoming::Message(publish)) => {
                     metrics.dec(Id::QueueDepth);
@@ -208,7 +235,7 @@ async fn process(
                     acknowledge(&client, &publish).await;
                 }
                 Some(Incoming::Connected) => router.on_connected(Utc::now()),
-                Some(Incoming::Shutdown) | None => {
+                None => {
                     service::save_checkpoints(&db, &router, &metrics).await;
                     router.shutdown();
                     return;
@@ -220,9 +247,13 @@ async fn process(
                 // tokio_postgres: later queries on that client all fail.
                 if db.is_closed() {
                     tracing::warn!("the database connection is closed; reconnecting");
-                    match connect_database(&database_url).await {
-                        Ok(fresh) => db = fresh,
-                        Err(e) => tracing::error!(error = %e, "could not reconnect to the database"),
+                    // Bounded like the save: a database that swallows the
+                    // connection attempt must not park this task for the
+                    // operating system's connect timeout.
+                    match tokio::time::timeout(service::SAVE_TIMEOUT, connect_database(&database_url)).await {
+                        Ok(Ok(fresh)) => db = fresh,
+                        Ok(Err(e)) => tracing::error!(error = %e, "could not reconnect to the database"),
+                        Err(_) => tracing::error!("reconnecting to the database timed out"),
                     }
                 }
                 service::save_checkpoints(&db, &router, &metrics).await;
