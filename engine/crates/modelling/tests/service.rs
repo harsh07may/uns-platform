@@ -888,6 +888,89 @@ fn a_retained_message_ahead_of_the_backlog_does_not_make_the_backlog_late() {
     assert_eq!(body(m)["seq"], 1);
 }
 
+#[test]
+fn a_backlog_drained_after_the_gateways_will_fired_is_not_stale() {
+    // The other half of the broker outage drill. A broker restart fires the
+    // gateway's last will, so the engine is told `offline` and the gateway's
+    // `online` follows up to ten seconds later; the buffer is drained inside
+    // that gap. Its readings were taken while the gateway was connected, and a
+    // KPI counts only good ones, so judging them by the gateway's state on
+    // arrival lost the whole outage. A reading stamped after the engine learned
+    // the gateway was gone is still stale.
+    let mut r = live(vec![model()]);
+    produced(
+        &mut r,
+        serde_json::json!(10),
+        "Int64",
+        at(1, 0, 0),
+        at(1, 0, 1),
+    );
+    produced(
+        &mut r,
+        serde_json::json!(15),
+        "Int64",
+        at(2, 0, 0),
+        at(2, 0, 1),
+    );
+    r.tick(at(12, 1, 0));
+
+    // The will fires at 12:02; the backlog (stamped 11:00 and 11:30) follows.
+    r.on_health("gw1", &health("offline", &[]), at(12, 2, 0));
+    let drained = produced(
+        &mut r,
+        serde_json::json!(20),
+        "Int64",
+        at(11, 0, 0),
+        at(12, 2, 1),
+    );
+    assert_eq!(
+        body(
+            drained
+                .iter()
+                .find(|m| m.topic.ends_with("/events/produced"))
+                .unwrap()
+        )["quality"],
+        "good",
+        "taken while the gateway was connected"
+    );
+    produced(
+        &mut r,
+        serde_json::json!(25),
+        "Int64",
+        at(11, 30, 0),
+        at(12, 2, 2),
+    );
+    // A reading stamped after the will is genuinely stale.
+    let after = produced(
+        &mut r,
+        serde_json::json!(30),
+        "Int64",
+        at(12, 2, 5),
+        at(12, 2, 6),
+    );
+    assert_eq!(
+        body(
+            after
+                .iter()
+                .find(|m| m.topic.ends_with("/state/produced"))
+                .unwrap()
+        )["quality"],
+        "stale"
+    );
+
+    r.on_health("gw1", &health("online", &[("src1", true)]), at(12, 2, 10));
+    let kpi = r.tick(at(12, 2, 30));
+    let m = kpi
+        .iter()
+        .find(|m| m.topic == "site/area/line/u1/kpi/produced")
+        .expect("the reopened window is republished");
+    assert_eq!(
+        body(m)["value"],
+        15,
+        "5 before, then 15 -> 20 -> 25 from the backlog"
+    );
+}
+
 /// The uptime KPI's messages in a tick, with whether each was retained.
 fn uptime_msgs(msgs: &[Message]) -> Vec<(serde_json::Value, bool)> {
     msgs.iter()

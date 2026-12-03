@@ -664,13 +664,14 @@ type publication struct {
 	ts    time.Time
 	value float64
 	recv  time.Time
+	qual  int16
 }
 
 func storedPublications(t *testing.T, topic string) []publication {
 	t.Helper()
 	conn := connectDB(t)
 	rows, err := conn.Query(context.Background(), `
-		SELECT s.seq, s.time, s.num, s.received_at FROM samples s JOIN topics t ON t.id = s.topic_id
+		SELECT s.seq, s.time, s.num, s.received_at, s.quality FROM samples s JOIN topics t ON t.id = s.topic_id
 		WHERE t.topic = $1 ORDER BY s.time, s.seq`, topic)
 	if err != nil {
 		t.Fatalf("read publications of %s: %v", topic, err)
@@ -680,7 +681,7 @@ func storedPublications(t *testing.T, topic string) []publication {
 	for rows.Next() {
 		var p publication
 		var num *float64
-		if err := rows.Scan(&p.seq, &p.ts, &num, &p.recv); err != nil {
+		if err := rows.Scan(&p.seq, &p.ts, &num, &p.recv, &p.qual); err != nil {
 			t.Fatalf("scan: %v", err)
 		}
 		if num != nil {
@@ -704,7 +705,7 @@ func forWindow(ps []publication, end time.Time) []publication {
 func describe(ps []publication) string {
 	var parts []string
 	for _, p := range ps {
-		parts = append(parts, fmt.Sprintf("seq %d = %.0f", p.seq, p.value))
+		parts = append(parts, fmt.Sprintf("seq %d = %.0f (quality %d)", p.seq, p.value, p.qual))
 	}
 	return strings.Join(parts, ", ")
 }
@@ -965,7 +966,7 @@ func TestModellingLateDataLandsInItsOwnWindow(t *testing.T) {
 				continue
 			}
 			e := m.env(t)
-			off := fmt.Sprintf("%+.1fs", e.TS.Sub(outageEnd).Seconds())
+			off := fmt.Sprintf("%+.1fs/%s", e.TS.Sub(outageEnd).Seconds(), e.Quality)
 			if m.Topic == drillState && len(states) < 8 {
 				states = append(states, off)
 			}
