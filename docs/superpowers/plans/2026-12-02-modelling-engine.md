@@ -19,7 +19,7 @@
 - The engine writes only its own tables. It never inserts into `samples` or `topics`.
 - Every published message validates against `schemas/uns-envelope.schema.json`.
 - `_total` metric names are counters, not gauges; one snapshot per scrape.
-- `quality` propagation: `bad` neither counts nor fires an edge; `stale` is excluded from KPI windows; a KPI carries the worst quality among its window's inputs.
+- `quality` propagation: `bad` neither counts nor fires an edge; `stale` is excluded from a KPI's **number**; a KPI carries the worst quality **seen** among its window's inputs, used or not — the design's word is "seen", and the stricter "among inputs it used" reading makes a stale-quality KPI unreachable, since excluded inputs would never colour it.
 - A KPI's `ts` is its window end. `…/state/` and `…/kpi/` are retained; `…/events/` is not.
 - The engine's own tables are created with `CREATE TABLE IF NOT EXISTS` at boot. `init.sql` runs only on an empty volume and there is no migration runner, so the engine owns its schema.
 
@@ -316,8 +316,20 @@ git commit -am "feat(modelling): event-time windows, and a watermark that surviv
 - Test: in-file `#[cfg(test)]`
 
 **Interfaces:**
-- Consumes: `WindowKey` (Task 5), `Emission` (Task 4), `Quality` (Task 3), `Kpi` and `KpiKind` (Task 2).
-- Produces:
+- Consumes: `WindowKey` and `window_span` (Task 5), `Emission` (Task 4),
+  `Quality` and `Value` (Task 3), `Kpi`, `KpiKind`, `KpiInput`, `AttrId` and
+  `ShiftCalendar` (Task 2).
+- Produces (these differ from the first draft; implementation showed the draft
+  could not be written):
+  - `fn finish(acc, kpi, window, cal: &ShiftCalendar) -> Option<KpiValue>` —
+    `finish` needs the calendar, because a KPI's `ts` is its window end and only
+    `window_span` knows where that is.
+  - `KpiValue` carries `ts`. **Task 8's `kpi_message` therefore no longer needs
+    a separate `window_end` argument** — take it from the `KpiValue`.
+  - `fn fold_attr(...)` beside `fold`. An `Emission` carries no attribute, but
+    `KpiInput::Attr` exists and both `TimeInState` and OEE availability need it,
+    so folding emissions alone cannot serve every kind.
+  - `Quality` gains a serde derive, so `WindowAccum` can be checkpointed.
   - `struct WindowAccum` — serializable, checkpointed by Task 9
   - `fn fold(acc: &mut WindowAccum, kpi: &Kpi, e: &Emission)`
   - `fn finish(acc: &WindowAccum, kpi: &Kpi, window: &WindowKey) -> Option<KpiValue>`
@@ -649,3 +661,17 @@ the ledger.
   last in-flight replay messages can arrive after the depth reads zero is
   unverified. If they can, an hour-old window seals on the fallback
   immediately. **Task 12's** late-data drill should settle it.
+
+- **Carry attribute state across a window boundary (from Task 6).** `rate`
+  divides by the whole window span, which is right only for a sealed window,
+  and a window that begins mid-state undercounts `time_in_state` and OEE
+  availability. Both need the last attribute state carried into the next
+  window. **Task 9** checkpoints window state and is where that belongs.
+- **OEE is not capped at 100% (from Task 6).** Because an `Emission`'s quality
+  is the current sample's only, a counter resuming after a long `bad` outage
+  lands the whole gap's increment in the resume window as `Good` — which can
+  show OEE above 100%. Deliberately left uncapped: clamping would manufacture a
+  plausible number from an implausible one, which is the same error as
+  returning zero instead of `None`. The real fix is at the emission layer and
+  is recorded against Task 4. Affects `count`, `rate`, `ratio` and `oee`;
+  `cycle_time` mildly; `time_in_state` not at all.
