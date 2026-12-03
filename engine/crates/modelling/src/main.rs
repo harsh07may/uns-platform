@@ -266,6 +266,10 @@ fn handle(router: &mut Router, publish: &Publish) -> Vec<modelling::publish::Mes
     let topic = String::from_utf8_lossy(&publish.topic);
     let now = Utc::now();
     match broker::classify(&topic) {
+        // The broker sets the retain flag on a message only when it delivers
+        // the retained one at subscription; a live forward or a queued one
+        // from the persistent session has it cleared.
+        Inbound::Raw if publish.retain => router.on_raw_retained(&topic, &publish.payload, now),
         Inbound::Raw => router.on_raw(&topic, &publish.payload, now),
         Inbound::Health(gw) => router.on_health(gw, &publish.payload, now),
         Inbound::Metrics(gw) => {

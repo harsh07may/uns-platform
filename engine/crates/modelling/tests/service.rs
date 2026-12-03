@@ -815,6 +815,79 @@ fn a_reading_older_than_the_newest_does_not_go_through_a_rule() {
     assert_eq!(body(event)["value"], 10);
 }
 
+#[test]
+fn a_retained_message_ahead_of_the_backlog_does_not_make_the_backlog_late() {
+    // The shape the broker outage drill found. On a reconnect the broker
+    // hands over the retained message first, and it is the newest reading
+    // there is; the persistent session's backlog follows, all of it older. If
+    // the retained one drove the rules, every reading of the backlog would be
+    // "older than the newest" and skipped, and an outage's data would be lost
+    // while its window was republished unchanged.
+    let mut r = live(vec![model()]);
+    produced(
+        &mut r,
+        serde_json::json!(10),
+        "Int64",
+        at(1, 0, 0),
+        at(1, 0, 1),
+    );
+    produced(
+        &mut r,
+        serde_json::json!(15),
+        "Int64",
+        at(2, 0, 0),
+        at(2, 0, 1),
+    );
+    let first = r.tick(at(12, 1, 0));
+    let m = first
+        .iter()
+        .find(|m| m.topic == "site/area/line/u1/kpi/produced")
+        .expect("the window closed on the fallback");
+    assert_eq!(body(m)["value"], 5);
+
+    // The reconnect: the retained message, stamped 11:30, then the backlog.
+    let retained = r.on_raw_retained(
+        "raw/gw1/src1/ns=2;s=Produced",
+        &raw(serde_json::json!(25), "Int64", at(11, 30, 0), 3),
+        at(12, 2, 0),
+    );
+    assert_eq!(
+        value_on(&retained, "site/area/line/u1/state/produced"),
+        Some(serde_json::json!(25)),
+        "the retained message still says what the state is"
+    );
+    assert!(
+        retained.iter().all(|m| !m.topic.contains("/events/")),
+        "and is not something that happened"
+    );
+    produced(
+        &mut r,
+        serde_json::json!(20),
+        "Int64",
+        at(11, 0, 0),
+        at(12, 2, 1),
+    );
+    produced(
+        &mut r,
+        serde_json::json!(25),
+        "Int64",
+        at(11, 30, 0),
+        at(12, 2, 2),
+    );
+
+    let second = r.tick(at(12, 2, 30));
+    let m = second
+        .iter()
+        .find(|m| m.topic == "site/area/line/u1/kpi/produced")
+        .expect("the reopened window is republished");
+    assert_eq!(
+        body(m)["value"],
+        15,
+        "5 before the outage, and 15 -> 20 -> 25 from the backlog"
+    );
+    assert_eq!(body(m)["seq"], 1);
+}
+
 /// The uptime KPI's messages in a tick, with whether each was retained.
 fn uptime_msgs(msgs: &[Message]) -> Vec<(serde_json::Value, bool)> {
     msgs.iter()

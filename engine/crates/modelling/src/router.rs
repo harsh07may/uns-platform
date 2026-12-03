@@ -401,8 +401,31 @@ impl ModelState {
         let Some(attr) = self.attr(attr_id).cloned() else {
             return Vec::new();
         };
-        let emit = matches!(mode, Mode::Live { publishing: true });
+        let emit = matches!(
+            mode,
+            Mode::Live { publishing: true } | Mode::Retained { publishing: true }
+        );
         let mut out = Vec::new();
+
+        // A retained delivery is the broker saying what the topic holds now,
+        // handed over when a subscription is made. On a reconnect it arrives
+        // ahead of the persistent session's backlog and is the newest reading
+        // there is, so letting it into the rules or the watermark would make
+        // every reading of the backlog "older than the newest seen" and the
+        // whole of an outage's data would be skipped. It says what the state
+        // is, and that is all it is used for: drop-if-older keeps it off a
+        // newer value, and the backlog, which carries the true sequence, is
+        // what the rules, windows and watermark are fed.
+        if matches!(mode, Mode::Retained { .. }) {
+            let ts = sample.ts.min(now);
+            let sample = Sample {
+                ts,
+                ..sample.clone()
+            };
+            let rev = self.model.revision.clone();
+            self.publish_state(&attr, &sample, emit, &rev, &mut out);
+            return out;
+        }
 
         // The overlap between a replay and the live stream, read once.
         if matches!(mode, Mode::Live { .. }) {
@@ -664,7 +687,13 @@ impl ModelState {
 
 #[derive(Debug, Clone, Copy)]
 enum Mode {
-    Live { publishing: bool },
+    Live {
+        publishing: bool,
+    },
+    /// A retained message delivered at subscription: state only.
+    Retained {
+        publishing: bool,
+    },
     Replay,
 }
 
@@ -736,6 +765,28 @@ impl Router {
     // --- the live stream ---------------------------------------------------
 
     pub fn on_raw(&mut self, topic: &str, payload: &[u8], now: DateTime<Utc>) -> Vec<Message> {
+        self.raw_in(topic, payload, now, false)
+    }
+
+    /// A raw message the broker flagged as retained: what the topic held when
+    /// the subscription was made, not something that just happened. It updates
+    /// the published state and nothing else; see `ingest`.
+    pub fn on_raw_retained(
+        &mut self,
+        topic: &str,
+        payload: &[u8],
+        now: DateTime<Utc>,
+    ) -> Vec<Message> {
+        self.raw_in(topic, payload, now, true)
+    }
+
+    fn raw_in(
+        &mut self,
+        topic: &str,
+        payload: &[u8],
+        now: DateTime<Utc>,
+        retained: bool,
+    ) -> Vec<Message> {
         let Some(targets) = self.by_raw.get(topic).cloned() else {
             self.metrics.inc(Id::RawUnmapped);
             self.unmapped.note(Instant::now());
@@ -750,8 +801,14 @@ impl Router {
                 return Vec::new();
             }
         };
-        let mode = Mode::Live {
-            publishing: self.publishing,
+        let mode = if retained {
+            Mode::Retained {
+                publishing: self.publishing,
+            }
+        } else {
+            Mode::Live {
+                publishing: self.publishing,
+            }
         };
         let mut out = Vec::new();
         for (mi, ai) in targets {
