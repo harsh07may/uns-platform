@@ -77,10 +77,14 @@ impl StaleState {
 /// Apply one health message from `gw`, returning the attributes whose quality
 /// changed and only those, in id order, so the caller republishes exactly them.
 ///
-/// An `offline` message sets the gateway-level flag and leaves per-source state
-/// alone (a last will carries none). An `online` message clears the gateway
-/// flag and updates every source it reports; a source it omits keeps its last
-/// known state.
+/// An `offline` message sets the gateway-level flag; an `online` message
+/// clears it. Either way, every source the message reports is recorded, so an
+/// `offline` message that carries source detail is not discarded.
+///
+/// A source the message omits keeps its last known state. An omitted source is
+/// one the gateway is no longer collecting (a deploy removed it), so marking
+/// its attributes good would publish a value nobody will ever update; stale is
+/// the honest answer, and it clears when the source is next reported connected.
 pub fn on_health(state: &mut StaleState, gw: &GatewayId, health: &Health) -> Vec<AttrId> {
     let before = state.stale_set(gw);
 
@@ -231,5 +235,37 @@ mod tests {
             vec![AttrId(1), AttrId(2)]
         );
         assert_eq!(st.quality(&model()[2]), Quality::Stale);
+    }
+
+    #[test]
+    fn an_omitted_source_keeps_its_last_state_rather_than_becoming_good() {
+        let mut st = StaleState::new(&model());
+        on_health(&mut st, &gw1(), &msg("online", &[("s1", false)]));
+        // The gateway no longer reports s1 at all. It is not collecting it any
+        // more, so its attributes must not be republished as good: nothing
+        // will ever update them.
+        let changed = on_health(&mut st, &gw1(), &msg("online", &[("s2", true)]));
+        assert!(changed.is_empty());
+        assert_eq!(st.quality(&model()[0]), Quality::Stale);
+    }
+
+    #[test]
+    fn an_offline_message_carrying_sources_records_them() {
+        let mut st = StaleState::new(&model());
+        on_health(&mut st, &gw1(), &msg("offline", &[("s1", false)]));
+        // Recovery that omits s1: it stays stale only if the offline message
+        // recorded it.
+        let changed = on_health(&mut st, &gw1(), &msg("online", &[]));
+        assert_eq!(changed, vec![AttrId(3)]);
+        assert_eq!(st.quality(&model()[0]), Quality::Stale);
+    }
+
+    #[test]
+    fn the_same_source_id_on_two_gateways_is_tracked_separately() {
+        let mut st = StaleState::new(&model());
+        // gw1 and gw2 both have a source "s1"; only gw1's is dead.
+        let changed = on_health(&mut st, &gw1(), &msg("online", &[("s1", false)]));
+        assert!(!changed.contains(&AttrId(4)));
+        assert_eq!(st.quality(&model()[3]), Quality::Good);
     }
 }
