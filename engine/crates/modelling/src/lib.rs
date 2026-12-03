@@ -2,6 +2,7 @@
 
 pub mod kpi;
 pub mod model;
+pub mod publish;
 pub mod rule;
 pub mod schema;
 pub mod stale;

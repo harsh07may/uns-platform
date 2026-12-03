@@ -30,7 +30,7 @@ struct StateTrack {
 
 /// A finished KPI. `ts` is the end of its window, never the event that
 /// happened to close it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KpiValue {
     pub value: Value,
     pub unit: Option<String>,
