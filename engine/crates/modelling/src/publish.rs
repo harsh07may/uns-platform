@@ -176,7 +176,19 @@ pub fn kpi_message(
 
 /// An event, not retained and never dropped: two at one event time are
 /// told apart by `seq`.
-pub fn event_message(p: &mut Publisher, root: &str, e: &Emission, model: &str) -> Message {
+///
+/// `source` is the raw topic the event came from. An event has exactly one --
+/// one rule over one attribute -- so lineage names it rather than the event's
+/// own topic. An `Emission` does not carry it (a rule does not know its
+/// attribute's topic), so the caller, which has the attribute at hand, passes
+/// it.
+pub fn event_message(
+    p: &mut Publisher,
+    root: &str,
+    e: &Emission,
+    source: &str,
+    model: &str,
+) -> Message {
     let topic = format!("{}/events/{}", root.trim_end_matches('/'), e.event);
     build(
         p,
@@ -186,7 +198,7 @@ pub fn event_message(p: &mut Publisher, root: &str, e: &Emission, model: &str) -
             value: &Value::Int(e.delta),
             quality: e.quality,
             ts: e.ts,
-            source: &topic,
+            source,
             model,
             unit: None,
         },
@@ -272,6 +284,8 @@ mod tests {
             quality: Quality::Good,
         }
     }
+
+    const RAW: &str = "raw/gw1/plc1/ns=2;s=Done";
 
     fn json(m: &Message) -> serde_json::Value {
         serde_json::from_slice(&m.payload).unwrap()
@@ -428,10 +442,12 @@ mod tests {
     #[test]
     fn an_event_is_never_dropped_for_being_old() {
         let mut p = Publisher::default();
-        let a = event_message(&mut p, "plant/line1/cell1", &emission(t(10)), "m1");
-        let b = event_message(&mut p, "plant/line1/cell1", &emission(t(5)), "m1");
-        let c = event_message(&mut p, "plant/line1/cell1", &emission(t(5)), "m1");
+        let a = event_message(&mut p, "plant/line1/cell1", &emission(t(10)), RAW, "m1");
+        let b = event_message(&mut p, "plant/line1/cell1", &emission(t(5)), RAW, "m1");
+        let c = event_message(&mut p, "plant/line1/cell1", &emission(t(5)), RAW, "m1");
         assert_eq!(a.topic, "plant/line1/cell1/events/done");
+        // Lineage is the raw topic, not the event's own.
+        assert_eq!(json(&a)["source"], RAW);
         assert!(!a.retain && !b.retain);
         assert_eq!(json(&b)["ts"], json(&c)["ts"]);
         assert_ne!(json(&b)["seq"], json(&c)["seq"]);
@@ -482,7 +498,7 @@ mod tests {
         let mut k = kv(5, 1);
         k.unit = None;
         msgs.push(kpi_message(&mut p, &nu, &k, &win(3, 0), "m1").unwrap());
-        msgs.push(event_message(&mut p, "r", &emission(t(0)), "m1"));
+        msgs.push(event_message(&mut p, "r", &emission(t(0)), RAW, "m1"));
         for m in &msgs {
             let j = json(m);
             assert!(v.is_valid(&j), "{j}");

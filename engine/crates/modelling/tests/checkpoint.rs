@@ -88,12 +88,18 @@ fn accum_with(parts: i64) -> WindowAccum {
     acc
 }
 
+/// One window's accumulators, one per KPI: a window holds a running state for
+/// every KPI of its model, so the checkpoint keys them by KPI as well.
+fn accums(parts: i64) -> HashMap<KpiId, WindowAccum> {
+    HashMap::from([(KpiId(1), accum_with(parts))])
+}
+
 fn checkpoint(saved_at: DateTime<Utc>) -> Checkpoint {
     let mut wm = Watermark::default();
     wm.per_source.insert(SourceId("plc1".into()), t(500));
     let mut windows = HashMap::new();
-    windows.insert(win(2, 0), accum_with(7));
-    windows.insert(win(2, 1), accum_with(3));
+    windows.insert(win(2, 0), accums(7));
+    windows.insert(win(2, 1), accums(3));
     let mut rules = HashMap::new();
     rules.insert(
         RuleId(4),
@@ -122,7 +128,7 @@ async fn a_checkpoint_round_trips() {
     // Whole-value equality covers watermark, windows, rules and all four
     // publisher maps, and the part count the operator would otherwise lose.
     assert_eq!(back, cp);
-    assert_eq!(back.windows[&win(2, 0)], accum_with(7));
+    assert_eq!(back.windows[&win(2, 0)][&KpiId(1)], accum_with(7));
 }
 
 #[tokio::test]
@@ -174,7 +180,7 @@ async fn saving_twice_in_the_same_instant_keeps_the_second() {
     cleanup(&client, &m).await;
     let first = checkpoint(t(600));
     let mut second = checkpoint(t(600));
-    second.windows.insert(win(2, 0), accum_with(9));
+    second.windows.insert(win(2, 0), accums(9));
     save(&client, &m, &first).await.unwrap();
     save(&client, &m, &second).await.unwrap();
     let got = restore(&client, &m).await.unwrap().unwrap();

@@ -27,7 +27,7 @@ use thiserror::Error;
 use tokio_postgres::Client;
 
 use crate::kpi::WindowAccum;
-use crate::model::{RuleId, Value};
+use crate::model::{KpiId, RuleId, Value};
 use crate::publish::Publisher;
 use crate::rule::RuleState;
 use crate::window::{Watermark, WindowKey};
@@ -44,7 +44,7 @@ pub enum CheckpointError {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checkpoint {
     pub watermark: Watermark,
-    pub windows: HashMap<WindowKey, WindowAccum>,
+    pub windows: HashMap<WindowKey, HashMap<KpiId, WindowAccum>>,
     pub rules: HashMap<RuleId, RuleState>,
     pub seq: HashMap<String, i64>,
     pub last_ts: HashMap<String, DateTime<Utc>>,
@@ -57,7 +57,7 @@ impl Checkpoint {
     /// Snapshots the engine state, taking the publisher's four maps whole.
     pub fn capture(
         watermark: Watermark,
-        windows: HashMap<WindowKey, WindowAccum>,
+        windows: HashMap<WindowKey, HashMap<KpiId, WindowAccum>>,
         rules: HashMap<RuleId, RuleState>,
         p: &Publisher,
         saved_at: DateTime<Utc>,
@@ -90,7 +90,7 @@ impl Checkpoint {
 #[derive(Serialize, Deserialize)]
 struct Stored {
     watermark: Watermark,
-    windows: Vec<(WindowKey, WindowAccum)>,
+    windows: Vec<(WindowKey, HashMap<KpiId, WindowAccum>)>,
     rules: HashMap<RuleId, RuleState>,
     seq: HashMap<String, i64>,
     last_ts: HashMap<String, DateTime<Utc>>,
