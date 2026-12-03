@@ -4,6 +4,7 @@ pub mod checkpoint;
 pub mod kpi;
 pub mod model;
 pub mod publish;
+pub mod replay;
 pub mod rule;
 pub mod schema;
 pub mod stale;
