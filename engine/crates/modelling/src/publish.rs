@@ -365,6 +365,24 @@ mod tests {
     }
 
     #[test]
+    fn a_kpi_value_without_a_unit_falls_back_to_the_models() {
+        let mut p = Publisher::default();
+        let mut k = kv(5, 1);
+        k.unit = None;
+        let m = kpi_message(&mut p, &kpi(), &k, &win(2, 0), "m1").unwrap();
+        assert_eq!(json(&m)["unit"], "pcs");
+    }
+
+    #[test]
+    fn a_kpi_values_own_unit_wins_over_the_models() {
+        let mut p = Publisher::default();
+        let mut k = kv(5, 1);
+        k.unit = Some("per_h".into());
+        let m = kpi_message(&mut p, &kpi(), &k, &win(2, 0), "m1").unwrap();
+        assert_eq!(json(&m)["unit"], "per_h");
+    }
+
+    #[test]
     fn an_event_is_never_dropped_for_being_old() {
         let mut p = Publisher::default();
         let a = event_message(&mut p, "plant/line1/cell1", &emission(t(10)), "m1");
