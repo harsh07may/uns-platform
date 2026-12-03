@@ -618,3 +618,34 @@ operator rather than left implied.
 git add e2e engine .github Makefile
 git commit -m "test(modelling): the anti-goal test, three drills and the throughput gate"
 ```
+
+---
+
+## Follow-ups raised during execution
+
+Recorded here so they reach the tasks that own them rather than living only in
+the ledger.
+
+- **Per-model sealing fallback (from Task 5's review).** The requirement is met
+  at the function interface — `sealable` takes a `fallback` — but nothing in
+  the model configuration can set it, because the schema uses
+  `deny_unknown_fields`. Real per-model configuration needs a column on
+  `models` and a field in the fixture schema. **Task 11** wires models to
+  `sealable` and is the natural place to carry it. Until then every model gets
+  the 60-second default.
+- **Cap `ShiftCalendar.starts.len()` (from Task 5's review).**
+  `WindowKey.seq_in_day` is a `u8`, so more than 256 shift starts on one date
+  would collide window keys. Task 5 adds a local guard at the cast; the cap
+  belongs in `model::validate`, alongside the other model checks.
+- **`draining` has no staleness bound (from Task 5's review).** A gateway that
+  reports a non-zero `buffer_depth` and then dies blocks every window seal
+  forever, with no fallback — a silent no-KPI failure. **Task 11** owns the
+  wiring and must decide how long a stale depth reading keeps blocking.
+- **`sealable` has no gateway-to-source mapping (from Task 5's review).** It
+  treats any draining gateway as blocking, which is correct only if the caller
+  feeds `note_buffer_depth` for this model's gateways alone. **Task 11** must
+  ensure that, or the mapping moves into `window.rs`.
+- **`buffer_depth` publishes every 10 s (from Task 5's review).** Whether the
+  last in-flight replay messages can arrive after the depth reads zero is
+  unverified. If they can, an hour-old window seals on the fallback
+  immediately. **Task 12's** late-data drill should settle it.

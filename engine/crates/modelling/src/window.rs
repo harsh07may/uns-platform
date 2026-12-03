@@ -287,12 +287,26 @@ struct Start {
 }
 
 fn key_of(start: &Start, date: NaiveDate, seq: usize) -> WindowKey {
+    // A local date holding 256 shift starts would need one every five
+    // minutes, and `seq_in_day` is a `u8`. Truncating it would be the worst
+    // of the three outcomes, because two windows would silently collide on
+    // one key; so this fails loudly where a test can see it and saturates
+    // rather than wrapping in a release build. The cap itself belongs in
+    // `model::validate`, which is where a calendar is rejected.
+    let seq_in_day = match u8::try_from(seq) {
+        Ok(seq_in_day) => seq_in_day,
+        Err(_) => {
+            debug_assert!(
+                false,
+                "{date} has more shift starts than a window key can number"
+            );
+            u8::MAX
+        }
+    };
     WindowKey {
         shift: shift_name(start.local),
         local_date: date,
-        // A local date cannot hold more shift starts than a `u8` counts: a
-        // calendar with 256 of them would need one every five minutes.
-        seq_in_day: seq as u8,
+        seq_in_day,
     }
 }
 
@@ -631,6 +645,36 @@ mod tests {
     }
 
     #[test]
+    fn an_event_time_exactly_at_wall_clock_is_not_in_the_future() {
+        let now = utc(2026, 6, 15, 12, 0);
+        let mut w = Watermark::default();
+
+        // A gateway whose clock agrees with ours to the millisecond. The
+        // counter is the clock-skew alert, so a sample on the tick must not
+        // raise it.
+        advance(&mut w, &src("on_the_tick"), now, now);
+        assert_eq!(w.per_source[&src("on_the_tick")], now);
+        assert_eq!(
+            w.future_timestamps_total, 0,
+            "an event time equal to wall clock is not ahead of it"
+        );
+
+        // A millisecond past it is ahead of it.
+        advance(
+            &mut w,
+            &src("on_the_tick"),
+            now + Duration::milliseconds(1),
+            now,
+        );
+        assert_eq!(w.future_timestamps_total, 1);
+        assert_eq!(
+            w.per_source[&src("on_the_tick")],
+            now,
+            "and is clamped back"
+        );
+    }
+
+    #[test]
     fn a_replayed_older_timestamp_does_not_rewind_a_source() {
         let now = utc(2026, 6, 15, 12, 0);
         let mut w = Watermark::default();
@@ -688,6 +732,52 @@ mod tests {
         assert!(
             !w.disconnected.contains(&src("unchanging")),
             "the idle path must not be the health path in disguise"
+        );
+    }
+
+    #[test]
+    fn a_watermark_exactly_at_the_windows_end_seals_it() {
+        let (c, key, end) = quiet_day();
+        // Five seconds past the end, so the 60s wall-clock fallback cannot be
+        // what seals anything here.
+        let now = end + Duration::seconds(5);
+        let idle = Duration::seconds(60);
+        let mut w = Watermark::default();
+
+        advance(&mut w, &src("chatty"), end - Duration::milliseconds(1), now);
+        assert!(
+            !sealable(&w, &key, &c, now, idle, DEFAULT_FALLBACK),
+            "a millisecond of the window has not been accounted for yet"
+        );
+        advance(&mut w, &src("chatty"), end, now);
+        assert!(
+            sealable(&w, &key, &c, now, idle, DEFAULT_FALLBACK),
+            "a window is half-open, so event time at its end is past every \
+             instant inside it"
+        );
+    }
+
+    #[test]
+    fn a_source_quiet_for_exactly_the_idle_timeout_still_holds_on() {
+        let (c, key, end) = quiet_day();
+        let now = end + Duration::seconds(10);
+        let idle = Duration::seconds(60);
+        let mut w = Watermark::default();
+        advance(&mut w, &src("chatty"), end + Duration::seconds(1), now);
+        // Behind the window's end, and quiet for exactly the timeout.
+        advance(&mut w, &src("borderline"), now - idle, now);
+
+        assert!(
+            !sealable(&w, &key, &c, now, idle, DEFAULT_FALLBACK),
+            "quiet for exactly the timeout is not yet quiet for longer than it"
+        );
+        // One millisecond more silence, and nothing else changed: the same
+        // watermarks, the same timeout, still connected, still well inside the
+        // wall-clock fallback.
+        let later = now + Duration::milliseconds(1);
+        assert!(
+            sealable(&w, &key, &c, later, idle, DEFAULT_FALLBACK),
+            "a millisecond past the timeout it stops holding its window open"
         );
     }
 
