@@ -248,29 +248,46 @@ async fn replay_reads_a_boolean_attribute_from_num_being_nonzero() {
 
 #[tokio::test]
 #[ignore = "needs the compose database"]
-async fn replay_is_chunked_and_does_not_hold_the_whole_range_in_memory() {
+async fn replay_pages_in_order_and_loses_nothing_across_batch_sizes_and_cross_topic_ties() {
     let client = connect().await;
     let p = prefix("chunk");
     cleanup(&client, &p).await;
     let a = format!("{p}/a");
-    // Many rows sharing one timestamp, so a chunk boundary falls inside a tie.
+    let b = format!("{p}/b");
+    // Rows sharing one timestamp, within a topic and across topics (a gateway
+    // can stamp a whole poll cycle alike), so a page boundary falls inside a
+    // tie. The same seqs on both topics mean the cursor needs topic_id to tell
+    // the rows apart.
     for seq in 0..4 {
         put(&client, &a, at(5), Some(seq as f64), None, None, 0, seq).await;
+        put(
+            &client,
+            &b,
+            at(5),
+            Some(10.0 + seq as f64),
+            None,
+            None,
+            0,
+            seq,
+        )
+        .await;
     }
     for i in 6..13 {
         put(&client, &a, at(i), Some(i as f64), None, None, 0, i).await;
     }
-    let (all, _) = collect(&client, at(0), std::slice::from_ref(&a), 1000).await;
-    assert_eq!(all.len(), 11);
+    let topics = [a.clone(), b.clone()];
+    let (all, _) = collect(&client, at(0), &topics, 1000).await;
+    assert_eq!(all.len(), 15);
+    assert!(all.windows(2).all(|w| w[0].time <= w[1].time));
 
-    // Batch of 3 means at most 3 rows are fetched at a time, and the result
-    // must be identical: nothing lost or repeated at a boundary, even inside
-    // the run of rows with equal time.
-    let (chunked, last) = collect(&client, at(0), std::slice::from_ref(&a), 3).await;
-    assert_eq!(chunked, all);
-    assert_eq!(last, at(12));
-    let (single, _) = collect(&client, at(0), &[a], 1).await;
-    assert_eq!(single, all);
+    // Paging at other batch sizes must give the identical sequence: nothing
+    // lost or repeated at a boundary. (This does not show that `batch` bounds
+    // memory; that is by construction, via LIMIT.)
+    for batch in [3, 1, 4, 15, 16] {
+        let (paged, last) = collect(&client, at(0), &topics, batch).await;
+        assert_eq!(paged, all, "batch {batch}");
+        assert_eq!(last, at(12));
+    }
     cleanup(&client, &p).await;
 }
 
@@ -278,7 +295,10 @@ async fn replay_is_chunked_and_does_not_hold_the_whole_range_in_memory() {
 
 #[test]
 fn an_integral_attribute_takes_num_i64_exactly_at_i64_max() {
-    // num is the rounded double (2^63); reading it would give i64::MAX + 1.
+    // Pins that the largest i64 survives as itself. It does NOT guard against
+    // reading `num`: the f64 -> i64 cast saturates to i64::MAX, so a `num` read
+    // passes this. `an_integral_attribute_keeps_a_value_a_double_cannot_hold`
+    // is the test that catches that; do not delete it as redundant.
     let r = row(Some(9.223372036854776e18), Some(i64::MAX), None, 0);
     assert_eq!(
         row_to_sample(&r, &attr(AttrKind::Integer)).value,
@@ -370,9 +390,4 @@ fn an_unknown_quality_code_is_treated_as_bad() {
         row_to_sample(&r, &attr(AttrKind::Real)).quality,
         Quality::Bad
     );
-}
-
-#[allow(dead_code)]
-fn _epoch() -> DateTime<Utc> {
-    Utc.timestamp_opt(0, 0).unwrap()
 }
