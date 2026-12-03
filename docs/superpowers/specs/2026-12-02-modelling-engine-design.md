@@ -314,6 +314,32 @@ so a consumer can see that a value was revised rather than wondering why it
 moved. A frozen past would have been defensible too, but it would make an
 outage look like a gap in production rather than production that arrived late.
 
+### 4b. Closing a window and sealing it are different events
+
+Correction, found when Task 11 tried to implement decisions 4 and 5 together:
+this document contradicted itself, and the contradiction was mine. Decision 4
+says late data is folded into its window and the KPIs republished. The
+watermark section says a sealed window counts and drops a late message. Both
+cannot hold.
+
+They reconcile by separating two events this document ran together:
+
+- **Close** happens at the 60-second quiet fallback, or when the watermark
+  passes the window end. The window is computed and published. That is all
+  decision 5's fallback is for.
+- **Seal** happens at a **lateness horizon**, a separate and much longer
+  duration that must exceed the longest outage worth recovering from. Until
+  then the accumulator is retained and late data **reopens** the window:
+  refold, recompute, republish with a higher `seq` so the revision is visible.
+- Only at the horizon is the accumulator discarded and later data
+  counted-and-dropped. Bounding memory is the horizon's only job.
+
+The default horizon is 26 hours — a shift plus margin, and comfortably above
+the one-hour outage drill the platform already runs. Without this separation,
+an hour-long gateway outage would close its windows on the 60-second fallback
+and then drop the whole replayed hour, which fails decision 4 outright on the
+most common outage there is.
+
 ### 5. A quiet line closes its windows after 60 seconds
 
 Configurable per model. This is the wall-clock fallback for when there is no
