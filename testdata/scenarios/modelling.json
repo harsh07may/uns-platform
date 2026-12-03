@@ -1,0 +1,13 @@
+{
+  "tags": [
+    {
+      "node_id": "ns=2;s=Drill.Running",
+      "type": "Boolean",
+      "script": [
+        { "at_ms": 0, "value": false },
+        { "at_ms": 1000, "value": true }
+      ],
+      "repeat_ms": 2000
+    }
+  ]
+}

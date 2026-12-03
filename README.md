@@ -15,12 +15,14 @@ KPIs, the control API and the web UI are later plans.
 | `schemas/` | The message contracts. Edited by hand; everything else is generated from them. |
 | `gateway/` | Go. Reads OPC UA, buffers to disk, publishes to MQTT. |
 | `engine/crates/historian/` | Rust. Subscribes to the tree, writes to TimescaleDB. |
+| `engine/crates/modelling/` | Rust. The modelling engine: raw tags in, the ISA-95 tree of states, events and KPIs out. |
 | `engine/crates/opcua-testserver/` | Rust. A scripted OPC UA server, so a drill reproduces. |
 | `e2e/` | The drills. A separate Go module, behind the `e2e` build tag. |
 | `deploy/` | Compose stack, broker config, database schema, certificates. |
 | `docs/decisions/` | ADRs. Read these before changing what they decide. |
 | `docs/plan-1-rulings.md` | Every smaller judgement call, with what it costs if it is wrong. |
 | `testdata/scenarios/` | What the test server plays. |
+| `testdata/models/` | The two seeded models, and a README on their conventions. |
 
 ## Getting the stack up
 
@@ -54,7 +56,10 @@ make e2e
 The drills, against a running stack: broker outage, network cut, historian
 outage, SIGKILL of the gateway, backlog catch-up, two minutes of sustained
 1,000 changes/s, and the pipeline and stack checks. About twenty minutes.
-Narrow it with `make e2e RUN=TestBrokerOutageLosesNothing`.
+Narrow it with `make e2e RUN=TestBrokerOutageLosesNothing`. The five tests of
+the modelling engine are selected together by `make e2e RUN=Modelling`: they
+share that prefix on purpose, because a name outside the regex would silently
+not run.
 
 ```bash
 make test-integration
@@ -76,6 +81,102 @@ E2E_OUTAGE=3600s go test -C e2e -tags e2e -count=1 -v -timeout 108m -run TestBro
 
 Last measured: 3,613,156 messages buffered and recovered, sequence numbers
 30,881 to 3,644,036 contiguous, no duplicates.
+
+## The modelling engine
+
+`engine/crates/modelling` subscribes to `raw/#` and to every gateway's
+`_meta/<gw>/health` and `_meta/<gw>/metrics`, and publishes the modelled tree:
+
+| Topic | What | Retained |
+| --- | --- | --- |
+| `<root>/…/state/<attribute>` | A raw tag, transformed, with its unit | yes |
+| `<root>/events/<event>` | One thing that happened: an edge, a crossing, a counter step | no |
+| `<root>/…/kpi/<kpi>` | A KPI for a shift, stamped with the shift's end | the newest shift's |
+
+It subscribes in parallel with the historian, not behind it, so a slow database
+cannot stall the tree; the historian stores the tree beside the raw data.
+Everything it publishes carries `source` (the raw topic it came from), `model`
+(the model revision) and a per-topic `seq`.
+
+**Environment contract.** It is configured by flags and one environment
+variable, and holds no tag names: what to model is in the database.
+
+| Flag / variable | Default | Meaning |
+| --- | --- | --- |
+| `DATABASE_URL` | required | The Timescale database. It creates and writes only its own tables (`models`, `model_*`, `engine_checkpoints`) and reads `samples` for its start-up replay. |
+| `--mqtt-host`, `--mqtt-port` | `localhost`, `8883` | The broker. |
+| `--ca`, `--cert`, `--key` | required | Client certificate. Its common name must be `modelling`: the broker's ACL is applied to it. |
+| `--metrics-addr` | `:9104` | `GET /metrics` and `GET /healthz`. |
+| `--seed-dir` | unset | Seed every `*.json` model in this directory at boot. |
+| `--checkpoint-secs` | 10 | How often state is saved. It is also saved on shutdown. |
+| `--replay-batch` | 5000 | Rows per query during the start-up replay. |
+
+Port **9104**. `/healthz` answers 503 until a model has loaded, while a
+checkpoint cannot be saved, and if the processing task has stopped beating; it
+answers 200 through a replay, however long.
+
+**The two seeded models.** `testdata/models/` holds `rig.json` (an assembly
+rig: counters and edges, feeding counts, ratios, rates, a cycle time and OEE)
+and `water-treatment.json` (two tanks, a pump, a valve and a pH reading:
+thresholds and times in state). They are deliberately unlike each other, and
+both run on the one binary with only configuration differing; that is what
+`make e2e RUN=TestModellingRunsBothModelsOnOneBinary` checks. `rig.json` is
+placeholder naming until the partner's tag list arrives; renaming a tag is a
+configuration change. No source file may use the rig's vocabulary, and
+`engine/crates/modelling/tests/no_rig_vocabulary.rs` fails if one does.
+
+**Seeding another model.** Write a file like those two (the conventions are in
+`testdata/models/README.md`; unknown fields are rejected, so a misspelling
+fails the seed and is not ignored), then either put it in the seed directory
+and restart the service, which seeds every file at each boot and replaces a
+revision it has seen before, or write the `models` tables directly, which is
+what the control API will do. Two things are easy to miss:
+
+- **The broker's ACL needs a line for the model's `root`.** Mosquitto's ACL has
+  grants and no denials, so the engine is granted `demo/#` and nothing broader.
+  A model rooted elsewhere is silent: its publishes are refused. Add
+  `topic write <root>/#` for `user modelling` in `deploy/mosquitto/acl`.
+- **The engine reads models at boot.** Restart it after changing the tables.
+
+**How far back history reaches.** `samples` is compressed after 7 days and
+dropped after 90. Re-running a corrected model over past data therefore reaches
+**90 days back and no further**: older raw data no longer exists, the windows it
+would have filled stay as they were published, and reading chunks older than 7
+days means decompressing them. The replay path that would do the re-run exists,
+and every restart exercises it. **What does not exist yet is the way to ask for
+one.** The engine replays only from a checkpoint's per-source watermark, so a
+model with no checkpoint (a fresh seed, or one whose checkpoint was deleted)
+starts at the live stream and reads no history at all. Until a re-run is built,
+a corrected model changes what is published from now on, and the past stays as
+it was; the control API plan is where the missing entry point belongs. A window
+is also only revisable for a **26-hour lateness horizon**: data arriving for a
+shift more than 26 hours after it ended is counted (`late_dropped_total`) and
+not folded in. The start-up replay is not subject to the horizon.
+
+**Behaviours worth knowing before they surprise someone.**
+
+- A KPI is published when its shift *closes*, not while it runs, so a dashboard
+  shows the last closed shift. A shift closes when every source feeding it has
+  passed its end, or 60 s after its end when nothing is feeding it
+  (`sealing_fallback_s`, per model).
+- Late data reopens a closed shift and the KPI is published again with a higher
+  `seq`, so a revision is visible. A revision of a shift older than the newest
+  published one is **not retained**: it reaches subscribers and the historian,
+  and does not overwrite the retained current value.
+- A gateway that is draining its buffer holds its models' shifts open. The
+  signal is `buffer_depth` on `_meta/<gw>/metrics`, every 10 s; for 30 s after
+  the engine (re)connects, and whenever a depth stops being refreshed, it is
+  assumed to be draining until the gateway has spoken.
+- A gateway going offline, by its own message or its last will, republishes
+  every attribute it feeds with `quality: stale` and its original event time.
+- A reading older than the newest the same attribute has produced is not passed
+  through a rule, because a rule's last value has moved on. Counts come from
+  edges and counter steps seen in order.
+- An unsigned 64-bit counter above `i64::MAX` is counted as unrepresentable
+  (`unrepresentable_values_total`), not silently wrong. See ADR 0001.
+- The start-up replay's watermark is exclusive and in event time: a row stored
+  with an event time older than the checkpoint's is never read, and a checkpoint
+  falling between two topics stamped with the same instant loses the later one.
 
 ## Topics
 

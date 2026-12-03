@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eclipse/paho.golang/autopaho"
 	"github.com/eclipse/paho.golang/packets"
 	"github.com/eclipse/paho.golang/paho"
 	"github.com/jackc/pgx/v5"
@@ -768,4 +770,396 @@ func outageDuration(t *testing.T, def time.Duration) time.Duration {
 // publishes with and the drills would stop checking anything.
 func encodeNodeID(nodeID string) string {
 	return topic.EncodeNodeID(nodeID)
+}
+
+// --- the modelling engine ---------------------------------------------------
+
+const modellingMetricsURL = "http://localhost:9104/metrics"
+const modellingHealthURL = "http://localhost:9104/healthz"
+
+// modellingMetric reads one figure from the engine's /metrics endpoint,
+// reporting false while it is unreachable.
+func modellingMetric(t *testing.T, name string) (float64, bool) {
+	t.Helper()
+	body, ok := httpGet(t, modellingMetricsURL)
+	if !ok {
+		return 0, false
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if !strings.HasPrefix(line, name+" ") {
+			continue
+		}
+		v, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimPrefix(line, name+" ")), 64)
+		if err != nil {
+			return 0, false
+		}
+		return v, true
+	}
+	return 0, false
+}
+
+// mustModellingMetric is for figures that exist whenever the engine is up.
+func mustModellingMetric(t *testing.T, name string) float64 {
+	t.Helper()
+	v, ok := modellingMetric(t, name)
+	if !ok {
+		t.Fatalf("could not read %s from the engine's /metrics", name)
+	}
+	return v
+}
+
+// waitModellingReady waits for the engine's /healthz to answer 200, which it
+// does only once a model has loaded, and through a replay.
+func waitModellingReady(t *testing.T, timeout time.Duration) {
+	t.Helper()
+	waitFor(t, timeout, "the modelling engine to report healthy", func() bool {
+		_, ok := httpGet(t, modellingHealthURL)
+		return ok
+	})
+}
+
+// restartModelling restarts the engine, which re-reads the models table: that
+// is the only way a model seeded by a test is loaded.
+func restartModelling(t *testing.T) {
+	t.Helper()
+	compose(t, "restart", "modelling")
+	waitModellingReady(t, 2*time.Minute)
+}
+
+// withModellingStopped runs fn while the engine is not running, then starts
+// it. State that is to be cleared has to be cleared this way. The engine writes
+// a final checkpoint as it shuts down, so a row deleted while it is still
+// running is written straight back, and a drill that thought it was starting
+// clean restored the last run's rule state instead: its events never fired,
+// because every rule believed it had already seen the value.
+func withModellingStopped(t *testing.T, fn func()) {
+	t.Helper()
+	compose(t, "stop", "modelling")
+	fn()
+	compose(t, "start", "modelling")
+	waitModellingReady(t, 2*time.Minute)
+}
+
+// --- models seeded by a test ------------------------------------------------
+
+// attrSpec, ruleSpec and kpiSpec carry the JSON columns exactly as the engine
+// stores them, so a test model is written in the same vocabulary as a fixture.
+type attrSpec struct {
+	ID        int
+	Path      string
+	RawTopic  string
+	Gateway   string
+	Source    string
+	Kind      string
+	Transform string // JSON; empty means {"kind":"none"}
+	Unit      string
+}
+
+type ruleSpec struct {
+	ID    int
+	Attr  int
+	Kind  string // JSON
+	Event string
+}
+
+type kpiSpec struct {
+	ID     int
+	Path   string
+	Kind   string
+	Inputs string // JSON
+	Unit   string
+}
+
+type modelSpec struct {
+	Revision string
+	Root     string
+	TZ       string
+	Starts   []string // local times, "15:04:05"; empty is the default 24 h shift
+	Attrs    []attrSpec
+	Rules    []ruleSpec
+	KPIs     []kpiSpec
+}
+
+// seedModel writes a model into the engine's tables, in one transaction as the
+// engine's own seeding does, and removes it again when the test ends.
+//
+// The engine reads models at boot, so the caller restarts it. The cleanup
+// removes the model and its checkpoint and restarts the engine again, so a
+// drill's model neither keeps running nor leaves state a later run would
+// restore.
+func seedModel(t *testing.T, m modelSpec) {
+	t.Helper()
+	conn := connectDB(t)
+	ctx := context.Background()
+
+	if err := dropModelRows(ctx, conn, m.Revision); err != nil {
+		t.Fatalf("clear any earlier %s: %v", m.Revision, err)
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin seeding %s: %v", m.Revision, err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	steps := []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO models (revision, root) VALUES ($1, $2)`, []any{m.Revision, m.Root}},
+		{`INSERT INTO model_shifts (model_revision, tz, starts) VALUES ($1, $2, $3::time[])`,
+			[]any{m.Revision, m.TZ, append([]string{}, m.Starts...)}},
+	}
+	for _, a := range m.Attrs {
+		transform := a.Transform
+		if transform == "" {
+			transform = `{"kind":"none"}`
+		}
+		var unit any
+		if a.Unit != "" {
+			unit = a.Unit
+		}
+		steps = append(steps, struct {
+			sql  string
+			args []any
+		}{`INSERT INTO model_attributes
+			(model_revision, id, path, raw_topic, gateway, source, kind, transform, unit)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)`,
+			[]any{m.Revision, a.ID, a.Path, a.RawTopic, a.Gateway, a.Source, a.Kind, transform, unit}})
+	}
+	for _, r := range m.Rules {
+		steps = append(steps, struct {
+			sql  string
+			args []any
+		}{`INSERT INTO model_rules (model_revision, id, attr, kind, event)
+			VALUES ($1,$2,$3,$4::jsonb,$5)`,
+			[]any{m.Revision, r.ID, r.Attr, r.Kind, r.Event}})
+	}
+	for _, k := range m.KPIs {
+		var unit any
+		if k.Unit != "" {
+			unit = k.Unit
+		}
+		steps = append(steps, struct {
+			sql  string
+			args []any
+		}{`INSERT INTO model_kpis (model_revision, id, path, kind, inputs, unit)
+			VALUES ($1,$2,$3,$4,$5::jsonb,$6)`,
+			[]any{m.Revision, k.ID, k.Path, k.Kind, k.Inputs, unit}})
+	}
+	for _, s := range steps {
+		if _, err := tx.Exec(ctx, s.sql, s.args...); err != nil {
+			t.Fatalf("seed %s: %v\n%s", m.Revision, err, s.sql)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit %s: %v", m.Revision, err)
+	}
+
+	t.Cleanup(func() {
+		withModellingStopped(t, func() {
+			conn := connectDB(t)
+			if err := dropModelRows(context.Background(), conn, m.Revision); err != nil {
+				t.Errorf("remove %s: %v", m.Revision, err)
+			}
+		})
+	})
+}
+
+func dropModelRows(ctx context.Context, conn *pgx.Conn, revision string) error {
+	// Children cascade from models. The checkpoint is keyed by revision and
+	// has no foreign key.
+	if _, err := conn.Exec(ctx, `DELETE FROM models WHERE revision = $1`, revision); err != nil {
+		return err
+	}
+	_, err := conn.Exec(ctx, `DELETE FROM engine_checkpoints WHERE model = $1`, revision)
+	return err
+}
+
+// wipeStored deletes stored rows whose topic matches any LIKE pattern. A drill
+// that computes an oracle from `samples` needs the table to hold only its own
+// rows, and the engine replays whatever it finds there at boot.
+func wipeStored(t *testing.T, patterns ...string) {
+	t.Helper()
+	conn := connectDB(t)
+	_, err := conn.Exec(context.Background(), `
+		DELETE FROM samples s USING topics t
+		WHERE t.id = s.topic_id AND t.topic LIKE ANY($1)`, patterns)
+	if err != nil {
+		t.Fatalf("clear stored rows %v: %v", patterns, err)
+	}
+}
+
+// wipeCheckpoints removes saved engine state for revisions, so the next boot
+// starts clean and replays from `samples`.
+func wipeCheckpoints(t *testing.T, revisions ...string) {
+	t.Helper()
+	conn := connectDB(t)
+	if _, err := conn.Exec(context.Background(),
+		`DELETE FROM engine_checkpoints WHERE model = ANY($1)`, revisions); err != nil {
+		t.Fatalf("clear checkpoints %v: %v", revisions, err)
+	}
+}
+
+// clearRetained empties retained topics so a watcher is not handed a value an
+// earlier run left behind.
+func clearRetained(t *testing.T, topics []string) {
+	t.Helper()
+	c := connect(t, "tester", fmt.Sprintf("clearer-%d", time.Now().UnixNano()), true)
+	for _, topic := range topics {
+		if code := publishPayload(t, c, topic, nil, true); code >= 0x80 {
+			t.Fatalf("clearing retained %s: reason 0x%02x", topic, code)
+		}
+	}
+}
+
+// --- raw messages, written by a test ---------------------------------------
+
+// rawEnvelope is a gateway's raw message, as the schema defines it.
+func rawEnvelope(value any, typ string, ts time.Time, seq int) []byte {
+	b, err := json.Marshal(map[string]any{
+		"value":   value,
+		"type":    typ,
+		"quality": "good",
+		"ts":      ts.UTC().Format("2006-01-02T15:04:05.000Z"),
+		"gw_ts":   time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+		"seq":     seq,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// --- watching the tree ------------------------------------------------------
+
+// seenMessage is one message a tree watcher received. Retain is the flag the
+// publisher set: the watcher subscribes with Retain As Published, because a
+// broker otherwise clears the flag on every live delivery and a test could
+// not tell a retained publish from an unretained one.
+type seenMessage struct {
+	Topic   string
+	Payload []byte
+	Retain  bool
+	At      time.Time
+}
+
+type treeWatcher struct {
+	mu   sync.Mutex
+	msgs []seenMessage
+}
+
+func (w *treeWatcher) all() []seenMessage {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]seenMessage(nil), w.msgs...)
+}
+
+// unsEnvelope is the part of a UNS message a test reads.
+type unsEnvelope struct {
+	Value   json.RawMessage `json:"value"`
+	Quality string          `json:"quality"`
+	TS      time.Time       `json:"ts"`
+	Source  string          `json:"source"`
+	Model   string          `json:"model"`
+	Seq     int64           `json:"seq"`
+	Unit    string          `json:"unit"`
+}
+
+func (m seenMessage) env(t *testing.T) unsEnvelope {
+	t.Helper()
+	var e unsEnvelope
+	if err := json.Unmarshal(m.Payload, &e); err != nil {
+		t.Fatalf("%s is not a UNS envelope: %v (%s)", m.Topic, err, m.Payload)
+	}
+	return e
+}
+
+func (e unsEnvelope) number(t *testing.T) float64 {
+	t.Helper()
+	var f float64
+	if err := json.Unmarshal(e.Value, &f); err != nil {
+		t.Fatalf("value %s is not a number: %v", e.Value, err)
+	}
+	return f
+}
+
+// watchTree subscribes to filter and records everything, with the retain flag
+// the publisher used. It reconnects and resubscribes on its own, so it
+// survives a broker outage; what is published while it is disconnected it
+// cannot see, and the drills that stop the broker read `samples` for that.
+func watchTree(t *testing.T, filter, clientID string) *treeWatcher {
+	t.Helper()
+	w := &treeWatcher{}
+	u, err := url.Parse("mqtts://" + brokerAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsCfg, err := mqtt.TLSConfig(
+		filepath.Join(certsOut, "ca.crt"),
+		filepath.Join(certsOut, "tester.crt"),
+		filepath.Join(certsOut, "tester.key"))
+	if err != nil {
+		t.Fatalf("watcher TLS: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := autopaho.ClientConfig{
+		ServerUrls:                    []*url.URL{u},
+		TlsCfg:                        tlsCfg,
+		KeepAlive:                     20,
+		CleanStartOnInitialConnection: true,
+		SessionExpiryInterval:         60,
+		ConnectTimeout:                10 * time.Second,
+		OnConnectionUp: func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
+			sctx, scancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer scancel()
+			_, _ = cm.Subscribe(sctx, &paho.Subscribe{Subscriptions: []paho.SubscribeOptions{
+				{Topic: filter, QoS: 1, RetainAsPublished: true},
+			}})
+		},
+		ClientConfig: paho.ClientConfig{ClientID: clientID},
+	}
+	cfg.OnPublishReceived = []func(paho.PublishReceived) (bool, error){
+		func(pr paho.PublishReceived) (bool, error) {
+			w.mu.Lock()
+			w.msgs = append(w.msgs, seenMessage{
+				Topic:   pr.Packet.Topic,
+				Payload: append([]byte(nil), pr.Packet.Payload...),
+				Retain:  pr.Packet.Retain,
+				At:      time.Now(),
+			})
+			w.mu.Unlock()
+			return true, nil
+		},
+	}
+	cm, err := autopaho.NewConnection(ctx, cfg)
+	if err != nil {
+		t.Fatalf("watch %s: %v", filter, err)
+	}
+	waitCtx, waitCancel := context.WithTimeout(ctx, 30*time.Second)
+	defer waitCancel()
+	if err := cm.AwaitConnection(waitCtx); err != nil {
+		t.Fatalf("watch %s: no connection: %v", filter, err)
+	}
+	t.Cleanup(func() {
+		dctx, dcancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer dcancel()
+		_ = cm.Disconnect(dctx)
+	})
+	return w
+}
+
+// retainedNow reads what the broker holds, retained, under filter: a fresh
+// subscriber's first messages, which is what a dashboard opening now would see.
+func retainedNow(t *testing.T, filter string) map[string]seenMessage {
+	t.Helper()
+	w := watchTree(t, filter, fmt.Sprintf("retained-%d", time.Now().UnixNano()))
+	// Retained messages arrive straight after the subscription is acknowledged.
+	time.Sleep(2 * time.Second)
+	got := map[string]seenMessage{}
+	for _, m := range w.all() {
+		got[m.Topic] = m
+	}
+	return got
 }

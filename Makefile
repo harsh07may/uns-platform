@@ -9,7 +9,7 @@ CARGO_TYPIFY_VERSION := 0.4.3
 
 .PHONY: tools gen gen-go gen-rust test test-go test-rust fmt \
 	certs testserver-image gateway-image historian-image modelling-image stack-up stack-down \
-	e2e e2e-stack \
+	e2e e2e-stack e2e-modelling \
 	test-integration
 
 tools:
@@ -67,6 +67,9 @@ COMPOSE := docker compose -f deploy/docker-compose.yml
 # after the behaviour they drill, so select them by name, e.g.
 # `make e2e RUN=TestSchemaExists`; `make e2e-stack` runs the stack tests.
 RUN ?= .
+# Tests to leave out, by the same kind of regex (`go test -skip`). CI runs the
+# modelling tests as a job of their own, so the general job skips them.
+SKIP ?=
 
 certs:
 	deploy/certs/make-certs.sh
@@ -100,7 +103,13 @@ stack-down:
 # 40 minutes because RUN defaults to everything and the whole suite -- five
 # failure drills and two minutes of sustained load -- takes about twenty.
 e2e:
-	cd e2e && go test -tags e2e -count=1 -timeout 40m -run '$(RUN)' ./...
+	cd e2e && go test -tags e2e -count=1 -timeout 40m -run '$(RUN)' $(if $(SKIP),-skip '$(SKIP)') ./...
+
+# The modelling engine's five tests: the anti-goal, three drills and the
+# throughput gate. They share the Modelling prefix so this regex finds them
+# all, and a test named outside it would silently not run.
+e2e-modelling:
+	$(MAKE) e2e RUN=Modelling
 
 e2e-stack:
 	$(MAKE) e2e RUN='TestGatewayCertCanWriteRawOnly|TestTesterCannotConnectWithoutCert|TestRetainedSurvivesRestart|TestSchemaExists|TestSamplesStoresLargeIntegerExactly'
