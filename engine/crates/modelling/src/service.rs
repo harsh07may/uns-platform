@@ -1,0 +1,237 @@
+//! Boot, and the processing task.
+//!
+//! The binary is thin: it owns the sockets and the signal handlers, and this
+//! module owns the order things happen in and the loop that does the work.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use std::future::Future;
+
+use chrono::Utc;
+use rumqttc::v5::mqttbytes::v5::{Packet, Publish};
+use rumqttc::v5::Event;
+use thiserror::Error;
+use tokio::sync::mpsc::UnboundedSender;
+use tokio_postgres::Client;
+
+use crate::broker;
+
+use crate::checkpoint::{self, CheckpointError};
+use crate::metrics::{Id, Metrics};
+use crate::model::{validate, ModelError};
+use crate::replay::{self, ReplayError};
+use crate::router::{Config, Router};
+use crate::schema;
+
+/// What boot does, in the order it does it. The order is the design, and the
+/// test that pins it exists because getting it wrong is silent until a first
+/// start on a fresh install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BootStep {
+    /// Create the engine's tables. Before `Restore`, which does not create
+    /// its own: a fresh install that restored first would die with "relation
+    /// engine_checkpoints does not exist" instead of getting `None` and
+    /// starting clean.
+    EnsureSchema,
+    /// Seed any model files the operator named.
+    Seed,
+    LoadModels,
+    Restore,
+    /// Read `samples` back from each source's watermark, with publishing
+    /// suppressed and no sealing, so replayed data -- late by definition -- is
+    /// not dropped by a lateness horizon, and nothing already announced is
+    /// announced again.
+    Replay,
+    EnablePublishing,
+}
+
+pub const BOOT_SEQUENCE: &[BootStep] = &[
+    BootStep::EnsureSchema,
+    BootStep::Seed,
+    BootStep::LoadModels,
+    BootStep::Restore,
+    BootStep::Replay,
+    BootStep::EnablePublishing,
+];
+
+#[derive(Debug, Error)]
+pub enum BootError {
+    #[error("model: {0}")]
+    Model(#[from] ModelError),
+    #[error("checkpoint: {0}")]
+    Checkpoint(#[from] CheckpointError),
+    #[error("replay: {0}")]
+    Replay(#[from] ReplayError),
+}
+
+/// Runs `BOOT_SEQUENCE` and returns a router that is ready to join the live
+/// stream.
+pub async fn boot(
+    client: &Client,
+    seeds: &[PathBuf],
+    config: Config,
+    metrics: Arc<Metrics>,
+    replay_batch: usize,
+) -> Result<Router, BootError> {
+    schema::ensure_schema(client).await?;
+    checkpoint::ensure_schema(client).await?;
+
+    for path in seeds {
+        let revision = schema::seed_from_json(client, path).await?;
+        tracing::info!(revision, path = %path.display(), "seeded model");
+    }
+
+    // A stored model that fails validation is left out, not fatal: the control
+    // API will write these tables, and one bad row must not stop the others.
+    let mut models = Vec::new();
+    let mut rejected = 0;
+    for m in schema::load_models(client).await? {
+        match validate(&m) {
+            Ok(()) => models.push(m),
+            Err(problems) => {
+                rejected += 1;
+                tracing::error!(revision = %m.revision, problems = ?problems,
+                    "stored model is not valid and will not run");
+            }
+        }
+    }
+    metrics.set(Id::ModelsRejected, rejected);
+
+    let mut restored = HashMap::new();
+    for m in &models {
+        if let Some(cp) = checkpoint::restore(client, &m.revision).await? {
+            tracing::info!(revision = %m.revision, saved_at = %cp.saved_at, "restored checkpoint");
+            restored.insert(m.revision.clone(), cp);
+        }
+    }
+
+    let mut router = Router::new(models, restored, config, metrics.clone());
+    metrics.set_models_loaded(router.model_count() as u64);
+
+    let legs = router.replay_legs();
+    if !legs.is_empty() {
+        metrics.set_replaying(true);
+        for leg in &legs {
+            let started = std::time::Instant::now();
+            replay::replay(client, leg.from, &leg.topics, replay_batch, |row| {
+                router.on_replay_row(&row, Utc::now());
+            })
+            .await?;
+            tracing::info!(
+                model = %leg.model,
+                source = %leg.source.0,
+                from = %leg.from,
+                ms = started.elapsed().as_millis() as u64,
+                "replayed"
+            );
+        }
+        metrics.set_replaying(false);
+    }
+
+    router.set_publishing(true);
+    Ok(router)
+}
+
+/// How long one checkpoint save may take. A database that has stopped
+/// answering must not wedge the processing task, which is also what
+/// acknowledges the broker's messages.
+pub const SAVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Saves every model's checkpoint. Returns whether all of them were saved.
+pub async fn save_checkpoints(client: &Client, router: &Router, metrics: &Metrics) -> bool {
+    let mut ok = true;
+    for (model, cp) in router.checkpoints(Utc::now()) {
+        match tokio::time::timeout(SAVE_TIMEOUT, checkpoint::save(client, &model, &cp)).await {
+            Ok(Ok(())) => metrics.inc(Id::CheckpointsSaved),
+            Ok(Err(e)) => {
+                ok = false;
+                tracing::error!(model, error = %e, "could not save checkpoint");
+            }
+            Err(_) => {
+                ok = false;
+                tracing::error!(model, "saving a checkpoint timed out");
+            }
+        }
+    }
+    if !ok {
+        metrics.inc(Id::CheckpointFailures);
+    }
+    metrics.set_checkpoint_failing(!ok);
+    ok
+}
+
+// --- the poll task ---------------------------------------------------------
+
+/// What the poll task hands the processing task.
+///
+/// A message is the common case by orders of magnitude, so it is held by value:
+/// boxing it would add an allocation to every message to save space in the
+/// two variants that carry nothing.
+#[allow(clippy::large_enum_variant)]
+pub enum Incoming {
+    Message(Publish),
+    /// A broker connection was made: gateways must be re-asked how much they
+    /// still have buffered before their windows may seal.
+    Connected,
+    Shutdown,
+}
+
+/// Where the poll task's events come from. rumqttc's event loop in the binary;
+/// a script in the test that pins what the poll task may and may not wait on.
+pub trait EventSource: Send {
+    fn next_event(&mut self) -> impl Future<Output = Result<Event, String>> + Send;
+}
+
+impl EventSource for rumqttc::v5::EventLoop {
+    async fn next_event(&mut self) -> Result<Event, String> {
+        self.poll().await.map_err(|e| e.to_string())
+    }
+}
+
+/// The poll task: it does nothing but poll.
+///
+/// Every message goes down an unbounded channel, so this loop never waits on
+/// the task that processes them. That is the whole point of it, and it is why
+/// `tx` is an `UnboundedSender`: acknowledging from inside rumqttc's poll loop
+/// deadlocked the historian under a burst, because an acknowledgement is a
+/// request on a bounded channel only this loop drains, and `poll` returns the
+/// ten packets of one read one at a time without re-entering its select. See
+/// `main.rs` for the account. Nothing in here may `.await` anything but the
+/// next event (and the pause after an error); `on_connect` must not block
+/// either, and in the binary it spawns.
+///
+/// Returns when the processing task is gone, since there is then nothing to
+/// feed.
+pub async fn pump(
+    mut source: impl EventSource,
+    tx: UnboundedSender<Incoming>,
+    metrics: Arc<Metrics>,
+    mut on_connect: impl FnMut() + Send,
+) {
+    loop {
+        match source.next_event().await {
+            Ok(Event::Incoming(Packet::Publish(publish))) => {
+                metrics.inc(Id::QueueDepth);
+                if tx.send(Incoming::Message(publish)).is_err() {
+                    return;
+                }
+            }
+            Ok(ref e) if broker::should_subscribe(e) => {
+                if tx.send(Incoming::Connected).is_err() {
+                    return;
+                }
+                on_connect();
+            }
+            Ok(_) => {}
+            Err(e) => {
+                // rumqttc reconnects on its own, and nothing received is lost:
+                // none of it has been acknowledged.
+                tracing::warn!(error = %e, "broker connection error");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+}

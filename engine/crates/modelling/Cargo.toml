@@ -6,6 +6,13 @@ license.workspace = true
 
 [dependencies]
 contracts = { path = "../contracts" }
+anyhow = { workspace = true }
+axum = { workspace = true }
+clap = { workspace = true }
+rumqttc = { workspace = true }
+tokio = { workspace = true }
+tracing-subscriber = { workspace = true }
+url = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 serde = { workspace = true }
@@ -15,5 +22,4 @@ tracing = { workspace = true }
 tokio-postgres = { workspace = true, features = ["with-serde_json-1"] }
 
 [dev-dependencies]
-tokio = { workspace = true }
 jsonschema = { workspace = true }

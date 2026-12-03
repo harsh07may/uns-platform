@@ -1,0 +1,313 @@
+//! What the engine reports about itself, over MQTT and on `/metrics`, and the
+//! answer `/healthz` gives.
+//!
+//! Every figure is declared once, in [`EXPORTED`], with its kind. The name and
+//! the kind are one decision: a `_total` is a counter, and a counter served as
+//! a gauge makes `rate()` and `increase()` quietly wrong. The Prometheus text,
+//! the MQTT message and the test that pins both all read that one table.
+//!
+//! A scrape reads every value once, in [`Metrics::snapshot`], and renders from
+//! that. Six separate reads for one scrape is how two metrics in one response
+//! came to describe two instants in the gateway.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+use serde_json::{json, Value};
+
+/// Counters only ever go up; gauges are a reading of now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Counter,
+    Gauge,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Exported {
+    pub name: &'static str,
+    pub help: &'static str,
+    pub kind: Kind,
+}
+
+macro_rules! figures {
+    ($($id:ident => $name:literal, $kind:ident, $help:literal;)*) => {
+        /// One figure's slot. The discriminant indexes [`EXPORTED`] and the
+        /// value array, so the two cannot drift apart.
+        #[derive(Debug, Clone, Copy)]
+        #[repr(usize)]
+        #[allow(clippy::enum_variant_names)]
+        pub enum Id { $($id),* }
+
+        /// Everything the engine exports, in one place.
+        pub const EXPORTED: &[Exported] = &[
+            $(Exported { name: $name, help: $help, kind: Kind::$kind }),*
+        ];
+    };
+}
+
+figures! {
+    RawMapped => "raw_mapped_total", Counter, "Raw messages routed to at least one attribute.";
+    RawUnmapped => "raw_unmapped_total", Counter, "Raw messages for a topic no model maps.";
+    DecodeErrors => "decode_errors_total", Counter, "Messages that did not match their contract.";
+    Published => "published_total", Counter, "Messages the engine produced for the UNS tree.";
+    LateDropped => "late_dropped_total", Counter, "Samples whose window had already sealed, counted and not folded.";
+    DuplicatesDropped => "duplicates_dropped_total", Counter, "Live messages the startup replay had already folded.";
+    Unrepresentable => "unrepresentable_values_total", Counter, "Readings the value type cannot hold, such as an unsigned 64-bit counter above i64::MAX.";
+    TransformErrors => "transform_errors_total", Counter, "Samples a transform could not apply to.";
+    FutureTimestamps => "future_timestamps_total", Counter, "Samples stamped ahead of wall clock and clamped to it.";
+    ReplayedRows => "replayed_rows_total", Counter, "Rows read back from samples at start.";
+    WindowsSealed => "windows_sealed_total", Counter, "Windows sealed and their KPIs published.";
+    CheckpointsSaved => "checkpoints_saved_total", Counter, "Checkpoints written.";
+    CheckpointFailures => "checkpoint_failures_total", Counter, "Checkpoint writes that failed.";
+    ModelsLoaded => "models_loaded", Gauge, "Models running.";
+    ModelsRejected => "models_rejected", Gauge, "Stored models that failed validation and were not run.";
+    Replaying => "replaying", Gauge, "1 while the start-up replay is running.";
+    CheckpointFailing => "checkpoint_failing", Gauge, "1 while the last checkpoint could not be saved.";
+    OpenWindows => "open_windows", Gauge, "Windows accumulating, across all models.";
+    QueueDepth => "queue_depth", Gauge, "Messages received and not yet processed.";
+}
+
+const COUNT: usize = EXPORTED.len();
+
+/// How long the processing task may go without beating before `/healthz`
+/// calls it stalled. It beats about once a second, and its longest legitimate
+/// pause is a checkpoint save, which is bounded well under this.
+pub const STALL_AFTER_MS: u64 = 30_000;
+
+/// What `/healthz` says, and why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Readiness {
+    Ready,
+    /// No model has been loaded. An engine with nothing to run is not doing
+    /// its job, however alive its process is.
+    NoModelLoaded,
+    /// The last checkpoint could not be saved, so a restart now would lose
+    /// state. Recovers on the next good save: the state is current, not
+    /// historical.
+    CheckpointFailing,
+    /// The processing task has stopped beating. This is the failure the
+    /// historian had, a task parked forever inside a call that never returned,
+    /// with nothing logged and the container reporting itself healthy.
+    ProcessorStalled,
+}
+
+impl Readiness {
+    pub fn status(self) -> u16 {
+        match self {
+            Readiness::Ready => 200,
+            _ => 503,
+        }
+    }
+
+    pub fn reason(self) -> &'static str {
+        match self {
+            Readiness::Ready => "ok\n",
+            Readiness::NoModelLoaded => "no model has loaded\n",
+            Readiness::CheckpointFailing => "cannot save a checkpoint\n",
+            Readiness::ProcessorStalled => "the processing task has stalled\n",
+        }
+    }
+}
+
+/// One reading of every figure.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    values: [f64; COUNT],
+}
+
+impl Snapshot {
+    /// The named figure. A name the engine does not export is a mistake in
+    /// the caller, so it panics rather than reading as zero.
+    pub fn get(&self, name: &str) -> f64 {
+        match EXPORTED.iter().position(|e| e.name == name) {
+            Some(i) => self.values[i],
+            None => panic!("{name} is not an exported metric"),
+        }
+    }
+}
+
+/// Shared between the processing task, the poll task and the HTTP handlers.
+#[derive(Debug)]
+pub struct Metrics {
+    values: [AtomicU64; COUNT],
+    snapshots: AtomicU64,
+    started: Instant,
+    /// Milliseconds since `started` at the last beat, plus one so that zero
+    /// means "never beat" and a stall is only judged once beating has begun.
+    beat: AtomicU64,
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        Self {
+            values: std::array::from_fn(|_| AtomicU64::new(0)),
+            snapshots: AtomicU64::new(0),
+            started: Instant::now(),
+            beat: AtomicU64::new(0),
+        }
+    }
+}
+
+impl Metrics {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add(&self, id: Id, n: u64) {
+        self.values[id as usize].fetch_add(n, Ordering::Relaxed);
+    }
+
+    pub fn inc(&self, id: Id) {
+        self.add(id, 1);
+    }
+
+    pub fn set(&self, id: Id, v: u64) {
+        self.values[id as usize].store(v, Ordering::Relaxed);
+    }
+
+    pub fn get(&self, id: Id) -> u64 {
+        self.values[id as usize].load(Ordering::Relaxed)
+    }
+
+    /// Decrements a gauge, saturating at zero.
+    pub fn dec(&self, id: Id) {
+        let _ = self.values[id as usize].fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+            Some(v.saturating_sub(1))
+        });
+    }
+
+    pub fn set_models_loaded(&self, n: u64) {
+        self.set(Id::ModelsLoaded, n);
+    }
+
+    pub fn set_replaying(&self, on: bool) {
+        self.set(Id::Replaying, u64::from(on));
+    }
+
+    pub fn set_checkpoint_failing(&self, on: bool) {
+        self.set(Id::CheckpointFailing, u64::from(on));
+    }
+
+    /// The processing task calls this every time round its loop.
+    pub fn heartbeat(&self) {
+        self.beat.store(self.now_ms() + 1, Ordering::Relaxed);
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    pub fn readiness(&self) -> Readiness {
+        self.readiness_at(self.now_ms())
+    }
+
+    /// `readiness` against an explicit clock, so a test can step past the
+    /// stall bound without sleeping.
+    pub fn readiness_at(&self, now_ms: u64) -> Readiness {
+        if self.get(Id::ModelsLoaded) == 0 {
+            return Readiness::NoModelLoaded;
+        }
+        if self.get(Id::CheckpointFailing) != 0 {
+            return Readiness::CheckpointFailing;
+        }
+        // A replay runs before the processing task exists, and the stall
+        // check starts with its first beat.
+        let beat = self.beat.load(Ordering::Relaxed);
+        if beat != 0 && now_ms.saturating_sub(beat - 1) > STALL_AFTER_MS {
+            return Readiness::ProcessorStalled;
+        }
+        Readiness::Ready
+    }
+
+    /// How many snapshots have been taken. A scrape must take exactly one.
+    pub fn snapshots_taken(&self) -> u64 {
+        self.snapshots.load(Ordering::Relaxed)
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.snapshots.fetch_add(1, Ordering::Relaxed);
+        Snapshot {
+            values: std::array::from_fn(|i| self.values[i].load(Ordering::Relaxed) as f64),
+        }
+    }
+
+    /// The metrics message's `values`, matching the metrics schema: a flat map
+    /// of names to numbers.
+    pub fn values(&self) -> Value {
+        let s = self.snapshot();
+        let mut map = serde_json::Map::new();
+        for (i, e) in EXPORTED.iter().enumerate() {
+            map.insert(e.name.to_string(), json!(s.values[i]));
+        }
+        Value::Object(map)
+    }
+
+    /// The same figures in Prometheus text format, from one snapshot.
+    pub fn prometheus(&self) -> String {
+        let s = self.snapshot();
+        let mut out = String::new();
+        for (i, e) in EXPORTED.iter().enumerate() {
+            let kind = match e.kind {
+                Kind::Counter => "counter",
+                Kind::Gauge => "gauge",
+            };
+            out.push_str(&format!(
+                "# HELP {name} {help}\n# TYPE {name} {kind}\n{name} {value}\n",
+                name = e.name,
+                help = e.help,
+                value = s.values[i]
+            ));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exported_names_are_unique() {
+        let mut names: Vec<&str> = EXPORTED.iter().map(|e| e.name).collect();
+        names.sort_unstable();
+        let before = names.len();
+        names.dedup();
+        assert_eq!(before, names.len());
+    }
+
+    #[test]
+    fn an_id_indexes_its_own_entry() {
+        // The macro keeps these aligned; this pins that it does.
+        assert_eq!(
+            EXPORTED[Id::LateDropped as usize].name,
+            "late_dropped_total"
+        );
+        assert_eq!(EXPORTED[Id::QueueDepth as usize].name, "queue_depth");
+    }
+
+    #[test]
+    fn a_processor_that_stops_beating_is_stalled_but_one_that_never_started_is_not() {
+        let m = Metrics::new();
+        m.set_models_loaded(1);
+        // No beat yet: the engine is still booting.
+        assert_eq!(m.readiness_at(10 * STALL_AFTER_MS), Readiness::Ready);
+
+        m.heartbeat();
+        let beat = m.beat.load(Ordering::Relaxed) - 1;
+        assert_eq!(m.readiness_at(beat + STALL_AFTER_MS), Readiness::Ready);
+        assert_eq!(
+            m.readiness_at(beat + STALL_AFTER_MS + 1),
+            Readiness::ProcessorStalled
+        );
+        assert_eq!(Readiness::ProcessorStalled.status(), 503);
+    }
+
+    #[test]
+    fn a_gauge_can_go_down_and_never_below_zero() {
+        let m = Metrics::new();
+        m.inc(Id::QueueDepth);
+        m.dec(Id::QueueDepth);
+        m.dec(Id::QueueDepth);
+        assert_eq!(m.get(Id::QueueDepth), 0);
+    }
+}

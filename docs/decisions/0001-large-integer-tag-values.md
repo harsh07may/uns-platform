@@ -86,6 +86,16 @@ fixed-width `BIGINT` keeps that path cheap.
   stored exactly in `txt`. It reaches Rust consumers that go through the
   generated type as an approximate `f64`. The schema's `value` description
   records this, and tests in both languages pin it.
+- The modelling engine cannot count such a value either: its `Value` has no
+  unsigned variant, so `counter_delta` over a counter above 2^63−1 would match
+  nothing. It does not read the approximate `f64`. A live message is read as the
+  historian stores it and a replayed row is read back the same way, so the
+  engine sees the exact digits as text, recognises that an integer attribute has
+  been handed something that is not an `i64`, drops the reading and counts it on
+  `unrepresentable_values_total`. The gap is therefore visible rather than
+  silent. Model validation cannot reject such a rule ahead of time, because an
+  attribute records only that it is an integer, not whether its tag is
+  signed.
 - Consumers must know that `num` is approximate for integral types. The
   control API (Plan 3) should expose the exact value rather than making every
   caller choose a column.

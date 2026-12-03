@@ -1,0 +1,1956 @@
+//! Service tests: the wiring layer, where every cross-module seam lives.
+//!
+//! Almost all of these need no database and no broker, because the router is a
+//! pure function of the messages it is fed and the clock it is handed. The two
+//! that do need a database are `#[ignore]`d, as the rest of this crate's
+//! database tests are; run them with
+//! `cargo test -p modelling --test service -- --ignored` once the stack is up.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use chrono::{DateTime, Duration, NaiveTime, TimeZone, Utc};
+use modelling::broker;
+use modelling::checkpoint::Checkpoint;
+use modelling::metrics::{Kind, Metrics, Readiness, EXPORTED};
+use modelling::model::{
+    AttrId, AttrKind, Attribute, Kpi, KpiId, KpiInput, KpiKind, Model, Rule, RuleId, RuleKind,
+    ShiftCalendar, SourceId, Transform, Tz, Value,
+};
+use modelling::publish::Message;
+use modelling::replay::StoredRow;
+use modelling::router::{Config, Router};
+use modelling::service::{BootStep, BOOT_SEQUENCE};
+use modelling::window::Watermark;
+
+// --- fixtures --------------------------------------------------------------
+
+/// A model with no plant vocabulary at all: two gateways, two sources, one
+/// counter rule, a `count` KPI and a `time_in_state` KPI, and two twelve-hour
+/// windows a day so the boundary tests have a boundary at noon.
+fn model() -> Model {
+    Model {
+        revision: "m1".into(),
+        root: "site/area/line".into(),
+        attributes: vec![
+            Attribute {
+                id: AttrId(1),
+                path: "site/area/line/u1/state/running".into(),
+                raw_topic: "raw/gw1/src1/ns=2;s=Running".into(),
+                gateway: "gw1".into(),
+                source: "src1".into(),
+                kind: AttrKind::Boolean,
+                transform: Transform::None,
+                unit: None,
+            },
+            Attribute {
+                id: AttrId(2),
+                path: "site/area/line/u1/state/produced".into(),
+                raw_topic: "raw/gw1/src1/ns=2;s=Produced".into(),
+                gateway: "gw1".into(),
+                source: "src1".into(),
+                kind: AttrKind::Integer,
+                transform: Transform::None,
+                unit: Some("pcs".into()),
+            },
+            Attribute {
+                id: AttrId(3),
+                path: "site/area/line/u2/state/level".into(),
+                raw_topic: "raw/gw2/src2/ns=2;s=Level".into(),
+                gateway: "gw2".into(),
+                source: "src2".into(),
+                kind: AttrKind::Real,
+                transform: Transform::None,
+                unit: Some("mm".into()),
+            },
+        ],
+        rules: vec![Rule {
+            id: RuleId(1),
+            attr: AttrId(2),
+            kind: RuleKind::CounterDelta { max_step: 1000 },
+            event: "produced".into(),
+        }],
+        kpis: vec![
+            Kpi {
+                id: KpiId(1),
+                path: "site/area/line/u1/kpi/produced".into(),
+                kind: KpiKind::Count,
+                inputs: vec![KpiInput::Event("produced".into())],
+                unit: Some("pcs".into()),
+                ideal_cycle_time_s: None,
+            },
+            Kpi {
+                id: KpiId(2),
+                path: "site/area/line/u1/kpi/uptime".into(),
+                kind: KpiKind::TimeInState,
+                inputs: vec![KpiInput::Attr {
+                    attr: AttrId(1),
+                    equals: Some(Value::Bool(true)),
+                }],
+                unit: Some("s".into()),
+                ideal_cycle_time_s: None,
+            },
+        ],
+        shifts: ShiftCalendar {
+            tz: Tz::UTC,
+            starts: vec![
+                NaiveTime::from_hms_opt(0, 0, 0).unwrap(),
+                NaiveTime::from_hms_opt(12, 0, 0).unwrap(),
+            ],
+        },
+        sealing_fallback_s: None,
+    }
+}
+
+/// 2026-12-02 in UTC, the day the window tests run on.
+fn at(h: u32, m: u32, s: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 2, h, m, s).unwrap()
+}
+
+/// The same clock, one day on.
+fn next_day(h: u32, m: u32, s: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 3, h, m, s).unwrap()
+}
+
+fn router_with(models: Vec<Model>, restored: HashMap<String, Checkpoint>) -> Router {
+    Router::new(
+        models,
+        restored,
+        Config::default(),
+        Arc::new(Metrics::new()),
+    )
+}
+
+fn live(models: Vec<Model>) -> Router {
+    let mut r = router_with(models, HashMap::new());
+    r.set_publishing(true);
+    r
+}
+
+/// A raw envelope as the gateway publishes it.
+fn raw(value: serde_json::Value, declared: &str, ts: DateTime<Utc>, seq: u64) -> Vec<u8> {
+    serde_json::json!({
+        "value": value,
+        "type": declared,
+        "quality": "good",
+        "ts": ts.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "gw_ts": ts.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "seq": seq,
+    })
+    .to_string()
+    .into_bytes()
+}
+
+fn health(status: &str, sources: &[(&str, bool)]) -> Vec<u8> {
+    let map: serde_json::Map<String, serde_json::Value> = sources
+        .iter()
+        .map(|(s, c)| {
+            (
+                s.to_string(),
+                serde_json::json!({"connected": c, "since": "2026-12-01T00:00:00Z"}),
+            )
+        })
+        .collect();
+    serde_json::json!({
+        "status": status,
+        "ts": "2026-12-02T00:00:00Z",
+        "version": "test",
+        "sources": map,
+    })
+    .to_string()
+    .into_bytes()
+}
+
+fn gw_metrics(buffer_depth: u64) -> Vec<u8> {
+    serde_json::json!({
+        "ts": "2026-12-02T00:00:00Z",
+        "values": { "buffer_depth": buffer_depth as f64, "published_total": 1.0 },
+    })
+    .to_string()
+    .into_bytes()
+}
+
+fn body(m: &Message) -> serde_json::Value {
+    serde_json::from_slice(&m.payload).expect("a published payload is JSON")
+}
+
+/// The value published on `topic`, or `None` if nothing was.
+fn value_on(msgs: &[Message], topic: &str) -> Option<serde_json::Value> {
+    msgs.iter()
+        .rev()
+        .find(|m| m.topic == topic)
+        .map(|m| body(m)["value"].clone())
+}
+
+fn topics(msgs: &[Message]) -> Vec<String> {
+    msgs.iter().map(|m| m.topic.clone()).collect()
+}
+
+/// Feed one boolean sample for attribute 1.
+fn running(r: &mut Router, on: bool, ts: DateTime<Utc>, now: DateTime<Utc>) -> Vec<Message> {
+    r.on_raw(
+        "raw/gw1/src1/ns=2;s=Running",
+        &raw(serde_json::json!(on), "Boolean", ts, 1),
+        now,
+    )
+}
+
+/// Feed one counter sample for attribute 2.
+fn produced(
+    r: &mut Router,
+    n: serde_json::Value,
+    declared: &str,
+    ts: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Vec<Message> {
+    r.on_raw(
+        "raw/gw1/src1/ns=2;s=Produced",
+        &raw(n, declared, ts, 1),
+        now,
+    )
+}
+
+// --- /healthz and /metrics -------------------------------------------------
+
+#[test]
+fn healthz_is_503_until_the_first_model_has_loaded() {
+    let m = Metrics::new();
+    assert_eq!(m.readiness(), Readiness::NoModelLoaded);
+    assert_eq!(m.readiness().status(), 503);
+
+    m.set_models_loaded(1);
+    assert_eq!(m.readiness(), Readiness::Ready);
+    assert_eq!(m.readiness().status(), 200);
+}
+
+#[test]
+fn healthz_is_503_while_a_checkpoint_cannot_be_saved() {
+    let m = Metrics::new();
+    m.set_models_loaded(2);
+    assert_eq!(m.readiness().status(), 200);
+
+    m.set_checkpoint_failing(true);
+    assert_eq!(m.readiness(), Readiness::CheckpointFailing);
+    assert_eq!(m.readiness().status(), 503);
+
+    // One good save is enough to recover: the state is current, not historical.
+    m.set_checkpoint_failing(false);
+    assert_eq!(m.readiness().status(), 200);
+}
+
+#[test]
+fn healthz_stays_200_through_a_replay() {
+    // A replay of 90 days takes far longer than any container healthcheck's
+    // start period. Answering 503 through it would have the orchestrator
+    // restart the engine into the same replay, for good.
+    let m = Metrics::new();
+    m.set_models_loaded(1);
+    m.set_replaying(true);
+    assert_eq!(m.readiness().status(), 200);
+    assert!(m.prometheus().contains("replaying 1"));
+}
+
+#[test]
+fn metrics_name_counters_as_counters() {
+    let text = Metrics::new().prometheus();
+    for e in EXPORTED {
+        let want = match e.kind {
+            Kind::Counter => "counter",
+            Kind::Gauge => "gauge",
+        };
+        assert!(
+            text.contains(&format!("# TYPE {} {want}\n", e.name)),
+            "/metrics does not declare {} as a {want}:\n{text}",
+            e.name
+        );
+        // A counter served as a gauge makes rate() and increase() quietly
+        // wrong, and a gauge named _total invites exactly that mistake. The
+        // name and the type are one decision.
+        assert_eq!(
+            e.name.ends_with("_total"),
+            matches!(e.kind, Kind::Counter),
+            "{} is a {want} but its name says otherwise",
+            e.name
+        );
+    }
+}
+
+#[test]
+fn metrics_render_from_one_snapshot_per_scrape() {
+    // Six GaugeFuncs took six separate snapshots for one scrape in the
+    // gateway, so two metrics in one response could describe two instants.
+    let m = Metrics::new();
+    let before = m.snapshots_taken();
+    let _ = m.prometheus();
+    assert_eq!(
+        m.snapshots_taken() - before,
+        1,
+        "one scrape must read the counters once, so every value in it \
+         describes the same instant"
+    );
+
+    let before = m.snapshots_taken();
+    let _ = m.values();
+    assert_eq!(m.snapshots_taken() - before, 1);
+}
+
+#[test]
+fn the_metrics_message_is_a_flat_map_of_numbers() {
+    let values = Metrics::new().values();
+    let object = values.as_object().expect("an object");
+    assert_eq!(object.len(), EXPORTED.len());
+    for (name, v) in object {
+        assert!(v.is_number(), "{name} is not a number: {v}");
+    }
+}
+
+// --- the boot sequence -----------------------------------------------------
+
+#[test]
+fn ensure_schema_comes_before_restore_in_the_boot_sequence() {
+    // `restore` does not create its own table. A fresh install that restored
+    // first would fail at boot with "relation engine_checkpoints does not
+    // exist" instead of getting None and starting clean -- a first start that
+    // fails for a reason that looks nothing like its cause.
+    let schema = BOOT_SEQUENCE
+        .iter()
+        .position(|s| *s == BootStep::EnsureSchema)
+        .expect("the boot sequence ensures the schema");
+    let restore = BOOT_SEQUENCE
+        .iter()
+        .position(|s| *s == BootStep::Restore)
+        .expect("the boot sequence restores the checkpoint");
+    assert!(
+        schema < restore,
+        "ensure_schema must run before restore, but the sequence is \
+         {BOOT_SEQUENCE:?}"
+    );
+
+    // Replay reads the watermark the restore produced, and publishing is only
+    // enabled once the replay is done.
+    let replay = BOOT_SEQUENCE
+        .iter()
+        .position(|s| *s == BootStep::Replay)
+        .expect("the boot sequence replays");
+    let publish = BOOT_SEQUENCE
+        .iter()
+        .position(|s| *s == BootStep::EnablePublishing)
+        .expect("the boot sequence enables publishing");
+    assert!(restore < replay && replay < publish, "{BOOT_SEQUENCE:?}");
+}
+
+// --- replay: one `from`, a per-source watermark ----------------------------
+
+/// Three sources across two gateways, for the replay-leg decision.
+fn three_source_model() -> Model {
+    let mut m = model();
+    m.revision = "m3".into();
+    m.attributes.push(Attribute {
+        id: AttrId(4),
+        path: "site/area/line/u3/state/level".into(),
+        raw_topic: "raw/gw2/src3/ns=2;s=Level".into(),
+        gateway: "gw2".into(),
+        source: "src3".into(),
+        kind: AttrKind::Real,
+        transform: Transform::None,
+        unit: None,
+    });
+    m
+}
+
+fn checkpoint_with(watermark: Watermark, saved_at: DateTime<Utc>) -> Checkpoint {
+    Checkpoint {
+        watermark,
+        windows: HashMap::new(),
+        rules: HashMap::new(),
+        seq: HashMap::new(),
+        last_ts: HashMap::new(),
+        last_window: HashMap::new(),
+        last_value: HashMap::new(),
+        saved_at,
+    }
+}
+
+#[test]
+fn each_source_replays_from_its_own_watermark() {
+    // The decision the plan left open. Passing the minimum would re-feed the
+    // fast source's rows into restored rule and window state and double-count
+    // them; passing the maximum would silently lose the slow source's rows.
+    // Neither: one leg per source, each from its own watermark.
+    let mut w = Watermark::default();
+    w.per_source.insert(SourceId("src1".into()), at(1, 0, 0));
+    w.per_source.insert(SourceId("src2".into()), at(5, 0, 0));
+    w.per_source.insert(SourceId("src3".into()), at(9, 0, 0));
+
+    let r = router_with(
+        vec![three_source_model()],
+        HashMap::from([("m3".to_string(), checkpoint_with(w, at(10, 0, 0)))]),
+    );
+
+    let legs: HashMap<String, DateTime<Utc>> = r
+        .replay_legs()
+        .into_iter()
+        .map(|l| (l.source.0.clone(), l.from))
+        .collect();
+    assert_eq!(legs.len(), 3, "one leg per source: {legs:?}");
+    assert_eq!(legs["src1"], at(1, 0, 0));
+    assert_eq!(legs["src2"], at(5, 0, 0));
+    assert_eq!(legs["src3"], at(9, 0, 0));
+
+    // And each leg carries only its own source's topics, so a leg cannot
+    // re-feed another source's rows.
+    for leg in r.replay_legs() {
+        for topic in &leg.topics {
+            assert!(
+                topic.contains(&format!("/{}/", leg.source.0)),
+                "leg for {} carries {topic}",
+                leg.source.0
+            );
+        }
+    }
+}
+
+#[test]
+fn a_source_the_checkpoint_never_saw_replays_from_the_oldest_watermark() {
+    // A source added to the model since the last checkpoint has no watermark
+    // of its own. Nothing of it was ever folded, so re-reading it cannot
+    // double-count; the oldest watermark bounds how far back that reaches.
+    let mut w = Watermark::default();
+    w.per_source.insert(SourceId("src1".into()), at(3, 0, 0));
+    w.per_source.insert(SourceId("src2".into()), at(7, 0, 0));
+
+    let r = router_with(
+        vec![three_source_model()],
+        HashMap::from([("m3".to_string(), checkpoint_with(w, at(10, 0, 0)))]),
+    );
+    let legs: HashMap<String, DateTime<Utc>> = r
+        .replay_legs()
+        .into_iter()
+        .map(|l| (l.source.0.clone(), l.from))
+        .collect();
+    assert_eq!(legs["src3"], at(3, 0, 0), "{legs:?}");
+    assert_eq!(legs["src1"], at(3, 0, 0));
+    assert_eq!(legs["src2"], at(7, 0, 0));
+}
+
+#[test]
+fn no_checkpoint_means_no_replay() {
+    // A first start has no watermark, so there is no gap to recover and
+    // nothing to re-run. Replaying 90 days of history on a fresh install
+    // would be a surprise, not a recovery.
+    let r = router_with(vec![model()], HashMap::new());
+    assert!(r.replay_legs().is_empty());
+}
+
+#[test]
+fn a_replay_publishes_nothing_but_still_builds_the_window_it_rebuilds() {
+    // Events are not retained, so re-emitting them would fire every
+    // consumer's webhook again for things that happened days ago.
+    let mut r = router_with(vec![model()], HashMap::new());
+    let rows = [
+        (at(1, 0, 0), 100i64),
+        (at(2, 0, 0), 140),
+        (at(3, 0, 0), 150),
+    ];
+    for (ts, n) in rows {
+        let out = r.on_replay_row(
+            &StoredRow {
+                topic: "raw/gw1/src1/ns=2;s=Produced".into(),
+                time: ts,
+                num: Some(n as f64),
+                num_i64: Some(n),
+                txt: None,
+                quality: 0,
+                seq: 1,
+            },
+            at(4, 0, 0),
+        );
+        assert!(out.is_empty(), "a replay published {:?}", topics(&out));
+    }
+
+    // The counts are in the window all the same: 40 + 10 = 50.
+    r.set_publishing(true);
+    produced(
+        &mut r,
+        serde_json::json!(150),
+        "Int64",
+        at(13, 0, 0),
+        at(13, 0, 1),
+    );
+    let sealed = r.tick(at(13, 0, 2));
+    assert_eq!(
+        value_on(&sealed, "site/area/line/u1/kpi/produced"),
+        Some(serde_json::json!(50)),
+        "the replay rebuilt no window state: {:?}",
+        topics(&sealed)
+    );
+}
+
+#[test]
+fn a_replay_consumes_no_publication_seq() {
+    // seq tells a redelivery from a recomputation. A suppressed publication
+    // must not burn one, or every topic's numbering jumps by the size of the
+    // replay and a consumer sees gaps it cannot explain.
+    let mut r = router_with(vec![model()], HashMap::new());
+    for (ts, on) in [(at(1, 0, 0), true), (at(2, 0, 0), false)] {
+        r.on_replay_row(
+            &StoredRow {
+                topic: "raw/gw1/src1/ns=2;s=Running".into(),
+                time: ts,
+                num: Some(if on { 1.0 } else { 0.0 }),
+                num_i64: None,
+                txt: None,
+                quality: 0,
+                seq: 1,
+            },
+            at(3, 0, 0),
+        );
+    }
+    r.set_publishing(true);
+    let out = running(&mut r, true, at(4, 0, 0), at(4, 0, 1));
+    let state = out
+        .iter()
+        .find(|m| m.topic == "site/area/line/u1/state/running")
+        .expect("the first live sample publishes");
+    assert_eq!(body(state)["seq"], 0);
+}
+
+// --- windows: the three items Task 9 routed here ---------------------------
+
+#[test]
+fn a_sample_past_the_window_end_is_folded_into_the_next_window() {
+    // fold_attr holds the last state to the window end, so a sample from
+    // after the end folded into this window pushes time_in_state -- and OEE
+    // availability -- past the window's own length.
+    let mut r = live(vec![model()]);
+    running(&mut r, true, at(11, 59, 0), at(11, 59, 1));
+    running(&mut r, false, at(13, 0, 0), at(13, 0, 1));
+
+    let sealed = r.tick(at(13, 0, 2));
+    // The morning window is [00:00, 12:00): running from 11:59 to 12:00.
+    assert_eq!(
+        value_on(&sealed, "site/area/line/u1/kpi/uptime"),
+        Some(serde_json::json!(60.0)),
+        "the 13:00 sample belongs to the afternoon window, not this one"
+    );
+}
+
+#[test]
+fn a_window_that_begins_mid_state_counts_from_its_start() {
+    // The attribute was already running when the window opened. Without the
+    // last state carried across the boundary, the window's first sample seeds
+    // the tracking and everything before it is lost.
+    let mut r = live(vec![model()]);
+    running(&mut r, true, at(11, 59, 0), at(11, 59, 1));
+    running(&mut r, false, at(13, 0, 0), at(13, 0, 1));
+    r.tick(at(13, 0, 2)); // seals the morning window
+
+    // Push event time past midnight so the afternoon window seals too.
+    running(&mut r, true, next_day(0, 30, 0), next_day(0, 30, 1));
+    let sealed = r.tick(next_day(0, 30, 2));
+    assert_eq!(
+        value_on(&sealed, "site/area/line/u1/kpi/uptime"),
+        Some(serde_json::json!(3600.0)),
+        "the afternoon window ran from 12:00 until the 13:00 sample stopped it"
+    );
+}
+
+#[test]
+fn a_sealed_window_is_not_finished_again() {
+    let mut r = live(vec![model()]);
+    running(&mut r, true, at(11, 59, 0), at(11, 59, 1));
+    running(&mut r, false, at(13, 0, 0), at(13, 0, 1));
+
+    let first = r.tick(at(13, 0, 2));
+    assert!(!first.is_empty());
+    let again = r.tick(at(13, 0, 3));
+    assert!(
+        again.is_empty(),
+        "the window sealed once; re-finishing it republishes the same number \
+         and repeats every warning it logged: {:?}",
+        topics(&again)
+    );
+}
+
+#[test]
+fn a_sample_arriving_after_its_window_sealed_is_counted_and_not_folded() {
+    let mut r = live(vec![model()]);
+    produced(
+        &mut r,
+        serde_json::json!(10),
+        "Int64",
+        at(1, 0, 0),
+        at(1, 0, 1),
+    );
+    produced(
+        &mut r,
+        serde_json::json!(15),
+        "Int64",
+        at(2, 0, 0),
+        at(2, 0, 1),
+    );
+    produced(
+        &mut r,
+        serde_json::json!(15),
+        "Int64",
+        at(13, 0, 0),
+        at(13, 0, 1),
+    );
+    let sealed = r.tick(at(13, 0, 2));
+    assert_eq!(
+        value_on(&sealed, "site/area/line/u1/kpi/produced"),
+        Some(serde_json::json!(5))
+    );
+
+    let before = r.metrics().snapshot().get("late_dropped_total");
+    produced(
+        &mut r,
+        serde_json::json!(25),
+        "Int64",
+        at(3, 0, 0),
+        at(13, 0, 3),
+    );
+    let after = r.tick(at(13, 0, 4));
+    assert!(
+        after.is_empty(),
+        "a sealed window must not be reopened and republished: {:?}",
+        topics(&after)
+    );
+    assert_eq!(
+        r.metrics().snapshot().get("late_dropped_total") - before,
+        1.0,
+        "a dropped late sample has to be counted, not swallowed"
+    );
+}
+
+// --- lineage ---------------------------------------------------------------
+
+#[test]
+fn an_event_carries_the_raw_topic_that_produced_it() {
+    // The design says every published value has lineage. An event comes from
+    // exactly one rule over exactly one attribute, so there is exactly one
+    // raw topic to carry and no excuse for carrying its own.
+    let mut r = live(vec![model()]);
+    produced(
+        &mut r,
+        serde_json::json!(10),
+        "Int64",
+        at(1, 0, 0),
+        at(1, 0, 1),
+    );
+    let out = produced(
+        &mut r,
+        serde_json::json!(12),
+        "Int64",
+        at(1, 0, 5),
+        at(1, 0, 6),
+    );
+    let event = out
+        .iter()
+        .find(|m| m.topic == "site/area/line/events/produced")
+        .expect("the counter stepped, so the rule emitted");
+    assert_eq!(body(event)["source"], "raw/gw1/src1/ns=2;s=Produced");
+    assert_eq!(body(event)["value"], 2);
+    assert!(!event.retain, "events are not retained");
+}
+
+#[test]
+fn a_kpi_carries_its_own_path_because_it_aggregates_many_raw_topics() {
+    let mut r = live(vec![model()]);
+    running(&mut r, true, at(11, 59, 0), at(11, 59, 1));
+    running(&mut r, false, at(13, 0, 0), at(13, 0, 1));
+    let sealed = r.tick(at(13, 0, 2));
+    let kpi = sealed
+        .iter()
+        .find(|m| m.topic == "site/area/line/u1/kpi/uptime")
+        .expect("the window sealed");
+    assert_eq!(body(kpi)["source"], "site/area/line/u1/kpi/uptime");
+}
+
+// --- the draining signal ---------------------------------------------------
+
+/// Brings a router to the point where the morning window would seal.
+fn ready_to_seal() -> Router {
+    let mut r = live(vec![model()]);
+    running(&mut r, true, at(11, 59, 0), at(11, 59, 1));
+    running(&mut r, false, at(13, 0, 0), at(13, 0, 1));
+    r
+}
+
+#[test]
+fn a_gateway_reporting_a_backlog_blocks_sealing_until_it_drains() {
+    let mut r = ready_to_seal();
+    r.on_metrics("gw1", &gw_metrics(5_000), at(13, 0, 2));
+    assert!(
+        r.tick(at(13, 0, 3)).is_empty(),
+        "a draining gateway is about to deliver event time inside this window"
+    );
+    r.on_metrics("gw1", &gw_metrics(0), at(13, 0, 4));
+    assert!(!r.tick(at(13, 0, 5)).is_empty());
+}
+
+#[test]
+fn a_draining_gateway_that_stops_reporting_stops_blocking() {
+    // A gateway that reports a backlog and then dies would otherwise block
+    // every window seal for good: a silent no-KPI failure with nothing in the
+    // log. The depth reading expires.
+    let mut r = ready_to_seal();
+    r.on_metrics("gw1", &gw_metrics(5_000), at(13, 0, 0));
+
+    let stale_after = Config::default().drain_stale_after;
+    assert!(
+        r.tick(at(13, 0, 0) + stale_after - Duration::seconds(1))
+            .is_empty(),
+        "one second short of the bound, the reading still blocks"
+    );
+    assert!(
+        !r.tick(at(13, 0, 0) + stale_after).is_empty(),
+        "at the bound, a depth reading nobody has refreshed stops blocking"
+    );
+}
+
+#[test]
+fn a_gateway_this_model_does_not_use_cannot_block_its_windows() {
+    // `sealable` blocks on any draining gateway in the watermark, which is
+    // only correct if the caller feeds it this model's gateways alone.
+    let mut r = ready_to_seal();
+    r.on_metrics("gw9", &gw_metrics(5_000), at(13, 0, 2));
+    assert!(
+        !r.tick(at(13, 0, 3)).is_empty(),
+        "another model's gateway draining is not this model's problem"
+    );
+}
+
+#[test]
+fn the_engines_own_meta_topics_are_ignored() {
+    // The engine subscribes to `_meta/+/metrics` and publishes its own, so it
+    // receives its own reports. Reading them as a gateway's would let the
+    // engine block its own windows. The model here names a gateway "modelling"
+    // -- the only way the engine's own reports could reach a model at all --
+    // so that the guard is what is being tested and not the fact that no model
+    // uses that name.
+    let mut m = model();
+    for a in &mut m.attributes {
+        if a.gateway == "gw1" {
+            a.gateway = broker::SERVICE.into();
+            a.raw_topic = a.raw_topic.replacen("raw/gw1/", "raw/modelling/", 1);
+        }
+    }
+    let mut r = live(vec![m]);
+    r.on_raw(
+        "raw/modelling/src1/ns=2;s=Running",
+        &raw(serde_json::json!(true), "Boolean", at(11, 59, 0), 1),
+        at(11, 59, 1),
+    );
+    r.on_raw(
+        "raw/modelling/src1/ns=2;s=Running",
+        &raw(serde_json::json!(false), "Boolean", at(13, 0, 0), 2),
+        at(13, 0, 1),
+    );
+    r.on_metrics(broker::SERVICE, &gw_metrics(5_000), at(13, 0, 2));
+    r.on_health(broker::SERVICE, &health("offline", &[]), at(13, 0, 2));
+    assert!(!r.tick(at(13, 0, 3)).is_empty());
+    assert!(
+        r.on_raw(
+            "raw/modelling/src1/ns=2;s=Running",
+            &raw(serde_json::json!(true), "Boolean", at(13, 0, 4), 3),
+            at(13, 0, 5),
+        )
+        .iter()
+        .all(|m| body(m)["quality"] == "good"),
+        "the engine's own offline report must not mark a model's attributes stale"
+    );
+}
+
+#[test]
+fn every_gateway_holds_its_windows_until_it_has_reported_a_depth() {
+    // The gateway publishes `buffer_depth` every ten seconds, so for up to ten
+    // seconds after a reconnection the engine cannot tell a draining gateway
+    // from a quiet one. Assuming the worst until each has spoken is what stops
+    // an hour-old window sealing in that gap.
+    let mut r = ready_to_seal();
+    r.on_connected(at(13, 0, 2));
+    assert!(r.tick(at(13, 0, 3)).is_empty());
+    r.on_metrics("gw1", &gw_metrics(0), at(13, 0, 4));
+    assert!(
+        r.tick(at(13, 0, 5)).is_empty(),
+        "gw2 has not reported yet, and it feeds this model too"
+    );
+    r.on_metrics("gw2", &gw_metrics(0), at(13, 0, 6));
+    assert!(!r.tick(at(13, 0, 7)).is_empty());
+}
+
+// --- the per-model sealing fallback ---------------------------------------
+
+#[test]
+fn a_model_can_set_its_own_sealing_fallback() {
+    let mut m = model();
+    m.sealing_fallback_s = Some(5.0);
+    let mut r = live(vec![m]);
+    running(&mut r, true, at(11, 59, 0), at(11, 59, 1));
+    running(&mut r, false, at(13, 0, 0), at(13, 0, 1));
+    r.tick(at(13, 0, 2)); // the morning window seals on event time
+
+    // Nothing has arrived since 13:00, so by the next day the only source has
+    // idled out and the afternoon window can only seal on the fallback. Its
+    // end is midnight.
+    let end = next_day(0, 0, 0);
+    assert!(
+        r.tick(end + Duration::seconds(4)).is_empty(),
+        "four seconds is inside this model's five-second fallback"
+    );
+    assert!(
+        !r.tick(end + Duration::seconds(5)).is_empty(),
+        "at five seconds the model's own fallback seals it; the 60-second \
+         default would hold it another 55"
+    );
+}
+
+// --- staleness, the seam between Task 7 and Task 8 ------------------------
+
+#[test]
+fn a_gateway_going_offline_republishes_its_attributes_as_stale() {
+    // on_health returns AttrIds, state_message needs a Value, and the last
+    // published value is the only thing that joins them.
+    let mut r = live(vec![model()]);
+    running(&mut r, true, at(1, 0, 0), at(1, 0, 1));
+
+    let out = r.on_health("gw1", &health("offline", &[]), at(1, 0, 2));
+    let m = out
+        .iter()
+        .find(|m| m.topic == "site/area/line/u1/state/running")
+        .expect("the attribute gw1 feeds is republished");
+    let j = body(m);
+    assert_eq!(j["quality"], "stale");
+    assert_eq!(j["value"], true, "the value is the last one published");
+    assert_eq!(
+        j["ts"],
+        at(1, 0, 0).to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "a stale republish keeps the event time; `now` would invent one"
+    );
+    assert!(m.retain);
+
+    // gw2's attribute is untouched, and nothing is published for an attribute
+    // that has never had a value.
+    assert!(!topics(&out).contains(&"site/area/line/u2/state/level".to_string()));
+    assert!(!topics(&out).contains(&"site/area/line/u1/state/produced".to_string()));
+
+    // Recovery marks it good again.
+    let back = r.on_health("gw1", &health("online", &[("src1", true)]), at(1, 0, 3));
+    assert_eq!(
+        body(
+            back.iter()
+                .find(|m| m.topic == "site/area/line/u1/state/running")
+                .expect("recovery republishes")
+        )["quality"],
+        "good"
+    );
+}
+
+#[test]
+fn a_disconnected_source_stops_holding_its_window_open() {
+    // health's `connected` flag is the hard signal: a source the gateway says
+    // is gone cannot be waited for. Every other way a source can stop holding
+    // a window is kept out of this test, so only the flag can explain the
+    // change: src2 is recent, so the idle timeout has not fired, and src1 has
+    // gone past the end, so the window is waiting on src2 alone.
+    let mut r = live(vec![model()]);
+    running(&mut r, true, at(11, 0, 0), at(11, 0, 1));
+    r.on_raw(
+        "raw/gw2/src2/ns=2;s=Level",
+        &raw(serde_json::json!(1.5), "Double", at(11, 58, 0), 1),
+        at(11, 58, 1),
+    );
+    running(&mut r, false, at(12, 0, 30), at(12, 0, 31));
+
+    let now = at(12, 0, 35);
+    assert!(
+        now - at(11, 58, 0) < Config::default().idle_after,
+        "the premise: src2 has not idled out"
+    );
+    assert!(
+        r.tick(now).is_empty(),
+        "src2 is connected and recent, so it still holds the window"
+    );
+
+    r.on_health("gw2", &health("online", &[("src2", false)]), at(12, 0, 36));
+    assert!(!r.tick(at(12, 0, 37)).is_empty());
+}
+
+#[test]
+fn a_reading_that_arrives_while_its_gateway_is_offline_is_stale() {
+    // A message can arrive from a gateway the engine has been told is offline
+    // -- a buffered one, or one racing the last will -- and the quality it is
+    // published with must say the source is not live, not what the message
+    // claimed when it was sent.
+    let mut r = live(vec![model()]);
+    r.on_health("gw1", &health("offline", &[]), at(1, 0, 1));
+    let out = running(&mut r, true, at(1, 0, 2), at(1, 0, 3));
+    assert_eq!(body(&out[0])["quality"], "stale");
+
+    r.on_health("gw1", &health("online", &[("src1", true)]), at(1, 0, 4));
+    let out = running(&mut r, false, at(1, 0, 5), at(1, 0, 6));
+    assert_eq!(body(&out[0])["quality"], "good");
+}
+
+#[test]
+fn event_time_is_never_allowed_past_wall_clock() {
+    // A PLC with an unsynchronised clock can stamp a reading hours ahead. If
+    // that advanced the watermark every open window would seal at once, and if
+    // it opened a window of its own the reading would be filed under a shift
+    // that has not begun. It is recorded as the present, and counted.
+    let mut r = live(vec![model()]);
+    let out = running(&mut r, true, at(13, 0, 0), at(11, 0, 0));
+    assert_eq!(
+        body(&out[0])["ts"],
+        at(11, 0, 0).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    );
+    assert_eq!(r.metrics().snapshot().get("future_timestamps_total"), 1.0);
+    let cps = r.checkpoints(at(11, 0, 1));
+    assert_eq!(
+        cps[0].1.watermark.per_source[&SourceId("src1".into())],
+        at(11, 0, 0)
+    );
+    assert_eq!(cps[0].1.windows.len(), 1);
+    let (key, _) = cps[0].1.windows.iter().next().unwrap();
+    assert_eq!(
+        *key,
+        modelling::window::window_for(&model().shifts, at(11, 0, 0))
+    );
+}
+
+// --- the unsigned counter gap ---------------------------------------------
+
+#[test]
+fn a_counter_at_i64_max_still_counts() {
+    // The top of the signed range. i64::MAX - 5 and i64::MAX both round to
+    // 2^63 as doubles, so a counter read through `num` sees a delta of zero
+    // here; an exact read sees five. This is the control for the unsigned test
+    // below: it shows the signed range is exact right up to its edge.
+    let mut r = live(vec![model()]);
+    produced(
+        &mut r,
+        serde_json::json!(i64::MAX - 5),
+        "Int64",
+        at(1, 0, 0),
+        at(1, 0, 1),
+    );
+    let out = produced(
+        &mut r,
+        serde_json::json!(i64::MAX),
+        "Int64",
+        at(1, 0, 1),
+        at(1, 0, 2),
+    );
+    let event = out
+        .iter()
+        .find(|m| m.topic == "site/area/line/events/produced")
+        .expect("a five-step delta at the top of the range still counts");
+    assert_eq!(body(event)["value"], 5);
+}
+
+#[test]
+fn an_unsigned_counter_above_i64_max_is_counted_rather_than_silently_dropped() {
+    // Value has no unsigned variant, so such a reading cannot become an Int
+    // and counter_delta never matches it. It is a real gap; what is not
+    // acceptable is that it is invisible.
+    let mut r = live(vec![model()]);
+    produced(
+        &mut r,
+        serde_json::json!(9_223_372_036_854_775_808u64),
+        "UInt64",
+        at(1, 0, 0),
+        at(1, 0, 1),
+    );
+    let out = produced(
+        &mut r,
+        serde_json::json!(9_223_372_036_854_775_818u64),
+        "UInt64",
+        at(1, 0, 2),
+        at(1, 0, 3),
+    );
+    assert!(
+        !topics(&out).contains(&"site/area/line/events/produced".to_string()),
+        "the gap is real: no delta can be computed"
+    );
+    assert_eq!(
+        r.metrics().snapshot().get("unrepresentable_values_total"),
+        2.0,
+        "both readings have to be counted so an operator can find the gap"
+    );
+}
+
+#[test]
+fn counters_above_two_to_the_53_count_exactly() {
+    // 2^53 + 1 is the first integer a double cannot hold: it rounds to 2^53,
+    // and 2^53 + 3 rounds to 2^53 + 4. A counter read through `num` therefore
+    // steps by 4 where the true step is 2, and a boundary at i64::MAX cannot
+    // see it, because there the wrong read and the right one saturate alike.
+    let base = 9_007_199_254_740_993i64;
+    let mut r = live(vec![model()]);
+    produced(
+        &mut r,
+        serde_json::json!(base),
+        "Int64",
+        at(1, 0, 0),
+        at(1, 0, 1),
+    );
+    let out = produced(
+        &mut r,
+        serde_json::json!(base + 2),
+        "Int64",
+        at(1, 0, 2),
+        at(1, 0, 3),
+    );
+    let event = out
+        .iter()
+        .find(|m| m.topic == "site/area/line/events/produced")
+        .expect("the counter stepped");
+    assert_eq!(body(event)["value"], 2);
+}
+
+// --- unmapped topics ------------------------------------------------------
+
+#[test]
+fn shutdown_reports_the_unmapped_remainder() {
+    // Most of raw/# maps to nothing, so unmapped topics are counted and
+    // reported on an interval. Without a flush the last interval's count is
+    // lost whenever unmapped traffic stops -- which is exactly what a
+    // shutdown is.
+    let mut r = live(vec![model()]);
+    for i in 0..4 {
+        let out = r.on_raw(
+            "raw/gw1/src1/ns=2;s=NotInTheModel",
+            &raw(serde_json::json!(i), "Int64", at(1, 0, i as u32), 1),
+            at(1, 0, 10),
+        );
+        assert!(out.is_empty());
+    }
+    // The first one reported immediately; three are still held.
+    assert_eq!(r.shutdown(), Some(3));
+    assert_eq!(r.shutdown(), None, "a second shutdown has nothing left");
+}
+
+// --- the envelope contract ------------------------------------------------
+
+#[test]
+fn every_message_the_router_publishes_validates_against_the_envelope_schema() {
+    let schema: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../schemas/uns-envelope.schema.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+
+    let mut r = live(vec![model()]);
+    let mut all = Vec::new();
+    all.extend(running(&mut r, true, at(11, 0, 0), at(11, 0, 1)));
+    all.extend(produced(
+        &mut r,
+        serde_json::json!(10),
+        "Int64",
+        at(11, 0, 2),
+        at(11, 0, 3),
+    ));
+    all.extend(produced(
+        &mut r,
+        serde_json::json!(14),
+        "Int64",
+        at(11, 0, 4),
+        at(11, 0, 5),
+    ));
+    all.extend(r.on_raw(
+        "raw/gw2/src2/ns=2;s=Level",
+        &raw(serde_json::json!(1.5), "Double", at(11, 0, 6), 1),
+        at(11, 0, 7),
+    ));
+    all.extend(running(&mut r, false, at(13, 0, 0), at(13, 0, 1)));
+    // Sealed while the gateway is still online, so a KPI is in the set: an
+    // offline gateway would leave nothing contributing and the window waiting
+    // on the fallback instead.
+    let sealed = r.tick(at(13, 0, 2));
+    assert!(
+        sealed.iter().any(|m| m.topic.contains("/kpi/")),
+        "the scenario must seal a window, or the KPI envelope is never checked"
+    );
+    all.extend(sealed);
+    all.extend(r.on_health("gw1", &health("offline", &[]), at(13, 0, 3)));
+
+    for kind in ["/state/", "/events/", "/kpi/"] {
+        assert!(
+            all.iter().any(|m| m.topic.contains(kind)),
+            "the scenario published no {kind} message, so that envelope is unchecked"
+        );
+    }
+    assert!(
+        all.iter().any(|m| body(m)["quality"] == "stale"),
+        "no stale republish was validated"
+    );
+    for m in &all {
+        let j = body(m);
+        assert!(validator.is_valid(&j), "{} published {j}", m.topic);
+        assert!(j.get("seq").is_some(), "{} has no seq", m.topic);
+        assert_eq!(j["model"], "m1", "{} carries no model revision", m.topic);
+    }
+}
+
+// --- several models on one binary ----------------------------------------
+
+#[test]
+fn two_models_run_side_by_side_without_touching_each_other() {
+    let mut other = model();
+    other.revision = "m2".into();
+    other.root = "other/area/line".into();
+    for a in &mut other.attributes {
+        a.path = a.path.replacen("site/", "other/", 1);
+        a.gateway = "gw3".into();
+        a.raw_topic = a.raw_topic.replacen("raw/gw1/", "raw/gw3/", 1);
+        a.raw_topic = a.raw_topic.replacen("raw/gw2/", "raw/gw3/", 1);
+        a.source = "src9".into();
+        a.raw_topic = a
+            .raw_topic
+            .replacen("/src1/", "/src9/", 1)
+            .replacen("/src2/", "/src9/", 1);
+    }
+    for k in &mut other.kpis {
+        k.path = k.path.replacen("site/", "other/", 1);
+    }
+
+    let mut r = live(vec![model(), other]);
+    let out = running(&mut r, true, at(1, 0, 0), at(1, 0, 1));
+    assert_eq!(topics(&out), vec!["site/area/line/u1/state/running"]);
+
+    let out = r.on_raw(
+        "raw/gw3/src9/ns=2;s=Running",
+        &raw(serde_json::json!(true), "Boolean", at(1, 0, 2), 1),
+        at(1, 0, 3),
+    );
+    assert_eq!(topics(&out), vec!["other/area/line/u1/state/running"]);
+    assert_eq!(body(&out[0])["model"], "m2");
+}
+
+// --- checkpointing -------------------------------------------------------
+
+#[test]
+fn a_checkpoint_is_captured_for_every_model_under_its_revision() {
+    let mut other = model();
+    other.revision = "m2".into();
+    other.root = "other/area/line".into();
+    for a in &mut other.attributes {
+        a.path = a.path.replacen("site/", "other/", 1);
+    }
+    for k in &mut other.kpis {
+        k.path = k.path.replacen("site/", "other/", 1);
+    }
+    let mut r = live(vec![model(), other]);
+    running(&mut r, true, at(1, 0, 0), at(1, 0, 1));
+
+    let saved = r.checkpoints(at(1, 0, 2));
+    let names: Vec<&str> = saved.iter().map(|(m, _)| m.as_str()).collect();
+    assert_eq!(names, vec!["m1", "m2"]);
+    let (_, cp) = &saved[0];
+    assert_eq!(
+        cp.watermark.per_source[&SourceId("src1".into())],
+        at(1, 0, 0)
+    );
+    assert_eq!(cp.saved_at, at(1, 0, 2));
+    assert!(cp
+        .last_value
+        .contains_key("site/area/line/u1/state/running"));
+}
+
+#[test]
+fn a_restored_checkpoint_resumes_seq_and_the_drop_if_older_memory() {
+    let mut cp = checkpoint_with(Watermark::default(), at(1, 0, 0));
+    cp.seq.insert("site/area/line/u1/state/running".into(), 41);
+    cp.last_ts
+        .insert("site/area/line/u1/state/running".into(), at(1, 0, 0));
+    cp.last_value
+        .insert("site/area/line/u1/state/running".into(), Value::Bool(true));
+
+    let mut r = router_with(vec![model()], HashMap::from([("m1".to_string(), cp)]));
+    r.set_publishing(true);
+    // Older than the restored event time: dropped, as before the restart.
+    assert!(running(&mut r, false, at(0, 30, 0), at(2, 0, 0)).is_empty());
+    let out = running(&mut r, false, at(1, 30, 0), at(2, 0, 0));
+    assert_eq!(body(&out[0])["seq"], 42);
+}
+
+#[test]
+fn a_restored_checkpoint_seeds_the_state_a_window_begins_in() {
+    // The last published value is the only memory of what the plant was doing
+    // before the restart, and a window that opens after it must start from
+    // that state rather than from nothing.
+    let mut cp = checkpoint_with(Watermark::default(), at(11, 0, 0));
+    cp.last_ts
+        .insert("site/area/line/u1/state/running".into(), at(11, 0, 0));
+    cp.last_value
+        .insert("site/area/line/u1/state/running".into(), Value::Bool(true));
+
+    let mut r = router_with(vec![model()], HashMap::from([("m1".to_string(), cp)]));
+    r.set_publishing(true);
+    // The first sample after the restart arrives in the afternoon window.
+    running(&mut r, false, at(13, 0, 0), at(13, 0, 1));
+    running(&mut r, true, next_day(0, 30, 0), next_day(0, 30, 1));
+    let sealed = r.tick(next_day(0, 30, 2));
+    assert_eq!(
+        value_on(&sealed, "site/area/line/u1/kpi/uptime"),
+        Some(serde_json::json!(3600.0)),
+        "it was running when the window opened at noon"
+    );
+}
+
+// --- the broker's own settings -------------------------------------------
+
+#[test]
+fn the_engine_subscribes_to_raw_and_both_meta_namespaces() {
+    let filters: Vec<&str> = broker::SUBSCRIBE_FILTERS.to_vec();
+    assert!(filters.contains(&"raw/#"));
+    assert!(filters.contains(&"_meta/+/health"));
+    assert!(filters.contains(&"_meta/+/metrics"));
+    assert!(
+        !filters.contains(&"#"),
+        "subscribing to everything would feed the engine its own output"
+    );
+}
+
+#[test]
+fn a_topic_is_classified_by_namespace() {
+    use broker::Inbound;
+    assert!(matches!(
+        broker::classify("raw/gw1/src1/ns=2;s=X"),
+        Inbound::Raw
+    ));
+    assert!(matches!(
+        broker::classify("_meta/gw1/health"),
+        Inbound::Health("gw1")
+    ));
+    assert!(matches!(
+        broker::classify("_meta/gw1/metrics"),
+        Inbound::Metrics("gw1")
+    ));
+    assert!(matches!(
+        broker::classify("site/area/line/u1/state/running"),
+        Inbound::Ignore
+    ));
+    assert!(matches!(
+        broker::classify("config/gw1/desired"),
+        Inbound::Ignore
+    ));
+}
+
+#[test]
+fn the_engines_session_outlives_an_outage() {
+    let options = broker::options(broker::Settings {
+        host: "mosquitto".into(),
+        port: 8883,
+        ca: Vec::new(),
+        cert: Vec::new(),
+        key: Vec::new(),
+        will_payload: br#"{"status":"offline"}"#.to_vec(),
+    });
+    assert!(
+        !options.clean_start(),
+        "a clean start would discard everything published while the engine \
+         was down, and the live stream is its primary source"
+    );
+    let expiry = options
+        .connect_properties()
+        .and_then(|p| p.session_expiry_interval)
+        .expect("a session expiry is set");
+    assert!(expiry >= 86_400, "session expiry is {expiry} s");
+    assert!(
+        options.max_packet_size().expect("a packet limit") >= 1024 * 1024,
+        "an oversized retained message is redelivered on every reconnect, so \
+         the failure is a permanent loop rather than one dropped message"
+    );
+}
+
+#[test]
+fn the_meta_topics_name_the_service() {
+    assert_eq!(broker::health_topic(), "_meta/modelling/health");
+    assert_eq!(broker::metrics_topic(), "_meta/modelling/metrics");
+}
+
+// --- model validation the follow-ups asked for ---------------------------
+
+#[test]
+fn more_shift_starts_than_a_window_key_can_hold_is_rejected() {
+    // WindowKey.seq_in_day is a u8, so it numbers 0..=255: 256 windows fit and
+    // the 257th start on a local date would collide with the first, two
+    // windows silently sharing one key.
+    let starts = |n: i64| -> Vec<NaiveTime> {
+        (0..n)
+            .map(|i| NaiveTime::from_hms_opt(0, 0, 0).unwrap() + Duration::minutes(i * 5))
+            .collect()
+    };
+
+    let mut m = model();
+    m.shifts.starts = starts(257);
+    let problems = modelling::model::validate(&m).expect_err("257 starts is one too many");
+    assert!(
+        problems.iter().any(|p| p.contains("shifts")),
+        "the problem must name the calendar: {problems:?}"
+    );
+
+    // 256 is the last count that fits, so it must still be accepted. The
+    // boundary is tested from both sides: a cap of 255 or of 257 fails one.
+    let mut ok = model();
+    ok.shifts.starts = starts(256);
+    assert_eq!(ok.shifts.starts.len(), 256);
+    modelling::model::validate(&ok).expect("256 starts still key uniquely");
+}
+
+#[test]
+fn an_unusable_sealing_fallback_is_rejected() {
+    for bad in [0.0, -1.0, f64::NAN] {
+        let mut m = model();
+        m.sealing_fallback_s = Some(bad);
+        let problems =
+            modelling::model::validate(&m).expect_err("a fallback of {bad} is not a horizon");
+        assert!(
+            problems.iter().any(|p| p.contains("sealing_fallback_s")),
+            "{problems:?}"
+        );
+    }
+    let mut m = model();
+    m.sealing_fallback_s = Some(5.0);
+    modelling::model::validate(&m).expect("five seconds is a horizon");
+}
+
+// --- replay, with two models and a redelivery -----------------------------
+
+fn replay_row(topic: &str, ts: DateTime<Utc>, n: i64, seq: i64) -> StoredRow {
+    StoredRow {
+        topic: topic.into(),
+        time: ts,
+        num: Some(n as f64),
+        num_i64: Some(n),
+        txt: None,
+        quality: 0,
+        seq,
+    }
+}
+
+const PRODUCED: &str = "raw/gw1/src1/ns=2;s=Produced";
+
+#[test]
+fn a_models_replay_does_not_feed_another_model_what_it_already_folded() {
+    // Two models read one raw topic. Each leg reads from its own model's
+    // watermark, but a row read for the older one reaches every model that
+    // maps the topic. The model whose checkpoint is later has folded it
+    // already, and taking it again would count it twice.
+    let mut other = model();
+    other.revision = "m2".into();
+    other.root = "other/area/line".into();
+    for a in &mut other.attributes {
+        a.path = a.path.replacen("site/", "other/", 1);
+    }
+    for k in &mut other.kpis {
+        k.path = k.path.replacen("site/", "other/", 1);
+    }
+    let cp = |from: DateTime<Utc>| {
+        let mut w = Watermark::default();
+        w.per_source.insert(SourceId("src1".into()), from);
+        checkpoint_with(w, at(5, 0, 0))
+    };
+    let mut r = router_with(
+        vec![model(), other],
+        HashMap::from([
+            ("m1".to_string(), cp(at(1, 0, 0))),
+            ("m2".to_string(), cp(at(3, 0, 0))),
+        ]),
+    );
+    for (ts, n, seq) in [(at(2, 0, 0), 100, 1), (at(4, 0, 0), 110, 2)] {
+        r.on_replay_row(&replay_row(PRODUCED, ts, n, seq), at(5, 0, 0));
+    }
+    r.set_publishing(true);
+    produced(
+        &mut r,
+        serde_json::json!(110),
+        "Int64",
+        at(13, 0, 0),
+        at(13, 0, 1),
+    );
+    let sealed = r.tick(at(13, 0, 2));
+
+    // m1 read both rows: 100 seeds the rule, 110 steps it by 10.
+    assert_eq!(
+        value_on(&sealed, "site/area/line/u1/kpi/produced"),
+        Some(serde_json::json!(10))
+    );
+    // m2's checkpoint was at 03:00, so the 02:00 row was never its to take:
+    // it sees only 110, which seeds its rule and counts nothing.
+    assert_eq!(
+        value_on(&sealed, "other/area/line/u1/kpi/produced"),
+        Some(serde_json::json!(0)),
+        "m2 folded a row that was older than its own watermark"
+    );
+}
+
+#[test]
+fn a_message_the_replay_already_folded_is_not_folded_again_when_it_arrives_live() {
+    // The broker's persistent session can deliver again what the historian
+    // stored and the replay read. A counter rule would count it twice: an
+    // older reading looks like a reset and re-seeds the rule, and the newer one
+    // that follows then steps from the old value all over again.
+    let mut r = router_with(vec![model()], HashMap::new());
+    r.on_replay_row(&replay_row(PRODUCED, at(1, 0, 0), 100, 1), at(4, 0, 0));
+    r.on_replay_row(&replay_row(PRODUCED, at(2, 0, 0), 140, 2), at(4, 0, 0));
+    r.set_publishing(true);
+
+    for (ts, n, seq) in [(at(1, 0, 0), 100, 1), (at(2, 0, 0), 140, 2)] {
+        let out = r.on_raw(
+            PRODUCED,
+            &raw(serde_json::json!(n), "Int64", ts, seq),
+            at(4, 0, 1),
+        );
+        assert!(out.is_empty(), "a redelivery published {:?}", topics(&out));
+    }
+    assert_eq!(
+        r.metrics().snapshot().get("duplicates_dropped_total"),
+        2.0,
+        "a dropped redelivery has to be counted"
+    );
+
+    // A genuinely new reading still goes through, and steps from 140.
+    r.on_raw(
+        PRODUCED,
+        &raw(serde_json::json!(150), "Int64", at(3, 0, 0), 3),
+        at(4, 0, 2),
+    );
+    produced(
+        &mut r,
+        serde_json::json!(150),
+        "Int64",
+        at(13, 0, 0),
+        at(13, 0, 1),
+    );
+    let sealed = r.tick(at(13, 0, 2));
+    assert_eq!(
+        value_on(&sealed, "site/area/line/u1/kpi/produced"),
+        Some(serde_json::json!(50)),
+        "40 from the replay and 10 live, and nothing twice"
+    );
+}
+
+#[test]
+fn nothing_seals_while_publishing_is_off_and_everything_due_seals_once_it_is_on() {
+    // Replay does not seal: that is how the lateness horizon stays off through
+    // it. The windows it rebuilt are sealed and published afterwards, which is
+    // right, since the engine was down when they should have sealed.
+    let mut r = router_with(vec![model()], HashMap::new());
+    r.on_replay_row(&replay_row(PRODUCED, at(1, 0, 0), 10, 1), at(14, 0, 0));
+    r.on_replay_row(&replay_row(PRODUCED, at(2, 0, 0), 15, 2), at(14, 0, 0));
+    r.on_replay_row(&replay_row(PRODUCED, at(13, 0, 0), 15, 3), at(14, 0, 0));
+
+    assert!(
+        r.tick(at(14, 0, 1)).is_empty(),
+        "the morning window is past its end, but a replay publishes nothing"
+    );
+    r.set_publishing(true);
+    let sealed = r.tick(at(14, 0, 2));
+    assert_eq!(
+        value_on(&sealed, "site/area/line/u1/kpi/produced"),
+        Some(serde_json::json!(5))
+    );
+}
+
+#[test]
+fn a_change_that_happened_during_the_replay_reaches_the_retained_topic() {
+    // Replay publishes nothing, so a state that changed while the engine was
+    // down would sit unannounced until the next change -- which, for a state
+    // that changes once a shift, is the next shift.
+    let mut r = router_with(vec![model()], HashMap::new());
+    for (ts, on) in [(at(1, 0, 0), true), (at(2, 0, 0), false)] {
+        r.on_replay_row(
+            &StoredRow {
+                topic: "raw/gw1/src1/ns=2;s=Running".into(),
+                time: ts,
+                num: Some(if on { 1.0 } else { 0.0 }),
+                num_i64: None,
+                txt: None,
+                quality: 0,
+                seq: 1,
+            },
+            at(3, 0, 0),
+        );
+    }
+    assert!(
+        r.flush_replayed_state().is_empty(),
+        "publishing is still off"
+    );
+    r.set_publishing(true);
+    let out = r.flush_replayed_state();
+    assert_eq!(out.len(), 1, "{:?}", topics(&out));
+    assert_eq!(out[0].topic, "site/area/line/u1/state/running");
+    assert_eq!(
+        body(&out[0])["value"],
+        false,
+        "the latest state, not the first"
+    );
+    assert_eq!(body(&out[0])["seq"], 0);
+    assert!(r.flush_replayed_state().is_empty(), "it is published once");
+}
+
+// --- restoring --------------------------------------------------------------
+
+#[test]
+fn a_restored_checkpoint_remembers_what_was_already_sealed() {
+    // A KPI is published once, when its window seals, and last_window records
+    // the newest. A sample from inside that window arriving after a restart
+    // must be dropped and counted, not folded into a window that would then
+    // be published again from a fraction of its data.
+    let morning = modelling::window::window_for(&model().shifts, at(3, 0, 0));
+    let mut cp = checkpoint_with(Watermark::default(), at(13, 0, 0));
+    cp.last_window
+        .insert("site/area/line/u1/kpi/produced".into(), morning);
+
+    let mut r = router_with(vec![model()], HashMap::from([("m1".to_string(), cp)]));
+    r.set_publishing(true);
+    produced(
+        &mut r,
+        serde_json::json!(10),
+        "Int64",
+        at(3, 0, 0),
+        at(13, 0, 1),
+    );
+    assert_eq!(r.metrics().snapshot().get("late_dropped_total"), 1.0);
+
+    // The afternoon is not sealed, so it still takes samples.
+    produced(
+        &mut r,
+        serde_json::json!(10),
+        "Int64",
+        at(13, 0, 0),
+        at(13, 0, 2),
+    );
+    assert_eq!(r.metrics().snapshot().get("late_dropped_total"), 1.0);
+}
+
+#[test]
+fn a_restored_draining_flag_does_not_block_sealing() {
+    // The flag described the gateway when the checkpoint was taken. A restore
+    // that kept it would hold every window until something cleared it.
+    let mut w = Watermark::default();
+    w.per_source.insert(SourceId("src1".into()), at(13, 0, 0));
+    w.draining.insert(modelling::model::GatewayId("gw1".into()));
+    w.disconnected.insert(SourceId("src2".into()));
+    let mut r = router_with(
+        vec![model()],
+        HashMap::from([("m1".to_string(), checkpoint_with(w, at(13, 0, 0)))]),
+    );
+    r.set_publishing(true);
+    running(&mut r, true, at(11, 59, 0), at(13, 0, 1));
+    running(&mut r, false, at(13, 0, 0), at(13, 0, 2));
+    assert!(!r.tick(at(13, 0, 3)).is_empty());
+    let cps = r.checkpoints(at(13, 0, 4));
+    assert!(cps[0].1.watermark.draining.is_empty());
+}
+
+// --- gateway going offline holds nothing -----------------------------------
+
+#[test]
+fn a_gateway_that_goes_offline_stops_holding_its_models_windows() {
+    // The gateway's own status is as hard a signal as a source's flag: every
+    // source behind an offline gateway is gone. Same timeline as the source
+    // test, so that only the status can explain the change.
+    let mut r = live(vec![model()]);
+    running(&mut r, true, at(11, 0, 0), at(11, 0, 1));
+    r.on_raw(
+        "raw/gw2/src2/ns=2;s=Level",
+        &raw(serde_json::json!(1.5), "Double", at(11, 58, 0), 1),
+        at(11, 58, 1),
+    );
+    running(&mut r, false, at(12, 0, 30), at(12, 0, 31));
+    assert!(r.tick(at(12, 0, 35)).is_empty());
+
+    r.on_health("gw2", &health("offline", &[]), at(12, 0, 36));
+    assert!(!r.tick(at(12, 0, 37)).is_empty());
+}
+
+// --- what the router refuses to guess --------------------------------------
+
+#[test]
+fn a_message_that_is_not_a_raw_envelope_is_counted_and_published_as_nothing() {
+    let mut r = live(vec![model()]);
+    for payload in [
+        &b"not json"[..],
+        br#"{"value": 1}"#,
+        br#"{"value":1,"type":"Int64","quality":"great","ts":"2026-12-02T01:00:00Z","seq":1}"#,
+        br#"{"value":1,"type":"Int64","quality":"good","ts":"yesterday","seq":1}"#,
+    ] {
+        assert!(r.on_raw(PRODUCED, payload, at(1, 0, 1)).is_empty());
+    }
+    assert_eq!(r.metrics().snapshot().get("decode_errors_total"), 4.0);
+}
+
+#[test]
+fn a_bad_reading_is_published_as_bad_and_is_not_an_unrepresentable_value() {
+    // A bad reading carries a null by contract. That null is the fault being
+    // reported, so it must not be mistaken for a value the engine cannot hold.
+    let mut r = live(vec![model()]);
+    let payload = serde_json::json!({
+        "value": null, "type": "Int64", "quality": "bad",
+        "ts": "2026-12-02T01:00:00.000Z", "gw_ts": "2026-12-02T01:00:00.000Z", "seq": 1,
+    })
+    .to_string();
+    let out = r.on_raw(PRODUCED, payload.as_bytes(), at(1, 0, 1));
+    assert_eq!(body(&out[0])["quality"], "bad");
+    assert_eq!(body(&out[0])["value"], serde_json::Value::Null);
+    assert_eq!(
+        r.metrics().snapshot().get("unrepresentable_values_total"),
+        0.0
+    );
+}
+
+// --- the poll task ---------------------------------------------------------
+
+/// A source that delivers `n` publishes and then waits for ever, as a quiet
+/// broker does.
+struct Script {
+    left: usize,
+}
+
+impl modelling::service::EventSource for Script {
+    async fn next_event(&mut self) -> Result<rumqttc::v5::Event, String> {
+        use rumqttc::v5::mqttbytes::v5::{Packet, Publish};
+        use rumqttc::v5::mqttbytes::QoS;
+        if self.left == 0 {
+            std::future::pending::<()>().await;
+        }
+        self.left -= 1;
+        let mut p = Publish::new(
+            "raw/gw1/src1/ns=2;s=Produced",
+            QoS::AtLeastOnce,
+            Vec::new(),
+            None,
+        );
+        p.pkid = 1;
+        Ok(rumqttc::v5::Event::Incoming(Packet::Publish(p)))
+    }
+}
+
+#[tokio::test]
+async fn the_poll_task_does_not_wait_for_the_task_that_processes() {
+    // The hard requirement. The processing end of the channel here is held and
+    // never read, which is a processing task parked inside a call that does
+    // not return -- the historian's deadlock. The poll task must still take
+    // every event off the source, because if it waited on the processor it
+    // could never again drain the request channel the processor is waiting on.
+    const N: usize = 50_000;
+    let metrics = Arc::new(Metrics::new());
+    let (tx, _rx_held_and_never_read) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(modelling::service::pump(
+        Script { left: N },
+        tx,
+        metrics.clone(),
+        || {},
+    ));
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while metrics.snapshot().get("queue_depth") < N as f64 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the poll task stalled at {} of {N} events with nobody processing",
+            metrics.snapshot().get("queue_depth")
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(!task.is_finished(), "it keeps polling after the burst");
+    task.abort();
+}
+
+#[tokio::test]
+async fn the_poll_task_stops_when_nothing_is_left_to_process() {
+    let metrics = Arc::new(Metrics::new());
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    drop(rx);
+    let task = tokio::spawn(modelling::service::pump(
+        Script { left: 10 },
+        tx,
+        metrics,
+        || {},
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("a poll task with no consumer must end, not spin")
+        .unwrap();
+}
+
+// --- the database boot path ----------------------------------------------
+
+const DATABASE_URL: &str = "postgres://uns:uns@localhost:5432/uns";
+
+fn unique() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+}
+
+async fn connect() -> tokio_postgres::Client {
+    let (client, connection) = tokio_postgres::connect(DATABASE_URL, tokio_postgres::NoTls)
+        .await
+        .unwrap_or_else(|e| panic!("connect to {DATABASE_URL}: {e}"));
+    tokio::spawn(async move {
+        if let Err(e) = connection.await {
+            eprintln!("database connection closed: {e}");
+        }
+    });
+    client
+}
+
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn boot_creates_the_checkpoint_table_before_it_restores() {
+    // The failure this pins is a first start on a fresh install: `restore`
+    // does not create its own table, so without `ensure_schema` first the
+    // engine dies with "relation engine_checkpoints does not exist" instead
+    // of getting None and starting clean. The table is dropped here rather
+    // than assumed absent, so the test is not green only on a fresh database.
+    //
+    // And a model is seeded, because `restore` is called once per model: boot
+    // onto a database with no models never reaches it, and the test would be
+    // green with the fix deleted.
+    let client = connect().await;
+    client
+        .batch_execute("DROP TABLE IF EXISTS engine_checkpoints")
+        .await
+        .expect("drop the checkpoint table");
+
+    let mut m = model();
+    m.revision = format!("test-boot-{}", unique());
+    let path = std::env::temp_dir().join(format!("{}.json", m.revision));
+    std::fs::write(&path, serde_json::to_string(&m).unwrap()).unwrap();
+
+    let metrics = Arc::new(Metrics::new());
+    let booted = modelling::service::boot(
+        &client,
+        std::slice::from_ref(&path),
+        Config::default(),
+        metrics.clone(),
+        64,
+    )
+    .await;
+    let _ = client
+        .execute("DELETE FROM models WHERE revision = $1", &[&m.revision])
+        .await;
+    let _ = std::fs::remove_file(&path);
+    let router = booted.expect("a boot onto a database with no checkpoint table starts clean");
+
+    assert!(router.model_count() >= 1, "the seeded model must have run");
+    assert!(router.replay_legs().is_empty());
+    assert_eq!(metrics.readiness(), Readiness::Ready);
+
+    let exists: bool = client
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.tables
+                            WHERE table_name = 'engine_checkpoints')",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(exists, "boot must leave the table it needs behind it");
+}
+
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn a_models_sealing_fallback_survives_a_round_trip_through_postgres() {
+    // The follow-up needed a column on `models` as well as a field in the
+    // fixture schema; a field that does not reach the database is a field the
+    // running engine never sees.
+    let client = connect().await;
+    modelling::schema::ensure_schema(&client)
+        .await
+        .expect("ensure schema");
+
+    let mut m = model();
+    m.revision = format!("test-fallback-{}", unique());
+    m.sealing_fallback_s = Some(12.5);
+    let dir = std::env::temp_dir().join(format!("{}.json", m.revision));
+    std::fs::write(&dir, serde_json::to_string(&m).unwrap()).unwrap();
+
+    modelling::schema::seed_from_json(&client, &dir)
+        .await
+        .expect("seed");
+    let loaded = modelling::schema::load_models(&client)
+        .await
+        .expect("load")
+        .into_iter()
+        .find(|l| l.revision == m.revision)
+        .expect("the seeded model loads");
+    assert_eq!(loaded.sealing_fallback_s, Some(12.5));
+
+    let _ = client
+        .execute("DELETE FROM models WHERE revision = $1", &[&m.revision])
+        .await;
+    let _ = std::fs::remove_file(&dir);
+}
+
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn boot_replays_each_source_from_its_own_watermark() {
+    // The decision, end to end through a database. Two sources, each with a
+    // counter, one watermark apiece. The fast source's counter sits at 110
+    // when its checkpoint is taken; its table holds 100 @t0, 110 @t1, 130 @t2.
+    //
+    // Replayed from the minimum watermark (t0) it would be fed 100, which
+    // reads as a reset and re-seeds the rule, and then 110 again, which counts
+    // ten that were already counted: 30. Replayed from its own (t1) it counts
+    // only what happened since: 20. The slow source is behind, at 5 @t0 with
+    // 8 @t1 and 9 @t2 still to come, and a single `from` at the maximum would
+    // skip its t1 row; per-source it takes both.
+    let client = connect().await;
+    let tag = unique();
+    let (fast, slow) = (format!("fast{tag}"), format!("slow{tag}"));
+    let topic = |src: &str| format!("raw/gw1/{src}/ns=2;s=N");
+
+    let attr = |id: u32, src: &str, path: &str| Attribute {
+        id: AttrId(id),
+        path: path.into(),
+        raw_topic: topic(src),
+        gateway: "gw1".into(),
+        source: src.into(),
+        kind: AttrKind::Integer,
+        transform: Transform::None,
+        unit: None,
+    };
+    let rule = |id: u32, a: u32, event: &str| Rule {
+        id: RuleId(id),
+        attr: AttrId(a),
+        kind: RuleKind::CounterDelta { max_step: 1000 },
+        event: event.into(),
+    };
+    let kpi = |id: u32, event: &str| Kpi {
+        id: KpiId(id),
+        path: format!("site/area/line/kpi/{event}"),
+        kind: KpiKind::Count,
+        inputs: vec![KpiInput::Event(event.into())],
+        unit: None,
+        ideal_cycle_time_s: None,
+    };
+    let mut m = model();
+    m.revision = format!("test-legs-{tag}");
+    m.attributes = vec![
+        attr(1, &fast, "site/area/line/state/fast"),
+        attr(2, &slow, "site/area/line/state/slow"),
+    ];
+    m.rules = vec![rule(1, 1, "fast_done"), rule(2, 2, "slow_done")];
+    m.kpis = vec![kpi(1, "fast_done"), kpi(2, "slow_done")];
+    m.shifts.starts = Vec::new();
+
+    // Yesterday, so the window those rows fall in is over by the time live
+    // data arrives and can be sealed by it.
+    let day = Utc::now().date_naive().pred_opt().unwrap();
+    let t = |h: u32| Utc.from_utc_datetime(&day.and_hms_opt(h, 0, 0).unwrap());
+    for (src, rows) in [
+        (&fast, [(1, 100i64), (2, 110), (3, 130)]),
+        (&slow, [(1, 5), (2, 8), (3, 9)]),
+    ] {
+        client
+            .execute(
+                "INSERT INTO topics (topic, kind) VALUES ($1, 'raw') ON CONFLICT DO NOTHING",
+                &[&topic(src)],
+            )
+            .await
+            .unwrap();
+        for (h, n) in rows {
+            client
+                .execute(
+                    "INSERT INTO samples (time, topic_id, num, num_i64, quality, seq)
+                     SELECT $2, id, $3, $4, 0, $5 FROM topics WHERE topic = $1",
+                    &[&topic(src), &t(h), &(n as f64), &n, &(h as i64)],
+                )
+                .await
+                .unwrap();
+        }
+    }
+
+    let path = std::env::temp_dir().join(format!("{}.json", m.revision));
+    std::fs::write(&path, serde_json::to_string(&m).unwrap()).unwrap();
+    modelling::checkpoint::ensure_schema(&client).await.unwrap();
+    let mut w = Watermark::default();
+    w.per_source.insert(SourceId(fast.clone()), t(2));
+    w.per_source.insert(SourceId(slow.clone()), t(1));
+    let mut cp = checkpoint_with(w, t(2));
+    cp.rules.insert(
+        RuleId(1),
+        modelling::rule::RuleState {
+            last: Some(Value::Int(110)),
+        },
+    );
+    cp.rules.insert(
+        RuleId(2),
+        modelling::rule::RuleState {
+            last: Some(Value::Int(5)),
+        },
+    );
+    modelling::checkpoint::save(&client, &m.revision, &cp)
+        .await
+        .unwrap();
+
+    let metrics = Arc::new(Metrics::new());
+    let booted = modelling::service::boot(
+        &client,
+        std::slice::from_ref(&path),
+        Config::default(),
+        metrics.clone(),
+        2, // a small batch, so the legs page
+    )
+    .await;
+
+    // Clean up before asserting, so a failure leaves nothing behind.
+    let _ = client
+        .execute("DELETE FROM models WHERE revision = $1", &[&m.revision])
+        .await;
+    let _ = client
+        .execute(
+            "DELETE FROM engine_checkpoints WHERE model = $1",
+            &[&m.revision],
+        )
+        .await;
+    let _ = std::fs::remove_file(&path);
+    let pattern = format!("raw/gw1/%{tag}/%");
+    let _ = client
+        .execute(
+            "DELETE FROM samples WHERE topic_id IN (SELECT id FROM topics WHERE topic LIKE $1)",
+            &[&pattern],
+        )
+        .await;
+    let _ = client
+        .execute("DELETE FROM topics WHERE topic LIKE $1", &[&pattern])
+        .await;
+
+    let mut r = booted.expect("boot with a checkpoint replays");
+    assert_eq!(
+        metrics.snapshot().get("replayed_rows_total"),
+        3.0,
+        "fast from t1 reads one row, slow from t1 reads two, nothing is read twice"
+    );
+
+    // Live data for both, today, so the yesterday window seals on event time.
+    let now = Utc::now();
+    for src in [&fast, &slow] {
+        let n = if *src == fast { 130 } else { 9 };
+        r.on_raw(
+            &topic(src),
+            &raw(serde_json::json!(n), "Int64", now, 10),
+            now,
+        );
+    }
+    let sealed = r.tick(now);
+    assert_eq!(
+        value_on(&sealed, "site/area/line/kpi/fast_done"),
+        Some(serde_json::json!(20)),
+        "the fast source counted something it had already counted, or lost something"
+    );
+    assert_eq!(
+        value_on(&sealed, "site/area/line/kpi/slow_done"),
+        Some(serde_json::json!(4))
+    );
+}
