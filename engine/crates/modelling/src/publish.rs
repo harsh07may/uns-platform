@@ -140,10 +140,17 @@ fn window_order(w: &WindowKey) -> (chrono::NaiveDate, u8) {
     (w.local_date, w.seq_in_day)
 }
 
-/// A KPI, retained, timestamped by `v.ts` (the window's end). Judged by
-/// window identity, not time: the same window replaces its retained message
-/// (a reopened window's recomputation, with a new `seq`), a newer window
-/// replaces an older one, and a late message for an older window is dropped.
+/// A KPI, timestamped by `v.ts` (the window's end). Judged by window identity,
+/// not time.
+///
+/// The retained `…/kpi/<kpi>` topic holds the current value, the newest
+/// window's. The same window replaces its retained message (a reopened
+/// window's recomputation, with a new `seq`) and a newer window replaces an
+/// older one. A revision of an *older* window is a historical fact, not a
+/// current value: it is published, so a correction reaches subscribers and the
+/// historian, but not retained and without moving the newest-window mark, so it
+/// cannot overwrite what the topic shows now. A published number may be
+/// revised, never silently.
 pub fn kpi_message(
     p: &mut Publisher,
     kpi: &Kpi,
@@ -151,18 +158,18 @@ pub fn kpi_message(
     window: &WindowKey,
     model: &str,
 ) -> Option<Message> {
-    if p.last_window
+    let current = !p
+        .last_window
         .get(&kpi.path)
-        .is_some_and(|last| window_order(window) < window_order(last))
-    {
-        return None;
+        .is_some_and(|last| window_order(window) < window_order(last));
+    if current {
+        p.last_window.insert(kpi.path.clone(), window.clone());
     }
-    p.last_window.insert(kpi.path.clone(), window.clone());
     let unit = v.unit.as_deref().or(kpi.unit.as_deref());
     Some(build(
         p,
         &kpi.path,
-        true,
+        current,
         Body {
             value: &v.value,
             quality: v.quality,
@@ -387,13 +394,43 @@ mod tests {
     #[test]
     fn a_kpi_for_an_older_window_never_replaces_a_newer_ones_retained_value() {
         let mut p = Publisher::default();
-        assert!(kpi_message(&mut p, &kpi(), &kv(5, 100), &win(3, 0), "m1").is_some());
-        // Older by date.
-        assert!(kpi_message(&mut p, &kpi(), &kv(9, 50), &win(2, 1), "m1").is_none());
-        // Same date, earlier position in the day.
-        assert!(kpi_message(&mut p, &kpi(), &kv(9, 60), &win(3, 0), "m1").is_some());
-        assert!(kpi_message(&mut p, &kpi(), &kv(5, 200), &win(3, 1), "m1").is_some());
-        assert!(kpi_message(&mut p, &kpi(), &kv(9, 150), &win(3, 0), "m1").is_none());
+        assert!(
+            kpi_message(&mut p, &kpi(), &kv(5, 100), &win(3, 0), "m1")
+                .unwrap()
+                .retain
+        );
+        // Older by date: produced, not retained.
+        let old = kpi_message(&mut p, &kpi(), &kv(9, 50), &win(2, 1), "m1").unwrap();
+        assert!(!old.retain);
+        // Same window as the newest: its revision replaces the retained value.
+        assert!(
+            kpi_message(&mut p, &kpi(), &kv(9, 60), &win(3, 0), "m1")
+                .unwrap()
+                .retain
+        );
+        // A newer window moves the mark, and then the same date's earlier
+        // position in the day is the older one.
+        assert!(
+            kpi_message(&mut p, &kpi(), &kv(5, 200), &win(3, 1), "m1")
+                .unwrap()
+                .retain
+        );
+        assert!(
+            !kpi_message(&mut p, &kpi(), &kv(9, 150), &win(3, 0), "m1")
+                .unwrap()
+                .retain
+        );
+        // The older revisions did not move the mark: the newest is still 3/1.
+        assert_eq!(p.last_window["plant/line1/cell1/kpi/good_count"], win(3, 1));
+    }
+
+    #[test]
+    fn a_revision_of_an_older_window_is_still_produced_with_a_new_seq() {
+        let mut p = Publisher::default();
+        kpi_message(&mut p, &kpi(), &kv(5, 100), &win(3, 0), "m1").unwrap();
+        let old = kpi_message(&mut p, &kpi(), &kv(9, 50), &win(2, 1), "m1").unwrap();
+        assert_eq!(json(&old)["value"], 9);
+        assert_eq!(json(&old)["seq"], 1, "the topic's seq still counts it");
     }
 
     #[test]
@@ -409,7 +446,11 @@ mod tests {
         // only the window identity says it is old.
         let mut p = Publisher::default();
         assert!(kpi_message(&mut p, &kpi(), &kv(5, 100), &win(3, 0), "m1").is_some());
-        assert!(kpi_message(&mut p, &kpi(), &kv(9, 999), &win(2, 0), "m1").is_none());
+        assert!(
+            !kpi_message(&mut p, &kpi(), &kv(9, 999), &win(2, 0), "m1")
+                .unwrap()
+                .retain
+        );
     }
 
     #[test]

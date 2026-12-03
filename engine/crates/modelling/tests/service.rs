@@ -368,6 +368,7 @@ fn checkpoint_with(watermark: Watermark, saved_at: DateTime<Utc>) -> Checkpoint 
         last_window: HashMap::new(),
         last_value: HashMap::new(),
         saved_at,
+        reopened: Default::default(),
     }
 }
 
@@ -810,6 +811,121 @@ fn a_reading_older_than_the_newest_does_not_go_through_a_rule() {
         .find(|m| m.topic == "site/area/line/events/produced")
         .expect("the counter stepped");
     assert_eq!(body(event)["value"], 10);
+}
+
+/// The uptime KPI's messages in a tick, with whether each was retained.
+fn uptime_msgs(msgs: &[Message]) -> Vec<(serde_json::Value, bool)> {
+    msgs.iter()
+        .filter(|m| m.topic == "site/area/line/u1/kpi/uptime")
+        .map(|m| (body(m)["value"].clone(), m.retain))
+        .collect()
+}
+
+#[test]
+fn a_revision_of_the_newest_window_is_retained() {
+    // The retained topic shows the current value, which is the newest
+    // window's: a correction to it must replace what is shown.
+    let mut r = live(vec![model()]);
+    running(&mut r, true, at(1, 0, 0), at(1, 0, 1));
+    let first = r.tick(at(12, 1, 0));
+    assert_eq!(
+        uptime_msgs(&first),
+        vec![(serde_json::json!(39600.0), true)]
+    );
+
+    running(&mut r, false, at(2, 0, 0), at(12, 2, 0));
+    let second = r.tick(at(12, 2, 30));
+    assert_eq!(
+        uptime_msgs(&second),
+        vec![(serde_json::json!(3600.0), true)]
+    );
+}
+
+#[test]
+fn a_revision_of_an_older_window_is_produced_but_not_retained() {
+    // A past window's correction is a historical fact, not a current value:
+    // it reaches subscribers and the historian, and the retained topic goes on
+    // showing the newest window.
+    let mut r = live(vec![model()]);
+    running(&mut r, true, at(1, 0, 0), at(1, 0, 1));
+    running(&mut r, false, at(13, 0, 0), at(13, 0, 1));
+    let first = r.tick(next_day(12, 1, 0));
+    // Each the newest when it was published, so each retained.
+    assert_eq!(
+        uptime_msgs(&first),
+        vec![
+            (serde_json::json!(39600.0), true),
+            // On from noon, the state carried in, until the 13:00 reading.
+            (serde_json::json!(3600.0), true),
+            // The next morning, off throughout, with no reading in it.
+            (serde_json::json!(0.0), true)
+        ]
+    );
+
+    // A late reading inside the morning window, which is no longer the newest.
+    running(&mut r, false, at(2, 0, 0), next_day(12, 2, 0));
+    let second = r.tick(next_day(12, 2, 30));
+    assert_eq!(
+        uptime_msgs(&second),
+        vec![(serde_json::json!(3600.0), false)],
+        "the correction must be produced, and must not be retained"
+    );
+    let m = second
+        .iter()
+        .find(|m| m.topic == "site/area/line/u1/kpi/uptime")
+        .unwrap();
+    assert_eq!(body(m)["seq"], 3, "the fourth publication on the topic");
+}
+
+#[test]
+fn a_window_reopened_before_a_crash_is_still_republished_after_the_restore() {
+    let mut r = live(vec![model()]);
+    produced(
+        &mut r,
+        serde_json::json!(10),
+        "Int64",
+        at(1, 0, 0),
+        at(1, 0, 1),
+    );
+    produced(
+        &mut r,
+        serde_json::json!(15),
+        "Int64",
+        at(2, 0, 0),
+        at(2, 0, 1),
+    );
+    r.tick(at(12, 1, 0));
+    // Reopened, and not yet republished: the checkpoint is taken here.
+    produced(
+        &mut r,
+        serde_json::json!(20),
+        "Int64",
+        at(11, 0, 0),
+        at(12, 2, 0),
+    );
+    let saved = r.checkpoints(at(12, 2, 1));
+    assert_eq!(saved[0].1.reopened.len(), 1);
+
+    let restore = |cp: Checkpoint| {
+        let mut r = router_with(vec![model()], HashMap::from([("m1".to_string(), cp)]));
+        r.set_publishing(true);
+        r.tick(at(12, 3, 0))
+    };
+    let out = restore(saved[0].1.clone());
+    let m = out
+        .iter()
+        .find(|m| m.topic == "site/area/line/u1/kpi/produced")
+        .expect("the revision survived the crash");
+    assert_eq!(body(m)["value"], 10);
+    assert_eq!(body(m)["seq"], 1);
+
+    // Control: without the flag the restored window is closed and quiet,
+    // which is the silent loss.
+    let mut without = saved[0].1.clone();
+    without.reopened.clear();
+    assert!(restore(without)
+        .iter()
+        .all(|m| m.topic != "site/area/line/u1/kpi/produced"));
 }
 
 // --- lineage ---------------------------------------------------------------

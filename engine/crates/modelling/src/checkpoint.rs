@@ -19,7 +19,7 @@
 //! The engine owns this table ([`ensure_schema`] creates it at boot); it
 //! never writes `samples` or `topics`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,10 @@ pub struct Checkpoint {
     pub last_window: HashMap<String, WindowKey>,
     pub last_value: HashMap<String, Value>,
     pub saved_at: DateTime<Utc>,
+    /// Closed windows that took late data and have not been republished yet.
+    /// Part of window state: lost, a crash between a reopen and its republish
+    /// would drop a revision with nothing failing.
+    pub reopened: HashSet<WindowKey>,
 }
 
 impl Checkpoint {
@@ -71,10 +75,17 @@ impl Checkpoint {
             last_window: p.last_window.clone(),
             last_value: p.last_value.clone(),
             saved_at,
+            reopened: HashSet::new(),
         }
     }
 
     /// A publisher with the saved publication memory.
+    /// The same checkpoint carrying the closed windows awaiting republication.
+    pub fn with_reopened(mut self, reopened: HashSet<WindowKey>) -> Self {
+        self.reopened = reopened;
+        self
+    }
+
     pub fn publisher(&self) -> Publisher {
         Publisher {
             seq: self.seq.clone(),
@@ -96,6 +107,8 @@ struct Stored {
     last_ts: HashMap<String, DateTime<Utc>>,
     last_window: HashMap<String, WindowKey>,
     last_value: HashMap<String, Value>,
+    #[serde(default)]
+    reopened: Vec<WindowKey>,
 }
 
 /// Creates the checkpoint table if it is missing. Call once at boot: the
@@ -135,6 +148,7 @@ pub async fn save(client: &Client, model: &str, cp: &Checkpoint) -> Result<(), C
         last_ts: cp.last_ts.clone(),
         last_window: cp.last_window.clone(),
         last_value: cp.last_value.clone(),
+        reopened: cp.reopened.iter().cloned().collect(),
     };
     let state = serde_json::to_value(&stored)?;
     client
@@ -170,5 +184,6 @@ pub async fn restore(client: &Client, model: &str) -> Result<Option<Checkpoint>,
         last_window: s.last_window,
         last_value: s.last_value,
         saved_at,
+        reopened: s.reopened.into_iter().collect(),
     }))
 }

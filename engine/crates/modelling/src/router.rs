@@ -262,6 +262,7 @@ impl ModelState {
             .filter_map(|w| window_span(&self.model.shifts, w))
             .map(|(_, end)| end)
             .max();
+        self.dirty = cp.reopened.clone();
         // A restored window that ends before that was closed, and may reopen.
         if let Some(until) = self.closed_until {
             for key in self.windows.keys() {
@@ -997,7 +998,8 @@ impl Router {
                         m.rules.clone(),
                         &m.publisher,
                         now,
-                    ),
+                    )
+                    .with_reopened(m.dirty.clone()),
                 )
             })
             .collect()

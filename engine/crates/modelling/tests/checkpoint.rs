@@ -112,7 +112,9 @@ fn checkpoint(saved_at: DateTime<Utc>) -> Checkpoint {
     p.last_ts.insert("a/b".into(), t(400));
     p.last_window.insert("k/x".into(), win(2, 1));
     p.last_value.insert("a/b".into(), Value::Text("run".into()));
+    // One closed window awaiting republication, so the round trip carries it.
     Checkpoint::capture(wm, windows, rules, &p, saved_at)
+        .with_reopened(std::collections::HashSet::from([win(2, 0)]))
 }
 
 #[tokio::test]
@@ -258,7 +260,11 @@ async fn a_restored_publisher_still_drops_an_older_window_and_keeps_event_time()
     let mut back = restore(&client, &m).await.unwrap().unwrap().publisher();
     cleanup(&client, &m).await;
     // The anti-goal: a replayed older window must not replace the newer one.
-    assert!(kpi_message(&mut back, &kpi, &kv(9), &win(2, 1), "m").is_none());
+    assert!(
+        !kpi_message(&mut back, &kpi, &kv(9), &win(2, 1), "m")
+            .unwrap()
+            .retain
+    );
     // Event time and last value came back too.
     assert!(state_message(
         &mut back,
