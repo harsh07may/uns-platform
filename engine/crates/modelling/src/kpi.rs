@@ -170,7 +170,23 @@ pub fn finish(
                 let availability = avail_s / len_s;
                 let performance = ideal * made as f64 / avail_s;
                 let quality = (made - rejected) as f64 / made as f64;
-                Value::Real(availability * performance * quality)
+                let oee = availability * performance * quality;
+                // Deliberately not clamped, and quality is left alone:
+                // an OEE above 1 is impossible, and hiding it under a
+                // plausible 100% would be a quiet lie. Say so where it can
+                // be found.
+                if oee > 1.0 {
+                    tracing::warn!(
+                        kpi = kpi.id.0,
+                        path = %kpi.path,
+                        window = ?window,
+                        oee,
+                        "oee above 1.0: more units were counted than the ideal cycle time \
+                         allows in the available time; an outage's counter increment has \
+                         probably landed in this window, or the ideal cycle time is wrong"
+                    );
+                }
+                Value::Real(oee)
             }
         }
     };
@@ -518,6 +534,15 @@ mod tests {
     }
 
     #[test]
+    fn cycle_time_ignores_a_zero_delta_emission() {
+        // A delta of 0 would divide an interval by zero and give infinity.
+        let k = kpi(KpiKind::CycleTime, vec![ev("c")], None);
+        let mut es = cyc(&[0, 10]);
+        es.push(good("c", 0, at(0, 0, 20)));
+        approx(real(run(&k, &short_window(), &es)), 10.0);
+    }
+
+    #[test]
     fn cycle_time_ignores_other_events() {
         let k = kpi(KpiKind::CycleTime, vec![ev("c")], None);
         let mut es = cyc(&[0, 10]);
@@ -589,6 +614,17 @@ mod tests {
     }
 
     #[test]
+    fn oee_above_one_is_reported_uncapped() {
+        // A = .5; P = 10*720/1800 = 4; Q = 1; product 2. The excess is deliberate: an
+        // OEE over 100% means a wrong ideal cycle time or an outage's counter
+        // increment landing in this window, and clamping it would hide that
+        // behind a plausible-looking number.
+        let v = real(oee(Some(10.0), 1800, 720, 0));
+        assert!(v > 1.0);
+        approx(v, 2.0);
+    }
+
+    #[test]
     fn oee_with_quality_exactly_zero_is_a_true_zero() {
         // every unit rejected
         approx(real(oee(Some(10.0), 1800, 90, 90)), 0.0);
@@ -620,6 +656,18 @@ mod tests {
         let k = oee_kpi(Some(10.0));
         let mut acc = WindowAccum::default();
         fold(&mut acc, &k, &good("made", 5, at(0, 5, 0)));
+        assert_eq!(finish(&acc, &k, &short_window(), &cal()), None);
+    }
+
+    #[test]
+    fn oee_is_none_for_a_negative_produced_count() {
+        // rejected (-6) is not greater than made (-5), so only the sign check
+        // refuses this.
+        let k = oee_kpi(Some(10.0));
+        let mut acc = WindowAccum::default();
+        feed(&mut acc, &k, 1, "run", at(0, 0, 0), Quality::Good);
+        fold(&mut acc, &k, &good("made", -5, at(0, 5, 0)));
+        fold(&mut acc, &k, &good("rej", -6, at(0, 6, 0)));
         assert_eq!(finish(&acc, &k, &short_window(), &cal()), None);
     }
 
