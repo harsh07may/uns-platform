@@ -477,6 +477,15 @@ git commit -am "feat(modelling): UNS publishing with per-topic seq and drop-if-o
     restart a recomputed KPI for an *older* window would overwrite the retained
     message of a newer one — the design's stated anti-goal, "a KPI that is
     quietly wrong after a replay". Checkpoint all three together.
+  - **Task 9 also adds `last_value: HashMap<String, Value>` to `Publisher`**,
+    recorded on every successful state publish and checkpointed with the rest.
+    Without it, staleness cannot republish at all: `stale::on_health` returns
+    `AttrId`s, `state_message` needs a `Value`, and nothing in the engine stores
+    the last published value. The design requires an attribute to be marked
+    stale *and republished*, so the path has to exist. Keeping it on `Publisher`
+    puts all publication memory in one place and one checkpoint.
+  - `Publisher` should derive `Serialize`/`Deserialize` while Task 9 is there —
+    one line, and its fields are already public and serde-capable.
     — all serde-serializable, which is why Tasks 4, 5 and 6 require it of their state types
   - `async fn save(client: &Client, model: &str, cp: &Checkpoint) -> Result<(), CheckpointError>`
   - `async fn restore(client: &Client, model: &str) -> Result<Option<Checkpoint>, CheckpointError>`
@@ -689,3 +698,15 @@ the ledger.
   returning zero instead of `None`. The real fix is at the emission layer and
   is recorded against Task 4. Affects `count`, `rate`, `ratio` and `oee`;
   `cycle_time` mildly; `time_in_state` not at all.
+
+- **KPI and event lineage is weaker than state's (from Task 8's review).** For
+  those two, `source` is the message's own topic rather than a raw topic,
+  because an `Emission` does not carry one. For a KPI aggregating many events
+  there is no single raw topic, so its own topic is arguably the honest answer;
+  for an **event** there is exactly one, and it is not being carried. The design
+  says every published value has lineage. Settle it by deciding whether
+  `Emission` should carry its raw topic — **Task 11** has the attribute at hand
+  and is the cheapest place to decide.
+- **`Unmapped` has no flush (from Task 8's review).** A pending count is lost if
+  unmapped traffic stops mid-interval. **Task 11** owns shutdown and should
+  report the remainder.
