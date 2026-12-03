@@ -12,8 +12,16 @@
 //!   *event* time and not by which window happens to be open;
 //! - the **state a window begins in**, carried across a boundary, so a window
 //!   that opens mid-state counts from its start;
-//! - **what is sealed**, so a sealed window is neither finished twice nor
-//!   reopened by a late sample;
+//! - **closing and sealing**, which are different events. A window *closes*
+//!   when it is computed and published (the watermark passed its end, or the
+//!   quiet fallback). Its accumulator is kept, and late data *reopens* it: it
+//!   is recomputed and republished with a new `seq`. It is *sealed* only at
+//!   [`Config::lateness_horizon`], when the accumulator is discarded to bound
+//!   memory and later data is counted and dropped. A republish goes through the
+//!   same gate as a close, so a draining gateway yields one revision, not one
+//!   per message. A retained KPI topic holds the newest window, so reopening an
+//!   older one than the newest published is dropped by the publisher's
+//!   drop-if-older, as designed;
 //! - the **draining signal** and how long a reading of it is believed;
 //! - **replay**: one leg per source, each from its own watermark, with
 //!   publishing suppressed.
@@ -86,6 +94,10 @@ pub struct Config {
     /// change-of-value, and a source can be quiet for minutes without being
     /// gone. A source that is gone says so through `connected` on its
     /// gateway's health, which does not wait for this.
+    ///
+    /// The 60 s interval is a guess, not a measurement: nothing in the model
+    /// says how fast its sources are sampled. A source that dies without its
+    /// gateway noticing holds windows open this long.
     pub idle_after: Duration,
     /// How long a non-zero `buffer_depth` is believed without being refreshed.
     /// A gateway reports every ten seconds, so three missed reports means it is
@@ -93,8 +105,18 @@ pub struct Config {
     /// and then died would block every window of its models for good, with
     /// nothing in the log.
     pub drain_stale_after: Duration,
-    /// The sealing fallback for a model that sets none.
+    /// The sealing fallback for a model that sets none. It decides when a
+    /// window *closes*: is computed and published.
     pub default_fallback: Duration,
+    /// How long after a window's end its accumulator is kept. Closing and
+    /// sealing are different events. A closed window keeps its accumulator, and
+    /// a sample that arrives for it reopens it: refold, recompute, republish
+    /// with a new `seq`, so a revision is visible and not silent. Only past this
+    /// horizon is the accumulator discarded and later data counted and dropped,
+    /// and that is all the horizon is for: it bounds memory. It must be longer
+    /// than the longest outage worth recovering from; 26 hours is a shift of
+    /// margin over the day a gateway might be buffering.
+    pub lateness_horizon: Duration,
 }
 
 impl Default for Config {
@@ -103,6 +125,7 @@ impl Default for Config {
             idle_after: window::idle_timeout_for(Duration::seconds(60)),
             drain_stale_after: Duration::seconds(30),
             default_fallback: window::DEFAULT_FALLBACK,
+            lateness_horizon: Duration::hours(26),
         }
     }
 }
@@ -139,10 +162,15 @@ struct ModelState {
     rules_by_attr: HashMap<AttrId, Vec<usize>>,
     /// One accumulator per KPI, per open window.
     windows: HashMap<WindowKey, HashMap<KpiId, WindowAccum>>,
-    /// Everything before this instant has been sealed and published. Sealing
-    /// is monotone in window order, so a single instant describes the whole
-    /// sealed prefix.
-    sealed_until: Option<DateTime<Utc>>,
+    /// Windows already computed and published. Their accumulators are kept
+    /// until the lateness horizon, so late data can reopen them.
+    closed: HashSet<WindowKey>,
+    /// Closed windows that have taken data since, to be republished.
+    dirty: HashSet<WindowKey>,
+    /// Everything before this instant has been closed. Closing is monotone in
+    /// window order, so one instant describes the whole closed prefix. A sample
+    /// before it whose window has no accumulator was sealed, and is dropped.
+    closed_until: Option<DateTime<Utc>>,
     /// The latest value of each attribute and when it was stamped: what a
     /// window that opens later begins in.
     carry: HashMap<AttrId, (Value, DateTime<Utc>)>,
@@ -187,7 +215,9 @@ impl ModelState {
             rules: HashMap::new(),
             rules_by_attr,
             windows: HashMap::new(),
-            sealed_until: None,
+            closed: HashSet::new(),
+            dirty: HashSet::new(),
+            closed_until: None,
             carry: HashMap::new(),
             replay_floor: HashMap::new(),
             replayed_until: HashMap::new(),
@@ -226,12 +256,20 @@ impl ModelState {
 
         // What was published is what was sealed: a KPI is published exactly
         // once, when its window seals, and `last_window` remembers the newest.
-        self.sealed_until = cp
+        self.closed_until = cp
             .last_window
             .values()
             .filter_map(|w| window_span(&self.model.shifts, w))
             .map(|(_, end)| end)
             .max();
+        // A restored window that ends before that was closed, and may reopen.
+        if let Some(until) = self.closed_until {
+            for key in self.windows.keys() {
+                if window_span(&self.model.shifts, key).is_some_and(|(_, end)| end <= until) {
+                    self.closed.insert(key.clone());
+                }
+            }
+        }
     }
 
     fn attr(&self, id: AttrId) -> Option<&Attribute> {
@@ -272,12 +310,21 @@ impl ModelState {
     /// Opens the window `key` if it is not open, seeding every state-measuring
     /// KPI with what its attribute was doing when the window began.
     fn ensure_window(&mut self, key: &WindowKey) {
+        self.open_window(key, false);
+    }
+
+    /// Opens `key` if it is not open. With `only_seeded` it opens it only if
+    /// some KPI begins the window in a carried-in state, and keeps only those
+    /// KPIs' accumulators: a window with no samples and no state carried into
+    /// it has no basis for a number. Returns whether the window exists.
+    fn open_window(&mut self, key: &WindowKey, only_seeded: bool) -> bool {
         if self.windows.contains_key(key) {
-            return;
+            return true;
         }
         let start = window_span(&self.model.shifts, key).map(|(s, _)| s);
         let kpis = Arc::clone(&self.kpis);
         let mut accums = HashMap::with_capacity(kpis.len());
+        let mut seeded = false;
         for k in kpis.iter() {
             let mut acc = WindowAccum::default();
             if let (Some(start), Some(KpiInput::Attr { attr, .. })) = (start, k.inputs.first()) {
@@ -287,12 +334,53 @@ impl ModelState {
                 if let Some((v, at)) = self.carry.get(attr) {
                     if *at < start {
                         kpi::fold_attr(&mut acc, k, *attr, v, start, Quality::Good);
+                        seeded = true;
+                        accums.insert(k.id, acc);
+                        continue;
                     }
                 }
             }
-            accums.insert(k.id, acc);
+            if !only_seeded {
+                accums.insert(k.id, acc);
+            }
+        }
+        if only_seeded && !seeded {
+            return false;
         }
         self.windows.insert(key.clone(), accums);
+        true
+    }
+
+    /// Opens the windows between the last one known and `now` that begin in a
+    /// carried-in state. Raw publishing is change-of-value, so a state that
+    /// holds for a whole shift produces no sample in it; without this a pump
+    /// that ran all shift would publish no uptime at all. A window nothing was
+    /// carried into stays unopened.
+    fn materialize(&mut self, now: DateTime<Utc>) {
+        const MAX_PER_TICK: usize = 400;
+        let cal = &self.model.shifts;
+        let known = self
+            .windows
+            .keys()
+            .filter_map(|k| window_span(cal, k))
+            .map(|(_, end)| end)
+            .chain(self.closed_until)
+            .max();
+        let Some(mut at) = known else { return };
+        for _ in 0..MAX_PER_TICK {
+            if at > now {
+                return;
+            }
+            let key = window_for(&self.model.shifts, at);
+            let Some((start, end)) = window_span(&self.model.shifts, &key) else {
+                return;
+            };
+            if start > now {
+                return;
+            }
+            self.open_window(&key, true);
+            at = end;
+        }
     }
 
     /// Folds one sample through state, rules and windows. `emit` is false for
@@ -338,15 +426,20 @@ impl ModelState {
         };
         let rev = self.model.revision.clone();
 
-        let late = self.sealed_until.is_some_and(|s| ts < s);
-        if late {
-            // The window this belongs to has sealed and published. It cannot
-            // be folded into without a number nobody computed from the whole
-            // window, and it cannot go through a rule without corrupting the
-            // rule's last value, which has moved on. It is counted, and the
-            // state still gets its chance below: drop-if-older keeps an old
-            // value off a newer retained one, and keeps a genuinely newer
-            // one that merely arrived late.
+        let key = window_for(&self.model.shifts, ts);
+        // Sealed: closed, and its accumulator already discarded at the
+        // lateness horizon. A closed window that is still held is not late: it
+        // reopens below.
+        let sealed = !self.windows.contains_key(&key)
+            && self.closed_until.is_some_and(|until| {
+                window_span(&self.model.shifts, &key).is_some_and(|(_, end)| end <= until)
+            });
+        if sealed {
+            // Nothing is left to fold into, and a number computed from the
+            // late sample alone would be wrong. It is counted, and the state
+            // still gets its chance: drop-if-older keeps an old value off a
+            // newer retained one, and keeps a genuinely newer one that merely
+            // arrived late.
             metrics.inc(Id::LateDropped);
             self.publish_state(&attr, &sample, emit, &rev, &mut out);
             return out;
@@ -354,8 +447,15 @@ impl ModelState {
 
         self.publish_state(&attr, &sample, emit, &rev, &mut out);
 
-        let key = window_for(&self.model.shifts, ts);
         self.ensure_window(&key);
+        if self.closed.contains(&key) {
+            // Data for a window already published: it is recomputed and
+            // republished by the next tick, with a new `seq`.
+            self.dirty.insert(key.clone());
+        }
+        // A reading older than the newest this attribute has produced cannot
+        // go through a rule: the rule's last value has moved on.
+        let out_of_order = self.carry.get(&attr_id).is_some_and(|(_, at)| ts < *at);
 
         // Window state first, from the carried value, then the sample.
         let kpis = Arc::clone(&self.kpis);
@@ -370,6 +470,7 @@ impl ModelState {
         for ri in self
             .rules_by_attr
             .get(&attr_id)
+            .filter(|_| !out_of_order)
             .cloned()
             .unwrap_or_default()
         {
@@ -462,18 +563,26 @@ impl ModelState {
         }
     }
 
+    /// Closes every window that may be closed and republishes every reopened
+    /// one; discards accumulators past the lateness horizon.
     fn seal(&mut self, now: DateTime<Utc>, config: &Config, metrics: &Metrics) -> Vec<Message> {
         self.expire_drain_readings(now, config.drain_stale_after);
+        self.materialize(now);
 
         let mut due: Vec<(DateTime<Utc>, DateTime<Utc>, WindowKey)> = Vec::new();
         let mut orphans = Vec::new();
         for key in self.windows.keys() {
+            // Open, or closed and reopened by late data. A closed window that
+            // is untouched has nothing new to say.
+            if self.closed.contains(key) && !self.dirty.contains(key) {
+                continue;
+            }
             match window_span(&self.model.shifts, key) {
                 Some((start, end)) => due.push((start, end, key.clone())),
                 None => orphans.push(key.clone()),
             }
         }
-        // A window the calendar no longer describes can never seal, and would
+        // A window the calendar no longer describes can never close, and would
         // sit in memory and in every checkpoint for good.
         for key in orphans {
             tracing::error!(model = %self.model.revision, window = ?key,
@@ -494,7 +603,7 @@ impl ModelState {
             ) {
                 continue;
             }
-            let Some(accums) = self.windows.remove(&key) else {
+            let Some(accums) = self.windows.get(&key) else {
                 continue;
             };
             for k in self.kpis.iter() {
@@ -511,8 +620,29 @@ impl ModelState {
                     ));
                 }
             }
-            metrics.inc(Id::WindowsSealed);
-            self.sealed_until = Some(self.sealed_until.map_or(end, |s| s.max(end)));
+            if self.closed.insert(key.clone()) {
+                metrics.inc(Id::WindowsSealed);
+            } else {
+                metrics.inc(Id::WindowsReopened);
+            }
+            self.dirty.remove(&key);
+            self.closed_until = Some(self.closed_until.map_or(end, |s| s.max(end)));
+        }
+
+        // Seal: past the horizon, the accumulator goes and later data is
+        // counted and dropped.
+        let horizon = config.lateness_horizon;
+        let cal = &self.model.shifts;
+        let sealed: Vec<WindowKey> = self
+            .closed
+            .iter()
+            .filter(|k| !self.dirty.contains(*k))
+            .filter(|k| window_span(cal, k).is_none_or(|(_, end)| now - end >= horizon))
+            .cloned()
+            .collect();
+        for key in sealed {
+            self.windows.remove(&key);
+            self.closed.remove(&key);
         }
         out
     }

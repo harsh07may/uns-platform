@@ -574,6 +574,8 @@ fn a_sealed_window_is_not_finished_again() {
 
 #[test]
 fn a_sample_arriving_after_its_window_sealed_is_counted_and_not_folded() {
+    // Sealed is not closed: it is the lateness horizon, past which the
+    // accumulator is discarded to bound memory. Only then is data dropped.
     let mut r = live(vec![model()]);
     produced(
         &mut r,
@@ -596,11 +598,15 @@ fn a_sample_arriving_after_its_window_sealed_is_counted_and_not_folded() {
         at(13, 0, 0),
         at(13, 0, 1),
     );
-    let sealed = r.tick(at(13, 0, 2));
+    let closed = r.tick(at(13, 0, 2));
     assert_eq!(
-        value_on(&sealed, "site/area/line/u1/kpi/produced"),
+        value_on(&closed, "site/area/line/u1/kpi/produced"),
         Some(serde_json::json!(5))
     );
+
+    // Past the horizon the morning window is sealed.
+    let sealed_at = at(12, 0, 0) + Config::default().lateness_horizon;
+    r.tick(sealed_at);
 
     let before = r.metrics().snapshot().get("late_dropped_total");
     produced(
@@ -608,19 +614,202 @@ fn a_sample_arriving_after_its_window_sealed_is_counted_and_not_folded() {
         serde_json::json!(25),
         "Int64",
         at(3, 0, 0),
-        at(13, 0, 3),
+        sealed_at,
     );
-    let after = r.tick(at(13, 0, 4));
     assert!(
-        after.is_empty(),
-        "a sealed window must not be reopened and republished: {:?}",
-        topics(&after)
+        r.tick(sealed_at + Duration::seconds(1)).is_empty(),
+        "a sealed window must not be reopened and republished"
     );
     assert_eq!(
         r.metrics().snapshot().get("late_dropped_total") - before,
         1.0,
         "a dropped late sample has to be counted, not swallowed"
     );
+}
+
+#[test]
+fn late_data_reopens_a_window_the_fallback_closed_and_republishes_it_with_a_new_seq() {
+    // The drill's shape. A window closes on the quiet fallback because
+    // nothing is arriving; then the gateway delivers an hour of buffered
+    // readings, stamped inside it. The window is recomputed and republished,
+    // and `seq` is what makes the revision visible.
+    let mut r = live(vec![model()]);
+    produced(
+        &mut r,
+        serde_json::json!(10),
+        "Int64",
+        at(1, 0, 0),
+        at(1, 0, 1),
+    );
+    produced(
+        &mut r,
+        serde_json::json!(15),
+        "Int64",
+        at(2, 0, 0),
+        at(2, 0, 1),
+    );
+
+    // Nothing since 02:00, so the morning window closes on the fallback.
+    let first = r.tick(at(12, 1, 0));
+    let m = first
+        .iter()
+        .find(|m| m.topic == "site/area/line/u1/kpi/produced")
+        .expect("the window closed on the fallback");
+    assert_eq!(body(m)["value"], 5);
+    assert_eq!(body(m)["seq"], 0);
+
+    // Buffered readings arrive, stamped at 11:00, inside the closed window.
+    let late = produced(
+        &mut r,
+        serde_json::json!(20),
+        "Int64",
+        at(11, 0, 0),
+        at(12, 2, 0),
+    );
+    assert!(
+        !late.iter().any(|m| m.topic.contains("/kpi/")),
+        "a reopened window waits for the next tick, so a drain republishes once"
+    );
+    assert_eq!(r.metrics().snapshot().get("late_dropped_total"), 0.0);
+
+    let second = r.tick(at(12, 2, 30));
+    let m = second
+        .iter()
+        .find(|m| m.topic == "site/area/line/u1/kpi/produced")
+        .expect("the reopened window is republished");
+    assert_eq!(
+        body(m)["value"],
+        10,
+        "5 from the first readings and 5 from the late one"
+    );
+    assert_eq!(body(m)["seq"], 1, "a revision, visibly");
+    assert_eq!(r.metrics().snapshot().get("windows_reopened_total"), 1.0);
+
+    // And it is published once: nothing new has arrived since.
+    assert!(r
+        .tick(at(12, 3, 0))
+        .iter()
+        .all(|m| m.topic != "site/area/line/u1/kpi/produced"));
+}
+
+#[test]
+fn a_reopened_window_waits_for_a_draining_gateway() {
+    // Republishing on every buffered message would be a revision per message.
+    let mut r = live(vec![model()]);
+    produced(
+        &mut r,
+        serde_json::json!(10),
+        "Int64",
+        at(1, 0, 0),
+        at(1, 0, 1),
+    );
+    produced(
+        &mut r,
+        serde_json::json!(15),
+        "Int64",
+        at(2, 0, 0),
+        at(2, 0, 1),
+    );
+    r.tick(at(12, 1, 0));
+
+    r.on_metrics("gw1", &gw_metrics(5_000), at(12, 2, 0));
+    produced(
+        &mut r,
+        serde_json::json!(20),
+        "Int64",
+        at(11, 0, 0),
+        at(12, 2, 1),
+    );
+    assert!(r.tick(at(12, 2, 2)).is_empty());
+    r.on_metrics("gw1", &gw_metrics(0), at(12, 2, 10));
+    assert!(!r.tick(at(12, 2, 11)).is_empty());
+}
+
+#[test]
+fn a_window_with_a_carried_in_state_and_no_samples_publishes_for_the_whole_window() {
+    // A change-of-value feed says nothing while a state holds. The pump that
+    // was on all shift is on for all of it.
+    let mut r = live(vec![model()]);
+    running(&mut r, true, at(11, 0, 0), at(11, 0, 1));
+
+    let out = r.tick(next_day(12, 1, 0));
+    let uptime: Vec<serde_json::Value> = out
+        .iter()
+        .filter(|m| m.topic == "site/area/line/u1/kpi/uptime")
+        .map(|m| body(m)["value"].clone())
+        .collect();
+    // Dec 2 morning (on from 11:00), Dec 2 afternoon and Dec 3 morning (on
+    // throughout, the last two with no sample in them at all).
+    assert_eq!(
+        uptime,
+        vec![
+            serde_json::json!(3600.0),
+            serde_json::json!(43200.0),
+            serde_json::json!(43200.0)
+        ]
+    );
+    // Only the state KPI has a basis in a window nothing happened in: a count
+    // would be a zero for a shift the engine knows nothing about.
+    let counts = out
+        .iter()
+        .filter(|m| m.topic == "site/area/line/u1/kpi/produced")
+        .count();
+    assert_eq!(counts, 1, "only the window that had a sample");
+}
+
+#[test]
+fn a_window_with_no_samples_and_no_carried_in_state_publishes_nothing() {
+    // The other half, on its own: an attribute never seen has no state to
+    // carry, so a window it never spoke in has no basis. Same time, same
+    // calendar, same KPI; only the carried state differs. Another attribute
+    // does speak, so the windows exist and are known.
+    let mut r = live(vec![model()]);
+    r.on_raw(
+        "raw/gw2/src2/ns=2;s=Level",
+        &raw(serde_json::json!(1.5), "Double", at(11, 0, 0), 1),
+        at(11, 0, 1),
+    );
+    let out = r.tick(next_day(12, 1, 0));
+    assert!(
+        !out.iter()
+            .any(|m| m.topic == "site/area/line/u1/kpi/uptime"),
+        "uptime published with nothing to base it on: {:?}",
+        topics(&out)
+    );
+}
+
+#[test]
+fn a_reading_older_than_the_newest_does_not_go_through_a_rule() {
+    // A rule's last value is the newest reading. An older one read as a reset
+    // would re-seed it, and the next in-order reading would then step from the
+    // wrong value: 50 then 110 counts 60 where the counter moved 10.
+    let mut r = live(vec![model()]);
+    produced(
+        &mut r,
+        serde_json::json!(100),
+        "Int64",
+        at(2, 0, 0),
+        at(2, 0, 1),
+    );
+    produced(
+        &mut r,
+        serde_json::json!(50),
+        "Int64",
+        at(1, 0, 0),
+        at(2, 0, 2),
+    );
+    let out = produced(
+        &mut r,
+        serde_json::json!(110),
+        "Int64",
+        at(3, 0, 0),
+        at(3, 0, 1),
+    );
+    let event = out
+        .iter()
+        .find(|m| m.topic == "site/area/line/events/produced")
+        .expect("the counter stepped");
+    assert_eq!(body(event)["value"], 10);
 }
 
 // --- lineage ---------------------------------------------------------------
@@ -1685,6 +1874,10 @@ async fn the_poll_task_stops_when_nothing_is_left_to_process() {
 
 const DATABASE_URL: &str = "postgres://uns:uns@localhost:5432/uns";
 
+/// The boot tests drop and rewrite `engine_checkpoints`, which is shared, so
+/// they take turns. Without it one drops the table under the other's save.
+static BOOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn unique() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1716,6 +1909,7 @@ async fn boot_creates_the_checkpoint_table_before_it_restores() {
     // And a model is seeded, because `restore` is called once per model: boot
     // onto a database with no models never reaches it, and the test would be
     // green with the fix deleted.
+    let _turn = BOOT.lock().await;
     let client = connect().await;
     client
         .batch_execute("DROP TABLE IF EXISTS engine_checkpoints")
@@ -1805,6 +1999,7 @@ async fn boot_replays_each_source_from_its_own_watermark() {
     // only what happened since: 20. The slow source is behind, at 5 @t0 with
     // 8 @t1 and 9 @t2 still to come, and a single `from` at the maximum would
     // skip its t1 row; per-source it takes both.
+    let _turn = BOOT.lock().await;
     let client = connect().await;
     let tag = unique();
     let (fast, slow) = (format!("fast{tag}"), format!("slow{tag}"));
