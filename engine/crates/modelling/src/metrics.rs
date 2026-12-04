@@ -51,6 +51,7 @@ figures! {
     DecodeErrors => "decode_errors_total", Counter, "Messages that did not match their contract.";
     Published => "published_total", Counter, "Messages the engine produced for the UNS tree.";
     LateDropped => "late_dropped_total", Counter, "Samples whose window had already sealed, counted and not folded.";
+    OutOfOrder => "out_of_order_total", Counter, "Readings older than the newest of their attribute, which are not passed through its rule.";
     DuplicatesDropped => "duplicates_dropped_total", Counter, "Live messages the startup replay had already folded.";
     Unrepresentable => "unrepresentable_values_total", Counter, "Readings the value type cannot hold, such as an unsigned 64-bit counter above i64::MAX.";
     TransformErrors => "transform_errors_total", Counter, "Samples a transform could not apply to.";

@@ -861,6 +861,7 @@ func TestModellingLateDataLandsInItsOwnWindow(t *testing.T) {
 	// stream. Whether the replay reaches it in event-time order decides
 	// whether its rules count it.
 	rawW := watchTree(t, drillRunning, fmt.Sprintf("late-raw-%d", time.Now().UnixNano()))
+	healthW := watchTree(t, healthTopic, fmt.Sprintf("late-health-%d", time.Now().UnixNano()))
 
 	waitFor(t, 2*time.Minute, "the engine to model the gateway's readings", func() bool {
 		for _, m := range w.all() {
@@ -871,6 +872,16 @@ func TestModellingLateDataLandsInItsOwnWindow(t *testing.T) {
 		return false
 	})
 
+	figures := func() string {
+		var out []string
+		for _, n := range []string{"raw_mapped_total", "duplicates_dropped_total", "out_of_order_total", "late_dropped_total",
+			"windows_closed_total", "windows_reopened_total", "queue_depth"} {
+			v, _ := modellingMetric(t, n)
+			out = append(out, fmt.Sprintf("%s=%.0f", n, v))
+		}
+		return strings.Join(out, " ")
+	}
+	t.Logf("engine before the outage: %s", figures())
 	outageStart := b.Add(-30 * time.Second)
 	if wait := time.Until(outageStart); wait > 0 {
 		t.Logf("flowing for %s before the outage", wait.Round(time.Second))
@@ -916,6 +927,7 @@ func TestModellingLateDataLandsInItsOwnWindow(t *testing.T) {
 		t.Fatalf("W1 was never published; W0 publications: %s", describe(forWindow(storedPublications(t, drillCycles), b)))
 	}
 	time.Sleep(20 * time.Second) // anything still revising settles
+	t.Logf("engine after the drain: %s", figures())
 
 	// --- the replay, from what the historian stored ---
 	oracle := storedEdges(t, starts)
@@ -953,6 +965,34 @@ func TestModellingLateDataLandsInItsOwnWindow(t *testing.T) {
 		t.Errorf("W1's final count is %d, but the stored rows hold %d rising edges in it", got, oracle[b2.UnixNano()])
 	}
 
+	{
+		var hs []string
+		for _, m := range healthW.all() {
+			if m.At.After(outageEnd.Add(-5*time.Second)) && m.At.Before(outageEnd.Add(40*time.Second)) {
+				var h struct {
+					Status  string         `json:"status"`
+					Sources map[string]any `json:"sources"`
+				}
+				_ = json.Unmarshal(m.Payload, &h)
+				hs = append(hs, fmt.Sprintf("%+.1fs %s %v", m.At.Sub(outageEnd).Seconds(), h.Status, h.Sources))
+			}
+		}
+		t.Logf("gateway health after the broker returned: %s", strings.Join(hs, " | "))
+		rows, err := connectDB(t).Query(context.Background(), `
+			SELECT s.quality, count(*) FROM samples s JOIN topics t ON t.id = s.topic_id
+			WHERE t.topic = $1 AND s.time >= $2 AND s.time < $3 GROUP BY 1`, drillRunning, outageStart, outageEnd)
+		if err == nil {
+			var qs []string
+			for rows.Next() {
+				var q int16
+				var n int64
+				_ = rows.Scan(&q, &n)
+				qs = append(qs, fmt.Sprintf("quality %d: %d", q, n))
+			}
+			rows.Close()
+			t.Logf("raw readings stored from inside the outage: %s", strings.Join(qs, ", "))
+		}
+	}
 	t.Logf("raw stream as a subscriber saw it after the broker returned: %s",
 		describeArrival(t, rawW.all(), outageStart, outageEnd))
 
@@ -977,6 +1017,14 @@ func TestModellingLateDataLandsInItsOwnWindow(t *testing.T) {
 				}
 			}
 		}
+		byQ := map[string]int{}
+		for _, m := range w.all() {
+			if m.Topic == drillRoot+"/events/cycle" {
+				e := m.env(t)
+				byQ[fmt.Sprintf("%s/%s", map[bool]string{true: "stamped-in-outage", false: "stamped-after"}[e.TS.Before(outageEnd)], e.Quality)]++
+			}
+		}
+		t.Logf("every cycle event the watcher saw, by event time and quality: %v", byQ)
 		t.Logf("engine after the outage: first state messages at %s; %d cycle events, first at %s",
 			strings.Join(states, " "), nEvents, strings.Join(events, " "))
 	}

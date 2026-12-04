@@ -889,14 +889,14 @@ fn a_retained_message_ahead_of_the_backlog_does_not_make_the_backlog_late() {
 }
 
 #[test]
-fn a_backlog_drained_after_the_gateways_will_fired_is_not_stale() {
-    // The other half of the broker outage drill. A broker restart fires the
-    // gateway's last will, so the engine is told `offline` and the gateway's
-    // `online` follows up to ten seconds later; the buffer is drained inside
-    // that gap. Its readings were taken while the gateway was connected, and a
-    // KPI counts only good ones, so judging them by the gateway's state on
-    // arrival lost the whole outage. A reading stamped after the engine learned
-    // the gateway was gone is still stale.
+fn a_backlog_drained_after_the_gateways_will_fired_is_counted() {
+    // The other half of the broker outage drill. Stopping the broker fires the
+    // gateway's last will, so the engine is told `offline` for the whole of an
+    // outage during which the gateway was alive and buffering. Its `online`
+    // follows, with the source `connected` since before the outage, up to ten
+    // seconds after the drain has started. The buffered readings were taken
+    // while the source was connected, and a KPI counts only good readings:
+    // treating them as stale because of the will lost the whole outage.
     let mut r = live(vec![model()]);
     produced(
         &mut r,
@@ -912,10 +912,13 @@ fn a_backlog_drained_after_the_gateways_will_fired_is_not_stale() {
         at(2, 0, 0),
         at(2, 0, 1),
     );
+
+    // The broker goes down at 02:30 and the will fires; the window closes on
+    // the fallback while the gateway is still buffering.
+    r.on_health("gw1", &health("offline", &[]), at(2, 30, 0));
     r.tick(at(12, 1, 0));
 
-    // The will fires at 12:02; the backlog (stamped 11:00 and 11:30) follows.
-    r.on_health("gw1", &health("offline", &[]), at(12, 2, 0));
+    // The broker returns; the drain begins before the gateway's `online`.
     let drained = produced(
         &mut r,
         serde_json::json!(20),
@@ -930,8 +933,7 @@ fn a_backlog_drained_after_the_gateways_will_fired_is_not_stale() {
                 .find(|m| m.topic.ends_with("/events/produced"))
                 .unwrap()
         )["quality"],
-        "good",
-        "taken while the gateway was connected"
+        "good"
     );
     produced(
         &mut r,
@@ -940,25 +942,8 @@ fn a_backlog_drained_after_the_gateways_will_fired_is_not_stale() {
         at(11, 30, 0),
         at(12, 2, 2),
     );
-    // A reading stamped after the will is genuinely stale.
-    let after = produced(
-        &mut r,
-        serde_json::json!(30),
-        "Int64",
-        at(12, 2, 5),
-        at(12, 2, 6),
-    );
-    assert_eq!(
-        body(
-            after
-                .iter()
-                .find(|m| m.topic.ends_with("/state/produced"))
-                .unwrap()
-        )["quality"],
-        "stale"
-    );
-
     r.on_health("gw1", &health("online", &[("src1", true)]), at(12, 2, 10));
+
     let kpi = r.tick(at(12, 2, 30));
     let m = kpi
         .iter()
@@ -969,6 +954,7 @@ fn a_backlog_drained_after_the_gateways_will_fired_is_not_stale() {
         15,
         "5 before, then 15 -> 20 -> 25 from the backlog"
     );
+    assert_eq!(body(m)["quality"], "good");
 }
 
 /// The uptime KPI's messages in a tick, with whether each was retained.
@@ -1410,19 +1396,31 @@ fn a_disconnected_source_stops_holding_its_window_open() {
 }
 
 #[test]
-fn a_reading_that_arrives_while_its_gateway_is_offline_is_stale() {
-    // A message can arrive from a gateway the engine has been told is offline
-    // -- a buffered one, or one racing the last will -- and the quality it is
-    // published with must say the source is not live, not what the message
-    // claimed when it was sent.
+fn a_reading_that_arrives_keeps_the_quality_it_was_published_with() {
+    // `offline` on a gateway's health is its connection to the broker, which
+    // a broker restart drops for every client at once. A reading that arrives
+    // from a gateway the engine has been told is offline was taken while the
+    // gateway was collecting, and is as good as it was published. What a
+    // gateway that is genuinely gone gets is the republish of its attributes
+    // as stale (see the test of that), and it sends no readings.
     let mut r = live(vec![model()]);
     r.on_health("gw1", &health("offline", &[]), at(1, 0, 1));
     let out = running(&mut r, true, at(1, 0, 2), at(1, 0, 3));
-    assert_eq!(body(&out[0])["quality"], "stale");
-
-    r.on_health("gw1", &health("online", &[("src1", true)]), at(1, 0, 4));
-    let out = running(&mut r, false, at(1, 0, 5), at(1, 0, 6));
     assert_eq!(body(&out[0])["quality"], "good");
+
+    // And one the gateway itself published as stale stays stale.
+    let stale = serde_json::json!({
+        "value": false, "type": "Boolean", "quality": "stale",
+        "ts": at(1, 0, 5).to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "gw_ts": at(1, 0, 5).to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "seq": 2,
+    });
+    let out = r.on_raw(
+        "raw/gw1/src1/ns=2;s=Running",
+        stale.to_string().as_bytes(),
+        at(1, 0, 6),
+    );
+    assert_eq!(body(&out[0])["quality"], "stale");
 }
 
 #[test]

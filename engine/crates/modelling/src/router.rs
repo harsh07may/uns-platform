@@ -189,10 +189,6 @@ struct ModelState {
     /// on, so a change that happened during a replay reaches the retained
     /// topic instead of waiting for the next change.
     pending_state: HashMap<AttrId, (Value, Quality, DateTime<Utc>)>,
-    /// When the engine learned each currently-stale attribute's gateway or
-    /// source had gone. A reading stamped before that describes a time it was
-    /// connected, however late it is delivered.
-    stale_since: HashMap<AttrId, DateTime<Utc>>,
 }
 
 impl ModelState {
@@ -229,7 +225,6 @@ impl ModelState {
             replay_floor: HashMap::new(),
             replayed_until: HashMap::new(),
             pending_state: HashMap::new(),
-            stale_since: HashMap::new(),
         };
         if let Some(cp) = restored {
             state.restore(cp);
@@ -498,6 +493,9 @@ impl ModelState {
         // A reading older than the newest this attribute has produced cannot
         // go through a rule: the rule's last value has moved on.
         let out_of_order = self.carry.get(&attr_id).is_some_and(|(_, at)| ts < *at);
+        if out_of_order {
+            metrics.inc(Id::OutOfOrder);
+        }
 
         // Window state first, from the carried value, then the sample.
         let kpis = Arc::clone(&self.kpis);
@@ -883,17 +881,22 @@ impl Router {
             return Vec::new();
         }
 
-        // Stale is a statement about the gateway as of a moment, and a reading
-        // belongs to its own event time. A broker restart fires the gateway's
-        // last will, and the buffer it then drains is made of readings taken
-        // while it was connected: judged by the gateway's state on arrival, a
-        // whole outage's data came out stale, and a KPI counts only good
-        // readings. Only a reading stamped at or after the moment the engine
-        // learned the gateway was gone is stale.
-        let since = m.stale_since.get(&attr.id).copied();
-        if since.is_none_or(|at| sample.ts >= at) {
-            sample.quality = sample.quality.max(m.stale.quality(&attr));
-        }
+        // A reading's quality is the one it was published with, and not the
+        // gateway's state when it arrives. `offline` on a gateway's health
+        // means its connection to the broker dropped, which a broker outage or
+        // restart does to every client at once: the last will fires, and the
+        // gateway, still collecting, buffers and then drains readings taken
+        // while its source was connected. Judged by the will, a whole outage's
+        // data came out stale, and a KPI counts only good readings. A reading
+        // arriving at all is evidence the gateway is publishing, and the
+        // evidence that would say so earlier (the `online` health, with the
+        // source's `connected` and `since`) is published on a ten-second
+        // timer and arrives after the drain has begun, so it cannot decide the
+        // quality at ingest. What a dead gateway still gets is the republish:
+        // `on_health` marks its attributes stale and republishes them, and a
+        // gateway that is dead sends no readings for this to matter to. A
+        // source the gateway reports disconnected is marked by the gateway on
+        // the readings themselves (raw quality `stale`).
         match transform::apply(&attr.transform, &sample.value) {
             Ok(v) => sample.value = v,
             Err(e) => {
@@ -908,7 +911,12 @@ impl Router {
         out
     }
 
-    pub fn on_health(&mut self, gateway: &str, payload: &[u8], now: DateTime<Utc>) -> Vec<Message> {
+    pub fn on_health(
+        &mut self,
+        gateway: &str,
+        payload: &[u8],
+        _now: DateTime<Utc>,
+    ) -> Vec<Message> {
         // The engine publishes its own health and is subscribed to everyone's.
         if gateway == SERVICE {
             return Vec::new();
@@ -929,16 +937,6 @@ impl Router {
                 continue;
             }
             let changed = stale::on_health(&mut m.stale, &gw, &health);
-            for id in &changed {
-                match m.attr(*id).map(|a| m.stale.quality(a)) {
-                    Some(Quality::Stale) => {
-                        m.stale_since.insert(*id, now);
-                    }
-                    _ => {
-                        m.stale_since.remove(id);
-                    }
-                }
-            }
 
             // A source the gateway says is gone, or every source of a gateway
             // that is, cannot be waited for.
