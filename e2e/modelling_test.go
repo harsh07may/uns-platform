@@ -520,6 +520,35 @@ func drillTopics() []string {
 	return []string{drillState, drillRoot + "/probe/state/count", drillCycles, drillProbes}
 }
 
+// historianLag is how far behind the historian is: the age, when stored, of
+// the newest gateway health row, which is published every ten seconds.
+func historianLag(t *testing.T) (time.Duration, bool) {
+	t.Helper()
+	var lag *float64
+	err := connectDB(t).QueryRow(context.Background(), `
+		SELECT extract(epoch FROM (s.received_at - s.time)) FROM samples s
+		JOIN topics t ON t.id = s.topic_id
+		WHERE t.topic = '_meta/gw1/health' ORDER BY s.time DESC LIMIT 1`).Scan(&lag)
+	if err != nil || lag == nil {
+		return 0, false
+	}
+	return time.Duration(*lag * float64(time.Second)), true
+}
+
+// waitHistorianCurrent waits until the historian is storing what it is handed
+// as it arrives. The drills read their publications and their oracle from
+// `samples`, so a historian still writing off an earlier test's backlog turns
+// "the engine published it" into "the engine published it and the historian has
+// got to it", on a timescale nothing in the drill controls. A drill owns its
+// preconditions, and this is one: it does not inherit another test's queue.
+func waitHistorianCurrent(t *testing.T) {
+	t.Helper()
+	waitFor(t, 15*time.Minute, "the historian to be storing as it receives", func() bool {
+		lag, ok := historianLag(t)
+		return ok && lag < 2*time.Second
+	})
+}
+
 // prepareDrill leaves the stack running the drill scenario with an empty
 // history, the drill model seeded, the engine restarted onto it, and only then
 // the gateway collecting the scenario's tag.
@@ -534,6 +563,7 @@ func drillTopics() []string {
 // not have to predict through a service restart.
 func prepareDrill(t *testing.T, plan func(now time.Time) []time.Time) []time.Time {
 	t.Helper()
+	waitHistorianCurrent(t)
 	useScenario(t, "modelling.json")
 
 	var starts []time.Time
@@ -923,7 +953,8 @@ func TestModellingLateDataLandsInItsOwnWindow(t *testing.T) {
 			figs = append(figs, fmt.Sprintf("%s=%v(%v)", n, v, ok))
 		}
 		out, _ := exec.Command("docker", "compose", "-f", composeFile, "logs", "--tail", "25", "modelling").CombinedOutput()
-		t.Logf("engine: %s\n%s", strings.Join(figs, " "), out)
+		lag, ok := historianLag(t)
+		t.Logf("historian lag %s (%v); engine: %s\n%s", lag, ok, strings.Join(figs, " "), out)
 		t.Fatalf("W1 was never published; W0 publications: %s", describe(forWindow(storedPublications(t, drillCycles), b)))
 	}
 	time.Sleep(20 * time.Second) // anything still revising settles
@@ -1397,15 +1428,22 @@ func TestModellingSustains5000PerSecond(t *testing.T) {
 	offered := float64(res.sent) / res.elapsed.Seconds()
 	t.Logf("sent %d messages in %s: %.0f msg/s offered", res.sent, res.elapsed.Round(time.Millisecond), offered)
 
+	// Polled every 10 ms, not with waitFor's 500: the figure being taken is how
+	// long after the last message the engine had them all, and a coarser poll
+	// reads a lag of 20 ms as up to 520, which is 2.6% of a 20 s run.
 	var doneAfter time.Duration
-	waitFor(t, 2*time.Minute, "the engine to have mapped every message", func() bool {
-		got := mustModellingMetric(t, "raw_mapped_total") - rawBefore
-		if int(got) >= res.sent {
+	finished := false
+	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		got, ok := modellingMetric(t, "raw_mapped_total")
+		if ok && int(got-rawBefore) >= res.sent {
 			doneAfter = time.Since(res.startedAt.Add(res.elapsed))
-			return true
+			finished = true
+			break
 		}
-		return false
-	})
+	}
+	if !finished {
+		t.Fatal("the engine never mapped every message")
+	}
 	close(stop)
 	sampler.Wait()
 
