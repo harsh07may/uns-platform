@@ -1674,14 +1674,32 @@ func TestModellingRestartResumesAShift(t *testing.T) {
 	// Live first, from the watcher, which does not wait behind the historian's
 	// backlog of what the flood caused; then the stored rows, once it has
 	// written them, for the oracle and the publications.
-	waitFor(t, 4*time.Minute, "the shift to close and be published", func() bool {
+	closed := false
+	for deadline := time.Now().Add(4 * time.Minute); time.Now().Before(deadline); time.Sleep(time.Second) {
 		for _, m := range stateMessages(w, drillCycles) {
 			if m.env(t).TS.Equal(b) {
-				return true
+				closed = true
 			}
 		}
-		return false
-	})
+		if closed {
+			break
+		}
+	}
+	if !closed {
+		var figs []string
+		for _, n := range []string{"raw_mapped_total", "queue_depth", "windows_closed_total", "open_windows",
+			"out_of_order_total", "late_dropped_total", "duplicates_dropped_total", "published_total"} {
+			v, ok := modellingMetric(t, n)
+			figs = append(figs, fmt.Sprintf("%s=%v(%v)", n, v, ok))
+		}
+		out, _ := exec.Command("docker", "compose", "-f", composeFile, "logs", "--since", stopBegan.Format(time.RFC3339), "modelling").CombinedOutput()
+		lines := strings.Split(string(out), "\n")
+		if len(lines) > 40 {
+			lines = lines[len(lines)-40:]
+		}
+		t.Fatalf("the shift ending %s was never published; engine: %s\n%s",
+			b.Format("15:04:05"), strings.Join(figs, " "), strings.Join(lines, "\n"))
+	}
 	waitHistorianQuiet(t, 5*time.Minute, "raw/gwload/%", "demo/e2e/load/%")
 	waitFor(t, 5*time.Minute, "the historian to store the shift's KPI", func() bool {
 		return len(forWindow(storedPublications(t, drillCycles), b)) > 0
