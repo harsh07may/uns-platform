@@ -129,8 +129,8 @@ test-integration:
 	cd engine && cargo build --release -p opcua-testserver
 	$(COMPOSE) stop historian
 	cd gateway && go test -p 1 -tags integration -count=1 -timeout 20m ./...; status=$$?; $(COMPOSE) start historian; exit $$status
-	cd engine && cargo test -p historian --test store -- --ignored
-	cd engine && cargo test -p modelling -- --ignored
+	cd engine && cargo test --no-fail-fast -p historian --test store -- --ignored
+	cd engine && cargo test --no-fail-fast -p modelling -- --ignored
 
 test: test-go test-rust
 
@@ -141,7 +141,9 @@ test-go:
 	cd e2e && go vet -tags e2e ./...
 
 test-rust:
-	cd engine && cargo clippy --all-targets -- -D warnings && cargo test
+	# --no-fail-fast: cargo runs the integration-test binaries in sequence and
+	# stops at the first failure, so one failing binary hides every later one.
+	cd engine && cargo clippy --all-targets -- -D warnings && cargo test --no-fail-fast
 
 fmt:
 	cd gateway && gofmt -w .

@@ -82,7 +82,7 @@ jobs:
       # The historian's store tests need a database, so they are ignored by
       # default and the Rust job cannot run them. Here the stack is up.
       - name: Historian store tests
-        run: cd engine && cargo test -p historian --test store -- --ignored
+        run: cd engine && cargo test --no-fail-fast -p historian --test store -- --ignored
       # The integration-tagged gateway tests need the stack, which is up here,
       # and nothing else in CI ran them: the OPC UA pulse and reconnect tests
       # the plan's Review Focus points at, the secure-session test, the
@@ -138,5 +138,9 @@ jobs:
         run: cd engine && cargo clippy --all-targets -- -D warnings
       # Includes tests/no_rig_vocabulary.rs: no source file of the engine or
       # the gateway may name the rig. It needs no database.
+      # --no-fail-fast because cargo runs the integration-test binaries one
+      # after another and stops at the first that fails. Alphabetically
+      # no_rig_vocabulary comes before replay and service, so a single rig
+      # word in a source file used to hide every test in those two binaries.
       - name: Test
-        run: cd engine && cargo test
+        run: cd engine && cargo test --no-fail-fast
