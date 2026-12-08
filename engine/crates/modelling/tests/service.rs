@@ -1817,6 +1817,44 @@ fn a_topic_is_classified_by_namespace() {
 }
 
 #[test]
+fn a_retained_raw_delivery_is_dispatched_to_the_retained_path() {
+    use broker::Dispatch;
+    // The retain flag on a delivered publish is the only thing that tells the
+    // broker's retained copy from a live forward or one the persistent session
+    // queued, and reading it is the whole production wiring of
+    // `Router::on_raw_retained`: a retained delivery arrives ahead of the
+    // backlog and must not drive the rules. It lived in one line of the
+    // binary, where no unit test could reach it -- deleting it failed nothing
+    // short of the broker-outage drill.
+    assert_eq!(
+        broker::dispatch("raw/gw1/src1/ns=2;s=X", true),
+        Dispatch::RawRetained
+    );
+    assert_eq!(
+        broker::dispatch("raw/gw1/src1/ns=2;s=X", false),
+        Dispatch::Raw,
+        "a live forward, and one the persistent session queued, carry the true \
+         sequence and must drive the rules"
+    );
+    // The gateways publish health and metrics retained, so the flag is set on
+    // every one the broker hands over at a reconnect. It must change nothing
+    // there: a gateway's health read as "state only" would never be acted on.
+    assert_eq!(
+        broker::dispatch("_meta/gw1/health", true),
+        Dispatch::Health("gw1")
+    );
+    assert_eq!(
+        broker::dispatch("_meta/gw1/metrics", true),
+        Dispatch::Metrics("gw1")
+    );
+    assert_eq!(
+        broker::dispatch("site/area/line/u1/state/running", true),
+        Dispatch::Ignore,
+        "the engine's own retained output is not fed back in"
+    );
+}
+
+#[test]
 fn the_engines_session_outlives_an_outage() {
     let options = broker::options(broker::Settings {
         host: "mosquitto".into(),

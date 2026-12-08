@@ -99,6 +99,47 @@ pub enum Inbound<'a> {
     Ignore,
 }
 
+/// Which call on the router a received message asks for. [`Inbound`] reads the
+/// topic; this adds the one thing a topic cannot say -- whether the broker
+/// handed the message over as the retained copy of what the topic holds, or as
+/// something that just happened.
+///
+/// It is a decision of its own, rather than a guard inside the binary's match,
+/// because it was a guard inside the binary's match: one line, in a target
+/// with no tests, carrying the whole of the fix for a retained delivery
+/// arriving ahead of the persistent session's backlog. Deleting it failed
+/// nothing but a twenty-minute end-to-end drill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dispatch<'a> {
+    /// [`crate::router::Router::on_raw`]: a live forward, or one the
+    /// persistent session queued. Both carry the true sequence.
+    Raw,
+    /// [`crate::router::Router::on_raw_retained`]: what the topic holds now,
+    /// and state only.
+    RawRetained,
+    /// [`crate::router::Router::on_health`].
+    Health(&'a str),
+    /// [`crate::router::Router::on_metrics`].
+    Metrics(&'a str),
+    Ignore,
+}
+
+/// `retain` is the flag on the delivered publish. The broker sets it only on
+/// the retained message it hands over when a subscription is made; a live
+/// forward, and one queued by the persistent session, have it cleared. The
+/// gateways publish health and metrics retained, so the flag is set on those
+/// at every reconnect and means nothing there -- it is the raw stream, which
+/// the rules and windows are fed from, where it changes what happens.
+pub fn dispatch(topic: &str, retain: bool) -> Dispatch<'_> {
+    match classify(topic) {
+        Inbound::Raw if retain => Dispatch::RawRetained,
+        Inbound::Raw => Dispatch::Raw,
+        Inbound::Health(gw) => Dispatch::Health(gw),
+        Inbound::Metrics(gw) => Dispatch::Metrics(gw),
+        Inbound::Ignore => Dispatch::Ignore,
+    }
+}
+
 pub fn classify(topic: &str) -> Inbound<'_> {
     if topic.starts_with("raw/") {
         return Inbound::Raw;

@@ -30,7 +30,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::Utc;
 use clap::Parser;
-use modelling::broker::{self, Inbound};
+use modelling::broker::{self, Dispatch};
 use modelling::metrics::{Id, Metrics};
 use modelling::router::{Config, Router};
 use modelling::service::{self, Incoming};
@@ -268,18 +268,18 @@ async fn process(
 fn handle(router: &mut Router, publish: &Publish) -> Vec<modelling::publish::Message> {
     let topic = String::from_utf8_lossy(&publish.topic);
     let now = Utc::now();
-    match broker::classify(&topic) {
-        // The broker sets the retain flag on a message only when it delivers
-        // the retained one at subscription; a live forward or a queued one
-        // from the persistent session has it cleared.
-        Inbound::Raw if publish.retain => router.on_raw_retained(&topic, &publish.payload, now),
-        Inbound::Raw => router.on_raw(&topic, &publish.payload, now),
-        Inbound::Health(gw) => router.on_health(gw, &publish.payload, now),
-        Inbound::Metrics(gw) => {
+    // Which call this is, including whether the broker handed it over as a
+    // retained copy, is `broker::dispatch`'s decision and is tested there.
+    // This match only makes the call, and the compiler keeps it exhaustive.
+    match broker::dispatch(&topic, publish.retain) {
+        Dispatch::RawRetained => router.on_raw_retained(&topic, &publish.payload, now),
+        Dispatch::Raw => router.on_raw(&topic, &publish.payload, now),
+        Dispatch::Health(gw) => router.on_health(gw, &publish.payload, now),
+        Dispatch::Metrics(gw) => {
             router.on_metrics(gw, &publish.payload, now);
             Vec::new()
         }
-        Inbound::Ignore => Vec::new(),
+        Dispatch::Ignore => Vec::new(),
     }
 }
 
