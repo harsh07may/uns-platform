@@ -894,9 +894,18 @@ impl Router {
         // timer and arrives after the drain has begun, so it cannot decide the
         // quality at ingest. What a dead gateway still gets is the republish:
         // `on_health` marks its attributes stale and republishes them, and a
-        // gateway that is dead sends no readings for this to matter to. A
-        // source the gateway reports disconnected is marked by the gateway on
-        // the readings themselves (raw quality `stale`).
+        // gateway that is dead sends no readings for this to matter to.
+        //
+        // One case is left uncovered, and not by the gateway: a source
+        // reported `connected: false` while its gateway is still online.
+        // `on_health` marks that source's attributes stale and republishes
+        // them, but if the readings it buffered then drain in, nothing stamps
+        // them. The gateway does not: `isGood` in gateway/internal/raw/raw.go
+        // says raw quality `stale` is the engine's to set, and nothing under
+        // gateway/internal/ writes `RawEnvelopeQualityStale` at all. The
+        // ingest below takes the quality the reading carries, which is `good`,
+        // so the republished state goes back to `good` with it. No test covers
+        // this, here or end to end.
         match transform::apply(&attr.transform, &sample.value) {
             Ok(v) => sample.value = v,
             Err(e) => {
