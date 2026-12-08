@@ -823,6 +823,17 @@ fn a_retained_message_ahead_of_the_backlog_does_not_make_the_backlog_late() {
     // the retained one drove the rules, every reading of the backlog would be
     // "older than the newest" and skipped, and an outage's data would be lost
     // while its window was republished unchanged.
+    //
+    // The retained reading is stamped after noon, which is what makes the
+    // numbers tell the two implementations apart rather than only the topics.
+    // Within one window they could not: a counter's deltas telescope, so the
+    // skipped readings and the one big step from the retained copy sum to the
+    // same total. Across the noon boundary they do not. Read as state, the
+    // retained copy counts for nothing and the backlog puts 5 + 5 in the
+    // morning it reopens and 5 in the afternoon. Driven through the rules, its
+    // whole 15 lands in the afternoon -- 12:30 is when the retained copy was
+    // stamped -- and the morning keeps the 5 it closed with. Each window pins
+    // the other's mistake.
     let mut r = live(vec![model()]);
     produced(
         &mut r,
@@ -845,15 +856,17 @@ fn a_retained_message_ahead_of_the_backlog_does_not_make_the_backlog_late() {
         .expect("the window closed on the fallback");
     assert_eq!(body(m)["value"], 5);
 
-    // The reconnect: the retained message, stamped 11:30, then the backlog.
+    // The reconnect: the retained message, stamped 12:30, then the backlog,
+    // which ends on the same reading the retained copy holds. Nothing here is
+    // out of order by value; only by arrival.
     let retained = r.on_raw_retained(
         "raw/gw1/src1/ns=2;s=Produced",
-        &raw(serde_json::json!(25), "Int64", at(11, 30, 0), 3),
-        at(12, 2, 0),
+        &raw(serde_json::json!(30), "Int64", at(12, 30, 0), 4),
+        at(13, 2, 0),
     );
     assert_eq!(
         value_on(&retained, "site/area/line/u1/state/produced"),
-        Some(serde_json::json!(25)),
+        Some(serde_json::json!(30)),
         "the retained message still says what the state is"
     );
     assert!(
@@ -865,27 +878,58 @@ fn a_retained_message_ahead_of_the_backlog_does_not_make_the_backlog_late() {
         serde_json::json!(20),
         "Int64",
         at(11, 0, 0),
-        at(12, 2, 1),
+        at(13, 2, 1),
     );
     produced(
         &mut r,
         serde_json::json!(25),
         "Int64",
         at(11, 30, 0),
-        at(12, 2, 2),
+        at(13, 2, 2),
+    );
+    produced(
+        &mut r,
+        serde_json::json!(30),
+        "Int64",
+        at(12, 30, 0),
+        at(13, 2, 3),
     );
 
-    let second = r.tick(at(12, 2, 30));
-    let m = second
+    // Past midnight, so the afternoon window closes too: both numbers are on
+    // the table at once.
+    let second = r.tick(next_day(0, 1, 0));
+    assert_eq!(
+        produced_kpi_for_window_ending(&second, at(12, 0, 0)),
+        serde_json::json!(15),
+        "the reopened morning: 5 before the outage, and 15 -> 20 -> 25 from \
+         the backlog"
+    );
+    assert_eq!(
+        produced_kpi_for_window_ending(&second, next_day(0, 0, 0)),
+        serde_json::json!(5),
+        "and the afternoon, which holds only the backlog's last step, 25 -> 30"
+    );
+    let morning = second
         .iter()
         .find(|m| m.topic == "site/area/line/u1/kpi/produced")
         .expect("the reopened window is republished");
-    assert_eq!(
-        body(m)["value"],
-        15,
-        "5 before the outage, and 15 -> 20 -> 25 from the backlog"
-    );
-    assert_eq!(body(m)["seq"], 1);
+    assert_eq!(body(morning)["seq"], 1);
+}
+
+/// The `produced` KPI published for the window that ended at `end`. The topic
+/// carries one window's number per message and a tick can close two, so the
+/// window's end -- which is the KPI's event time -- is what tells them apart.
+fn produced_kpi_for_window_ending(msgs: &[Message], end: DateTime<Utc>) -> serde_json::Value {
+    let stamp = end.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    msgs.iter()
+        .find(|m| m.topic == "site/area/line/u1/kpi/produced" && body(m)["ts"] == stamp)
+        .map(|m| body(m)["value"].clone())
+        .unwrap_or_else(|| {
+            panic!(
+                "no produced KPI for the window ending {stamp}; published: {:?}",
+                topics(msgs)
+            )
+        })
 }
 
 #[test]
