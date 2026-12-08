@@ -38,3 +38,26 @@ buffer_depth question: still never seen (3.8-9.6 s before first zero reading in 
 - Deployment hazard: the stack I was given ran a historian image older than 675f0bd and could not decode any seq-bearing UNS envelope (34,275 decode errors); make stack-up builds everything but nothing stops a mismatched pair running from stale images. Needs a version check (e.g. historian refuses or reports a schema hash that the engine/CI compare).
 - Re-run gap: a model with no checkpoint replays nothing, so the design's stated reason for keeping raw history has no entry point; it needs an explicit re-run trigger.
 - The gateway publishes `online` only every 10 s after reconnecting; publishing it on connect would shorten the window in which the engine believes it offline.
+
+## Amendment, 2026-12-08 (after review of the branch at 3993631)
+
+This report was written at 9ee5c8d and four commits followed it: 8996a0c, f5f240b, d34c71c and 3993631. Two of its conclusions above are now wrong, and one commit on the branch describes behaviour the tree no longer has. Read the sections above through these corrections.
+
+### "buffer_depth question: still never seen" is withdrawn
+
+The section above and the final-run note both record buffer_depth as a question that never materialised: in nine drains the last replayed row reached the historian 3.8-9.6 s before the first depth=0 reading, so the ordering the engine relies on held. That observation stands, and it was the wrong question. d34c71c found the opposite defect: the gateway refreshed the reported depth when a dispatch pass began and when samples were appended, but not when acknowledged messages were removed, and the dispatcher then waits up to 250 ms. With the buffer empty, the metric read 1 for a quarter of a second after every message; the report goes out every ten seconds, and a tag changing every second holds a fixed phase against it, so a gateway that started aligned reported a non-zero depth in every single report for as long as it ran. The engine reads that as a gateway still draining and holds back every window of the models it feeds, indefinitely. That is the cause of the intermittent late-data failure recorded above as "about one run in four", and of the one restart-drill timeout this report left as "an open intermittent, cause not found". The depth now follows removal, and the engine exposes draining_gateways, dirty_windows and broker_connections_total, which is how it was found.
+
+So: the depth being reported *late* was never the problem. The depth being reported *non-zero when the buffer was empty* was, and the report above asked only about the first.
+
+### 2d0e387's production change was entirely reverted; its commit message misleads
+
+2d0e387 ("a reading is stale by its own event time, not by the gateway's state when it arrives") added `ModelState::stale_since` and gated the stale stamp on it, and changed `on_health` to take `now`. bb18814 removed all of it: `stale_since` appears nowhere in the tree, `on_health` takes `_now` again, and a reading now simply keeps the quality it was published with. Only 2d0e387's e2e diagnostics survive -- the `quality` column in `storedPublications`, "quality %d" in `describe`, and the quality suffix on the late-data drill's offsets -- and those are what the final diagnosis was read from.
+
+A future reader following 2d0e387's commit message will look for an event-time comparison that is not there. The behaviour the tree has is the one bb18814 describes.
+
+### Carried forward from the review of this branch
+
+- 7a35db0 (Grafana provisioning) does not belong to Task 12. It is pushed and will not be rewritten; the Grafana task validates it.
+- The `buffer_depth`-ordering observation at e2e/modelling_test.go:1090-1119 is still logged rather than asserted, deliberately: it is a plan follow-up that was investigated and honestly recorded as unproven.
+- An `events/*` message can be lost across a restart while every KPI stays exact: `emit` is false for `Mode::Replay` and only `publish::event_message` is behind it, while `publish_state` stashes into `pending_state` for `flush_replayed_state` to send. Events have no such stash, and the live redelivery that would carry the event is dropped by the `replayed_until` guard. Confirmed in a cold run (edge at 13:18:05.924, stop 13:18:06.55, restore 13:18:07.04). The fix needs the replay bounded so a restart gap is distinguishable from a corrected re-run over history, which is its own plan item. The unit test that read as certifying the loss has been relaxed to assert only what it means, and the restart drill now logs `duplicates_dropped_total` on its success path.
+- A source reported `connected: false` while its gateway is online, whose buffered readings then drain, has nothing stamping them stale: the gateway never writes raw quality `stale`, and `router.rs` claimed otherwise in a comment. The comment now names the gap; no test covers it, here or end to end.
