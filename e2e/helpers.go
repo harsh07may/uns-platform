@@ -846,15 +846,19 @@ func waitModellingSettled(t *testing.T) {
 		v, ok := modellingMetric(t, "raw_unmapped_total")
 		return ok && v > before
 	})
+	// waitFor polls every 500 ms, so six consecutive empty readings is the
+	// three seconds this guard is meant to be. It was three readings, which is
+	// half that: long enough to pass, and the margin is the whole point.
+	const quietPolls = 6
 	quiet := 0
-	waitFor(t, 2*time.Minute, "the engine's queue to be empty", func() bool {
+	waitFor(t, 2*time.Minute, "the engine's queue to be empty for three seconds", func() bool {
 		q, ok := modellingMetric(t, "queue_depth")
 		if ok && q == 0 {
 			quiet++
 		} else {
 			quiet = 0
 		}
-		return quiet >= 3
+		return quiet >= quietPolls
 	})
 }
 
