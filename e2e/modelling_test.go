@@ -569,7 +569,14 @@ func waitHistorianCurrent(t *testing.T) {
 // `plan` is given the time the model is about to be seeded and returns the
 // shift starts, so the boundaries are set relative to a moment the caller does
 // not have to predict through a service restart.
-func prepareDrill(t *testing.T, plan func(now time.Time) []time.Time) []time.Time {
+// If `watch` is not empty, a tree watcher on that filter is subscribed before
+// the configuration is deployed and returned. A watcher created on the
+// statement after this function returns misses anything published between
+// `deployConfig`'s `waitForReport` returning and its own SUBSCRIBE landing, so
+// "the watcher was not listening yet" stays available as a benign explanation
+// for an event the drill cannot find. It is a narrow race, and closing it is
+// how a drill stops having to argue about it.
+func prepareDrill(t *testing.T, watch string, plan func(now time.Time) []time.Time) (*treeWatcher, []time.Time) {
 	t.Helper()
 	waitHistorianCurrent(t)
 	useScenario(t, "modelling.json")
@@ -590,8 +597,13 @@ func prepareDrill(t *testing.T, plan func(now time.Time) []time.Time) []time.Tim
 	t.Cleanup(func() { wipeStored(t, "raw/gw1/plc1/ns=2;s=Drill.%", "demo/e2e/%") })
 	restartModelling(t)
 
+	var w *treeWatcher
+	if watch != "" {
+		w = watchTree(t, watch, fmt.Sprintf("drill-%d", time.Now().UnixNano()))
+	}
+
 	deployConfig(t, nextRevision(), "modelling.json")
-	return starts
+	return w, starts
 }
 
 // endOf is the end of the window ts falls in, for a UTC calendar whose shifts
@@ -901,7 +913,7 @@ func TestModellingLateDataLandsInItsOwnWindow(t *testing.T) {
 	// Seeding and restarting take about twenty seconds; the outage begins 30 s
 	// before B so that W0 holds both data the engine saw and data it did not.
 	var b, b2 time.Time
-	starts := prepareDrill(t, func(now time.Time) []time.Time {
+	_, starts := prepareDrill(t, "", func(now time.Time) []time.Time {
 		b = now.Add(100 * time.Second).Truncate(time.Second)
 		b2 = b.Add(120 * time.Second)
 		return []time.Time{b, b2}
@@ -1546,7 +1558,7 @@ func stateMessages(w *treeWatcher, topic string) []seenMessage {
 // the original event time: stamping it now would claim the reading was fresh
 // at the moment it was declared dead.
 func TestModellingMarksStaleOnGatewayLoss(t *testing.T) {
-	prepareDrill(t, nil)
+	prepareDrill(t, "", nil)
 	w := watchTree(t, drillRoot+"/#", fmt.Sprintf("stale-%d", time.Now().UnixNano()))
 
 	waitFor(t, 2*time.Minute, "the engine to publish the gateway's readings as good", func() bool {
@@ -1657,12 +1669,15 @@ func TestModellingRestartResumesAShift(t *testing.T) {
 		wipeStored(t, "raw/gwload/%", "demo/e2e/load/%")
 	})
 	var b time.Time
-	starts := prepareDrill(t, func(now time.Time) []time.Time {
+	// The watcher is subscribed inside prepareDrill, before the configuration
+	// is deployed: an event published between `deployConfig` returning and a
+	// later SUBSCRIBE landing would be invisible, and this drill's whole
+	// subject is an event that goes missing.
+	w, starts := prepareDrill(t, drillRoot+"/#", func(now time.Time) []time.Time {
 		b = now.Add(170 * time.Second).Truncate(time.Second)
 		return []time.Time{b}
 	})
 
-	w := watchTree(t, drillRoot+"/#", fmt.Sprintf("resume-%d", time.Now().UnixNano()))
 	waitFor(t, 2*time.Minute, "the engine to model the gateway's readings", func() bool {
 		return len(stateMessages(w, drillState)) >= 3
 	})
@@ -1729,14 +1744,30 @@ func TestModellingRestartResumesAShift(t *testing.T) {
 	compose(t, "start", "modelling")
 	waitModellingReady(t, 2*time.Minute)
 	logs := exec.Command("docker", "compose", "-f", composeFile, "logs", "--since", stopBegan.Format(time.RFC3339), "modelling")
-	if out, err := logs.CombinedOutput(); err == nil {
-		restored := strings.Contains(string(out), `"restored checkpoint"`) &&
-			strings.Contains(string(out), drillRevision)
-		t.Logf("the restart logged a restored checkpoint for %s: %v", drillRevision, restored)
-		if !restored {
-			t.Error("the restarted engine did not restore a checkpoint for the drill model: " +
-				"it started clean and rebuilt the window from `samples` alone")
+	out, err := logs.CombinedOutput()
+	if err != nil {
+		// This is the whole of the claim that the engine restored rather than
+		// rebuilding the window from `samples`. Under `err == nil` the drill
+		// passed having checked nothing whenever `docker compose logs` exited
+		// non-zero, which is the quietest way a test can stop testing.
+		t.Fatalf("read the restarted engine's logs: %v\n%s", err, out)
+	}
+	// Both on one line, not both somewhere in the blob. Every model the engine
+	// holds logs its own restore, so `"restored checkpoint"` from the rig or
+	// the water model paired with the drill revision on an unrelated line --
+	// a `seeded model` line, say -- and the assertion passed without the
+	// drill's own checkpoint being restored at all.
+	restored := false
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Contains(line, `"restored checkpoint"`) && strings.Contains(line, drillRevision) {
+			restored = true
+			break
 		}
+	}
+	t.Logf("the restart logged a restored checkpoint for %s: %v", drillRevision, restored)
+	if !restored {
+		t.Error("the restarted engine did not restore a checkpoint for the drill model: " +
+			"it started clean and rebuilt the window from `samples` alone")
 	}
 
 	// Live first, from the watcher, which does not wait behind the historian's
@@ -1780,8 +1811,18 @@ func TestModellingRestartResumesAShift(t *testing.T) {
 	for _, m := range stateMessages(w, drillRoot+"/events/cycle") {
 		published = append(published, m.env(t).TS)
 	}
-	t.Logf("%d cycle events were published before the window ended, %d stored edges; differences: %s",
-		len(published), len(edgeTimes), diffEdges(published, edgeTimes, b))
+	// Counted from zero, because the engine restarted inside this drill: it is
+	// the redeliveries the replay caused. Each one is a row the replay folded
+	// and the live stream then offered again -- and an `events/*` emission
+	// that was never published, since `emit` is false for a replay and events
+	// have no `pending_state` to flush. That is an open defect with its own
+	// plan item, so this is a log line and not an assertion; it was only in
+	// the failure path before, so a green run never showed the one figure
+	// that points at it.
+	dupes, dupesOK := modellingMetric(t, "duplicates_dropped_total")
+	t.Logf("%d cycle events were published before the window ended, %d stored edges; "+
+		"%.0f redeliveries dropped as duplicates since the restart (read %v); differences: %s",
+		len(published), len(edgeTimes), dupes, dupesOK, diffEdges(published, edgeTimes, b))
 	pubs := forWindow(storedPublications(t, drillCycles), b)
 	t.Logf("the shift was published as: %s; the stored rows hold %d rising edges in it", describe(pubs), oracle)
 	got := int64(pubs[len(pubs)-1].value)
