@@ -741,3 +741,38 @@ the ledger.
   one, and rows arriving later with a timestamp older than the watermark are
   skipped. Inherent to an event-time watermark rather than fixable here; belongs
   in Task 11's hand-off notes so the behaviour is documented, not discovered.
+
+## Carried out of this plan: events are not replayed
+
+Found by Task 12's restart drill, confirmed in code and in a cold run, recorded
+in full as `docs/decisions/0004-events-are-not-replayed.md`. It is **not fixed
+in this plan** and it is not Task 12's to fix: the drill's job was to find it,
+and it did.
+
+**The defect.** An engine restart can silently lose `events/*` messages. Replay
+folds an emission into the KPI accumulator but never publishes it, and unlike
+state there is no stash-and-flush path, so the message is dropped. The live
+redelivery that would have carried it is discarded as a duplicate and
+acknowledged anyway. Every KPI stays exactly right, which is why no oracle-based
+test could see it.
+
+**What the fix needs.** The replay has to distinguish a restart gap from a
+corrected re-run over history — a `to` bound on the replay, or a per-leg flag.
+Only then can events inside a restart gap be stashed and flushed the way
+`pending_state` already is, while a 90-day re-run stays silent as the design
+intends. This changes the replay path's contract, so it wants its own design
+decision, its own tasks and its own review round rather than a patch here.
+
+**Where it belongs.** Against the replay path: Task 10 wrote `replay.rs`, Task 11
+the service wiring. Write it as a short plan of its own before the engine feeds
+anything that acts on events — a webhook, an alarm, or any counter kept outside
+the engine. Until then the defect is live and documented.
+
+**Being done in this plan instead** (in flight at the time of writing; if any
+of it is missing from the tree, it was not completed and should be picked up
+with the fix): the unit test that asserted the live redelivery
+publishes nothing at all has been relaxed to assert what it actually means (no
+second KPI contribution), so the tree no longer certifies the loss as intended
+behaviour; the restart drill logs `duplicates_dropped_total` on its success path,
+which is the signal that the loss happened; and the drill's watcher is created
+early enough that a subscription race cannot be mistaken for this defect.
