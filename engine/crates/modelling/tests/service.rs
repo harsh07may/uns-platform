@@ -2020,7 +2020,35 @@ fn a_message_the_replay_already_folded_is_not_folded_again_when_it_arrives_live(
             &raw(serde_json::json!(n), "Int64", ts, seq),
             at(4, 0, 1),
         );
-        assert!(out.is_empty(), "a redelivery published {:?}", topics(&out));
+        // What this test is for: the row must not be folded a second time.
+        // The count KPI is fed by `produced` events and nothing else, so a
+        // second fold reaches it as an emission here.
+        assert!(
+            !out.iter().any(|m| m.topic.contains("/events/")),
+            "the redelivery was folded a second time: {:?}",
+            topics(&out)
+        );
+        // And nothing is republished on the retained state topic: the value
+        // and its event time are the ones already published, and a second
+        // retained message with a fresh `seq` is a stored row saying the
+        // value changed when it did not.
+        //
+        // This was `out.is_empty()`, which says more than the test means and
+        // read as a licence for a defect. A replayed row's event is never
+        // published at all: `emit` is false for `Mode::Replay` and only
+        // `publish::event_message` sits behind it, while `publish_state`
+        // stashes into `pending_state` for `flush_replayed_state` to send --
+        // events have no such stash. The live redelivery is the only other
+        // chance that event has, and the guard above drops it, so an
+        // `events/*` message can go missing across a restart while every KPI
+        // stays exact. Whether a replay should republish it is an open defect
+        // with a plan item of its own; nothing asserted here says it should
+        // not.
+        assert!(
+            !out.iter().any(|m| m.topic.contains("/state/")),
+            "the redelivery republished the retained state: {:?}",
+            topics(&out)
+        );
     }
     assert_eq!(
         r.metrics().snapshot().get("duplicates_dropped_total"),
