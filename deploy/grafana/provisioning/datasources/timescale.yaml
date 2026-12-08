@@ -1,0 +1,22 @@
+# Grafana reads history straight from TimescaleDB. There is no relay service:
+# the UNS tree is the product's interface for live data, and this is the
+# product's interface for history.
+apiVersion: 1
+
+datasources:
+  - name: UNS history
+    uid: uns-history
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: timescale:5432
+    database: uns
+    user: uns
+    isDefault: true
+    jsonData:
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: true
+    secureJsonData:
+      # A development credential, same as every other service in this stack
+      # uses. The production story is a secret, not a compose file.
+      password: uns
