@@ -276,6 +276,14 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 	withModellingStopped(t, func() {
 		wipeStored(t, "raw/gw-lab-1/%", "raw/gw-water-1/%", "demo/lab/%", "demo/plant/%")
 		wipeCheckpoints(t, rigFx.Revision, waterFx.Revision)
+		// A model an earlier, interrupted test seeded and never removed would
+		// make this one run three, and fail the count below for a reason that
+		// has nothing to do with the two under test.
+		for _, rev := range []string{drillRevision, loadRevision} {
+			if err := dropModelRows(context.Background(), connectDB(t), rev); err != nil {
+				t.Fatalf("remove a leftover %s: %v", rev, err)
+			}
+		}
 	})
 	t.Cleanup(func() {
 		withModellingStopped(t, func() {
@@ -603,6 +611,22 @@ func endOf(ts time.Time, starts []time.Time) time.Time {
 		}
 	}
 	return best
+}
+
+// disagreement says which way the engine and the stored rows differ. A count
+// below the stored rows means the engine lost edges; above, that it counted
+// something the historian did not store, or counted something twice. They are
+// different faults, and a message that could only describe the first hid the
+// second behind "lost -1".
+func disagreement(engine, stored int64) string {
+	switch {
+	case engine < stored:
+		return fmt.Sprintf("the engine is short by %d: it lost edges the historian stored", stored-engine)
+	case engine > stored:
+		return fmt.Sprintf("the engine is over by %d: it counted edges the historian did not store, "+
+			"or counted some twice", engine-stored)
+	}
+	return "they agree"
 }
 
 // storedEdges counts, by the window each falls in, the false-to-true changes of
@@ -985,15 +1009,20 @@ func TestModellingLateDataLandsInItsOwnWindow(t *testing.T) {
 		t.Errorf("W0's first publication already counted %.0f and its last %.0f: the buffered data never "+
 			"reached the window it belongs to", w0[0].value, w0[len(w0)-1].value)
 	}
-	if got := int64(w0[len(w0)-1].value); got != oracle[b.UnixNano()] {
-		t.Errorf("W0's final count is %d, but the stored rows hold %d rising edges before %s: "+
-			"the engine lost %d of the buffered edges", got, oracle[b.UnixNano()], b.Format("15:04:05"), oracle[b.UnixNano()]-got)
+	if w0[0].seq != 0 {
+		t.Errorf("W0's first publication has seq %d, not 0: the topic had been published on before this "+
+			"drill began, so it did not start from a known baseline", w0[0].seq)
+	}
+	if got, want := int64(w0[len(w0)-1].value), oracle[b.UnixNano()]; got != want {
+		t.Errorf("W0's final count is %d but the stored rows hold %d rising edges before %s: %s",
+			got, want, b.Format("15:04:05"), disagreement(got, want))
 	}
 	if len(w1) == 0 {
 		t.Fatal("W1 was never published")
 	}
-	if got := int64(w1[len(w1)-1].value); got != oracle[b2.UnixNano()] {
-		t.Errorf("W1's final count is %d, but the stored rows hold %d rising edges in it", got, oracle[b2.UnixNano()])
+	if got, want := int64(w1[len(w1)-1].value), oracle[b2.UnixNano()]; got != want {
+		t.Errorf("W1's final count is %d but the stored rows hold %d rising edges in it: %s",
+			got, want, disagreement(got, want))
 	}
 
 	{
@@ -1756,9 +1785,8 @@ func TestModellingRestartResumesAShift(t *testing.T) {
 	t.Logf("the shift was published as: %s; the stored rows hold %d rising edges in it", describe(pubs), oracle)
 	got := int64(pubs[len(pubs)-1].value)
 	if got != oracle {
-		t.Errorf("the shift's count is %d; the stored rows hold %d rising edges in it. "+
-			"A count below that lost what the restart should have kept; above it counted something twice",
-			got, oracle)
+		t.Errorf("the shift's count is %d but the stored rows hold %d rising edges in it: %s",
+			got, oracle, disagreement(got, oracle))
 	}
 	if oracle < 50 {
 		t.Errorf("only %d edges in the whole shift: the drill ran too briefly to say a restart did not reset it", oracle)

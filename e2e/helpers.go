@@ -818,12 +818,52 @@ func waitModellingReady(t *testing.T, timeout time.Duration) {
 	})
 }
 
+// waitModellingSettled waits until the engine is demonstrably doing its job,
+// which /healthz alone does not say: it answers 200 as soon as a model has
+// loaded, before the engine has resubscribed, and a drill that began then
+// inherited whatever the broker had queued for it. Settled is: models loaded,
+// no replay running, and a marker published to a topic no model maps has made
+// the round trip, which shows the subscription is live and the processing task
+// is draining it; and then the queue stays at zero for three seconds, so what
+// the broker handed over on reconnecting (retained messages, the persistent
+// session's backlog) has been taken.
+func waitModellingSettled(t *testing.T) {
+	t.Helper()
+	waitModellingReady(t, 2*time.Minute)
+	waitFor(t, 2*time.Minute, "the engine to load its models", func() bool {
+		n, ok := modellingMetric(t, "models_loaded")
+		r, _ := modellingMetric(t, "replaying")
+		return ok && n >= 1 && r == 0
+	})
+	pub := connect(t, "tester", fmt.Sprintf("marker-%d", time.Now().UnixNano()), true)
+	before := mustModellingMetric(t, "raw_unmapped_total")
+	seq := 0
+	waitFor(t, 2*time.Minute, "a marker to make the round trip through the engine", func() bool {
+		seq++
+		publishPayload(t, pub, "raw/e2e-marker/none/ns=0;s=Ping",
+			rawEnvelope(seq, "Int32", time.Now(), seq), false)
+		time.Sleep(300 * time.Millisecond)
+		v, ok := modellingMetric(t, "raw_unmapped_total")
+		return ok && v > before
+	})
+	quiet := 0
+	waitFor(t, 2*time.Minute, "the engine's queue to be empty", func() bool {
+		q, ok := modellingMetric(t, "queue_depth")
+		if ok && q == 0 {
+			quiet++
+		} else {
+			quiet = 0
+		}
+		return quiet >= 3
+	})
+}
+
 // restartModelling restarts the engine, which re-reads the models table: that
 // is the only way a model seeded by a test is loaded.
 func restartModelling(t *testing.T) {
 	t.Helper()
 	compose(t, "restart", "modelling")
-	waitModellingReady(t, 2*time.Minute)
+	waitModellingSettled(t)
 }
 
 // withModellingStopped runs fn while the engine is not running, then starts
@@ -837,7 +877,7 @@ func withModellingStopped(t *testing.T, fn func()) {
 	compose(t, "stop", "modelling")
 	fn()
 	compose(t, "start", "modelling")
-	waitModellingReady(t, 2*time.Minute)
+	waitModellingSettled(t)
 }
 
 // --- models seeded by a test ------------------------------------------------
