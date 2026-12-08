@@ -343,6 +343,39 @@ func TestBufferStatsAreReported(t *testing.T) {
 	close(gate)
 }
 
+// The depth the gateway reports is what the modelling engine reads as "still
+// draining": while it is non-zero the engine holds back every window of the
+// models this gateway feeds. It was refreshed when the dispatcher began a pass
+// and when samples were appended, and not when acknowledged messages were
+// removed. The dispatcher then waits up to retryWait (250 ms) before its next
+// pass, so after each message the reported depth stayed at 1 for a quarter of a
+// second although the buffer was empty. The report goes out on a ten-second
+// timer, and a tag that changes every second keeps a fixed phase against it: a
+// gateway that started with the two aligned reported a non-zero depth in every
+// message for as long as it ran, and the engine, believing it, never closed or
+// reopened a window again. About one run in four of the late-data drill.
+func TestReportedDepthFollowsRemovalWithoutWaitingForTheNextPass(t *testing.T) {
+	b := openBuffer(t)
+	m := health.NewMetrics()
+	runPublisher(t, &fakeClient{}, b, m, 50)
+
+	for round := 0; round < 5; round++ {
+		fill(t, b, 1, 1)
+		waitFor(t, 5*time.Second, "the message to be published and removed", func() bool {
+			return b.Stats().Depth == 0
+		})
+		// Well under retryWait, so only a refresh on removal can satisfy it.
+		deadline := time.Now().Add(120 * time.Millisecond)
+		for m.Snapshot().Values["buffer_depth"] != 0 {
+			if time.Now().After(deadline) {
+				t.Fatalf("round %d: the buffer is empty but buffer_depth is still reported as %v "+
+					"120 ms later", round, m.Snapshot().Values["buffer_depth"])
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+}
+
 func TestRunStopsOnContextCancel(t *testing.T) {
 	b := openBuffer(t)
 	fill(t, b, 10, 2)

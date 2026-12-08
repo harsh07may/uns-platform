@@ -1036,11 +1036,16 @@ impl Router {
         }
         let mut out = Vec::new();
         let mut open = 0u64;
+        let (mut draining, mut dirty) = (0u64, 0u64);
         for m in &mut self.models {
             out.extend(m.seal(now, &self.config, &self.metrics));
             open += m.windows.len() as u64;
+            draining += m.watermark.draining.len() as u64;
+            dirty += m.dirty.len() as u64;
         }
         self.metrics.set(Id::OpenWindows, open);
+        self.metrics.set(Id::DrainingGateways, draining);
+        self.metrics.set(Id::DirtyWindows, dirty);
         self.metrics.add(Id::Published, out.len() as u64);
         out
     }

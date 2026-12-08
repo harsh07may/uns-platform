@@ -972,7 +972,8 @@ func TestModellingLateDataLandsInItsOwnWindow(t *testing.T) {
 	if !drained {
 		var figs []string
 		for _, n := range []string{"raw_mapped_total", "queue_depth", "windows_closed_total",
-			"windows_reopened_total", "late_dropped_total", "duplicates_dropped_total", "open_windows"} {
+			"windows_reopened_total", "late_dropped_total", "duplicates_dropped_total", "open_windows",
+			"draining_gateways", "dirty_windows", "broker_connections_total"} {
 			v, ok := modellingMetric(t, n)
 			figs = append(figs, fmt.Sprintf("%s=%v(%v)", n, v, ok))
 		}

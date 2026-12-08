@@ -432,6 +432,12 @@ func (p *publisher) removeAcknowledged() {
 			slog.Error("could not remove delivered messages from the buffer; "+
 				"they will be published again", "count", len(batch), "error", err)
 		}
+		// What the gateway reports as its depth has to follow the removal. It
+		// was refreshed only when the dispatcher began a pass, which after the
+		// last message waits up to retryWait: the buffer was empty and the
+		// metrics said 1, for a quarter of a second after every message. A
+		// consumer reads a non-zero depth as "still draining a backlog".
+		p.m.SetBuffer(p.b.Stats())
 		// The delivered set is deliberately NOT cleared here. Clearing a key
 		// at this point is what let it be published twice: dispatch walks a
 		// listing taken in an earlier transaction, and a key retired while the

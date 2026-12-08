@@ -65,6 +65,9 @@ figures! {
     ModelsRejected => "models_rejected", Gauge, "Stored models that failed validation and were not run.";
     Replaying => "replaying", Gauge, "1 while the start-up replay is running.";
     CheckpointFailing => "checkpoint_failing", Gauge, "1 while the last checkpoint could not be saved.";
+    DrainingGateways => "draining_gateways", Gauge, "Gateways whose buffer the engine believes is still draining, summed over models; a window does not close or reopen while this is non-zero.";
+    DirtyWindows => "dirty_windows", Gauge, "Closed windows that have taken data and wait to be republished.";
+    BrokerConnections => "broker_connections_total", Counter, "Broker connections made; each one holds every gateway as draining until it reports.";
     OpenWindows => "open_windows", Gauge, "Windows accumulating, across all models.";
     QueueDepth => "queue_depth", Gauge, "Messages received and not yet processed.";
 }

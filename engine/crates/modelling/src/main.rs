@@ -234,7 +234,10 @@ async fn process(
                     publish_all(&client, out).await;
                     acknowledge(&client, &publish).await;
                 }
-                Some(Incoming::Connected) => router.on_connected(Utc::now()),
+                Some(Incoming::Connected) => {
+                    metrics.inc(Id::BrokerConnections);
+                    router.on_connected(Utc::now())
+                }
                 None => {
                     service::save_checkpoints(&db, &router, &metrics).await;
                     router.shutdown();
