@@ -140,6 +140,25 @@ func validateMqtt(m MqttSettings) error {
 	if m.Payload != MqttSettingsPayloadJsonPointer && m.Pointer != nil && *m.Pointer != "" {
 		return fmt.Errorf("pointer is set but payload is %q, which does not use one", m.Payload)
 	}
+
+	// `type` has no default on purpose. A foreign broker's messages are
+	// whatever that broker's owner decided, and a defaulted Double would have
+	// the gateway decide for them -- then publish every string payload as a
+	// null with quality bad and call the configuration valid.
+	if m.Payload == MqttSettingsPayloadRawString {
+		if m.Type != nil && *m.Type != MqttSettingsTypeString {
+			return fmt.Errorf(
+				"payload is raw_string but type is %q; raw_string takes the body as "+
+					"a string and has no JSON type to convert from", *m.Type)
+		}
+		return nil
+	}
+	if m.Type == nil {
+		return fmt.Errorf(
+			"payload is %q but no type is given; the declared type is what a "+
+				"message is checked against, so there is nothing to check without it",
+			m.Payload)
+	}
 	return nil
 }
 

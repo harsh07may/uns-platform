@@ -9,10 +9,11 @@ the KPI engine.
 
 **Built and drilled** — 24 end-to-end drills:
 
-- Connectivity, for one protocol: OPC UA subscriptions, TLS with client
+- Connectivity, drilled for one protocol: OPC UA subscriptions, TLS with client
   certificates, disk buffering through outages, exact large integers, health and
   staleness reporting, config applied from MQTT with a report back and last-good
-  retained on failure.
+  retained on failure. The two protocols added since are covered by unit tests
+  against a fake device and a fake broker, not by a stack drill.
 - Contextualisation: raw tag → addressed, typed, unit-bearing UNS topic, with
   transforms; events; model revision carried on every published value.
 - Storage: TimescaleDB, deduplicated, event-time, 5,000 msg/s sustained.
@@ -23,6 +24,14 @@ tree and the values arriving.
 
 **Built since:** the read API (`engine/crates/control/`), so the console shows
 a real plant rather than a fixture.
+
+**Built since:** two more protocols — Modbus TCP, and ingest from a foreign
+MQTT broker — behind the driver seam, so "one protocol" is no longer the
+sentence that describes connectivity. See increments I1, I4 and I5 of
+`docs/superpowers/specs/2026-12-09-ui-and-three-protocols-design.md`.
+
+**Built since:** the console's history panel, so the storage leg is visible
+without running a query.
 
 **Still not built:** the control API, a second protocol, device discovery.
 Everything that writes is still a JSON file and a hand-published retained

@@ -820,8 +820,7 @@ impl<'de> ::serde::Deserialize<'de> for ModbusTcpSettingsHost {
 #[doc = "      \"minLength\": 1"]
 #[doc = "    },"]
 #[doc = "    \"type\": {"]
-#[doc = "      \"description\": \"The platform type to publish the value as.\","]
-#[doc = "      \"default\": \"Double\","]
+#[doc = "      \"description\": \"The platform type to publish the value as. Required when payload is json_value or json_pointer: the declared type is what the gateway checks the message against, and a value whose JSON type disagrees with it is published as a null with quality bad rather than coerced. Must be absent or String when payload is raw_string, which has no JSON type to disagree with. There is deliberately no default -- a defaulted Double would silently decide what a foreign broker's messages are.\","]
 #[doc = "      \"enum\": ["]
 #[doc = "        \"Boolean\","]
 #[doc = "        \"Int64\","]
@@ -853,9 +852,13 @@ pub struct MqttSettings {
     pub pointer: ::std::option::Option<MqttSettingsPointer>,
     #[doc = "What to subscribe to there. It is validated against this platform's own namespaces: a filter that could match raw/, _meta/ or config/ is refused, because a gateway subscribing to its own broker's namespaces would republish the platform's traffic as device data and feed it back to itself."]
     pub topic_filter: MqttSettingsTopicFilter,
-    #[doc = "The platform type to publish the value as."]
-    #[serde(rename = "type", default = "defaults::mqtt_settings_type")]
-    pub type_: MqttSettingsType,
+    #[doc = "The platform type to publish the value as. Required when payload is json_value or json_pointer: the declared type is what the gateway checks the message against, and a value whose JSON type disagrees with it is published as a null with quality bad rather than coerced. Must be absent or String when payload is raw_string, which has no JSON type to disagree with. There is deliberately no default -- a defaulted Double would silently decide what a foreign broker's messages are."]
+    #[serde(
+        rename = "type",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub type_: ::std::option::Option<MqttSettingsType>,
     #[doc = "User on the foreign broker."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub username: ::std::option::Option<::std::string::String>,
@@ -1173,14 +1176,13 @@ impl<'de> ::serde::Deserialize<'de> for MqttSettingsTopicFilter {
             })
     }
 }
-#[doc = "The platform type to publish the value as."]
+#[doc = "The platform type to publish the value as. Required when payload is json_value or json_pointer: the declared type is what the gateway checks the message against, and a value whose JSON type disagrees with it is published as a null with quality bad rather than coerced. Must be absent or String when payload is raw_string, which has no JSON type to disagree with. There is deliberately no default -- a defaulted Double would silently decide what a foreign broker's messages are."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
 #[doc = r" ```json"]
 #[doc = "{"]
-#[doc = "  \"description\": \"The platform type to publish the value as.\","]
-#[doc = "  \"default\": \"Double\","]
+#[doc = "  \"description\": \"The platform type to publish the value as. Required when payload is json_value or json_pointer: the declared type is what the gateway checks the message against, and a value whose JSON type disagrees with it is published as a null with quality bad rather than coerced. Must be absent or String when payload is raw_string, which has no JSON type to disagree with. There is deliberately no default -- a defaulted Double would silently decide what a foreign broker's messages are.\","]
 #[doc = "  \"enum\": ["]
 #[doc = "    \"Boolean\","]
 #[doc = "    \"Int64\","]
@@ -1255,11 +1257,6 @@ impl ::std::convert::TryFrom<::std::string::String> for MqttSettingsType {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
-    }
-}
-impl ::std::default::Default for MqttSettingsType {
-    fn default() -> Self {
-        MqttSettingsType::Double
     }
 }
 #[doc = "An OPC UA server and the node ids to subscribe to on it."]
@@ -1897,8 +1894,5 @@ pub mod defaults {
     }
     pub(super) fn modbus_tag_word_order() -> super::ModbusTagWordOrder {
         super::ModbusTagWordOrder::Big
-    }
-    pub(super) fn mqtt_settings_type() -> super::MqttSettingsType {
-        super::MqttSettingsType::Double
     }
 }

@@ -210,6 +210,8 @@ func TestSchemaDefaultsStandInForGoZeroValues(t *testing.T) {
 
 // --- MQTT filters that reach this platform's own namespaces ----------------
 
+func mqttType(t MqttSettingsType) *MqttSettingsType { return &t }
+
 func mqttSource(filter string) Source {
 	return Source{
 		SourceId: "foreign",
@@ -218,6 +220,10 @@ func mqttSource(filter string) Source {
 			Broker:      "mqtt://other-broker:1883",
 			TopicFilter: filter,
 			Payload:     MqttSettingsPayloadJsonValue,
+			// A JSON payload needs a declared type: it is what a message is
+			// checked against, and there is no default because a defaulted
+			// one would decide what a foreign broker's messages are.
+			Type: mqttType(MqttSettingsTypeDouble),
 		},
 	}
 }
@@ -281,6 +287,64 @@ func TestJsonPointerPayloadNeedsItsPointer(t *testing.T) {
 	s.Mqtt.Payload = MqttSettingsPayloadRawString
 	if err := ValidateSource(s); err == nil {
 		t.Error("a pointer alongside payload raw_string was accepted")
+	}
+}
+
+// `type` has no default on purpose: a defaulted Double would decide what a
+// foreign broker's messages are, then publish every string payload as a null
+// with quality bad and call the configuration valid.
+func TestAJsonPayloadNeedsADeclaredTypeAndRawStringRefusesOne(t *testing.T) {
+	for _, payload := range []MqttSettingsPayload{
+		MqttSettingsPayloadJsonValue,
+		MqttSettingsPayloadJsonPointer,
+	} {
+		t.Run(string(payload), func(t *testing.T) {
+			s := mqttSource("factory/#")
+			s.Mqtt.Payload = payload
+			if payload == MqttSettingsPayloadJsonPointer {
+				s.Mqtt.Pointer = ptr("/value")
+			}
+
+			s.Mqtt.Type = nil
+			if err := ValidateSource(s); err == nil {
+				t.Error("accepted with no declared type; there is nothing to check a message against")
+			}
+			for _, typ := range []MqttSettingsType{
+				MqttSettingsTypeBoolean,
+				MqttSettingsTypeInt64,
+				MqttSettingsTypeDouble,
+				MqttSettingsTypeString,
+			} {
+				s.Mqtt.Type = mqttType(typ)
+				if err := ValidateSource(s); err != nil {
+					t.Errorf("type %s was refused: %v", typ, err)
+				}
+			}
+		})
+	}
+
+	// raw_string takes the body as a string and has no JSON type to convert
+	// from, so a type other than String is a configuration that cannot mean
+	// what it says.
+	s := mqttSource("factory/#")
+	s.Mqtt.Payload = MqttSettingsPayloadRawString
+	s.Mqtt.Type = nil
+	if err := ValidateSource(s); err != nil {
+		t.Errorf("raw_string with no type was refused: %v", err)
+	}
+	s.Mqtt.Type = mqttType(MqttSettingsTypeString)
+	if err := ValidateSource(s); err != nil {
+		t.Errorf("raw_string with type String was refused: %v", err)
+	}
+	for _, typ := range []MqttSettingsType{
+		MqttSettingsTypeBoolean,
+		MqttSettingsTypeInt64,
+		MqttSettingsTypeDouble,
+	} {
+		s.Mqtt.Type = mqttType(typ)
+		if err := ValidateSource(s); err == nil {
+			t.Errorf("raw_string with type %s was accepted", typ)
+		}
 	}
 }
 
@@ -384,6 +448,17 @@ func TestTheSchemaAcceptsWhatOnlyValidateSourceCanRefuse(t *testing.T) {
 		"block does not match protocol": `{"source_id":"s","protocol":"opcua",` +
 			`"modbus_tcp":{"host":"10.0.0.5","tags":[{"name":"t","area":"coil","address":0,"type":"bool"}]}}`,
 		"no block at all": `{"source_id":"s","protocol":"modbus_tcp"}`,
+		// The schema cannot tie `type` to `payload` without an if/then, which
+		// go-jsonschema turns into interface{} while the runtime validator
+		// honours it -- the generator defect this repository works around
+		// everywhere. So both of these validate and only ValidateSource sees
+		// them.
+		"a json payload with no declared type": `{"source_id":"s","protocol":"mqtt",` +
+			`"mqtt":{"broker":"mqtts://b:8883","topic_filter":"factory/#","payload":"json_value"}}`,
+		"raw_string declared as a number": `{"source_id":"s","protocol":"mqtt",` +
+			`"mqtt":{"broker":"mqtts://b:8883","topic_filter":"factory/#","payload":"raw_string","type":"Double"}}`,
+		"a filter that reaches raw/": `{"source_id":"s","protocol":"mqtt",` +
+			`"mqtt":{"broker":"mqtts://b:8883","topic_filter":"#","payload":"raw_string"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			full := []byte(`{"revision":1,"gateway_id":"gw1","sources":[` + doc + `]}`)

@@ -279,14 +279,13 @@
           "description": "RFC 6901 JSON pointer, required when payload is json_pointer."
         },
         "type": {
-          "description": "The platform type to publish the value as.",
+          "description": "The platform type to publish the value as. Required when payload is json_value or json_pointer: the declared type is what the gateway checks the message against, and a value whose JSON type disagrees with it is published as a null with quality bad rather than coerced. Must be absent or String when payload is raw_string, which has no JSON type to disagree with. There is deliberately no default -- a defaulted Double would silently decide what a foreign broker's messages are.",
           "enum": [
             "Boolean",
             "Int64",
             "Double",
             "String"
-          ],
-          "default": "Double"
+          ]
         },
         "username": {
           "type": "string",

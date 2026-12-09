@@ -464,10 +464,10 @@ the longest test in the package.
 and the driver; all caught. Two found dead code of mine rather than a missing
 test — a branch in `single` that could not change its result, both removed.
 
-### I5 — MQTT ingest driver
+### I5 — MQTT ingest driver — **built**
 
-A source whose protocol is `mqtt` subscribes to a topic filter and maps each
-message onto a tag.
+`gateway/internal/mqttin/`. A source whose protocol is `mqtt` subscribes to a
+topic filter on a foreign broker and maps each message onto a tag.
 
 Nearly free — we already run a broker and an MQTT client — and strategically out
 of proportion to its cost: it onboards any device or third-party gateway that
@@ -478,6 +478,52 @@ which makes it a wedge rather than a driver.
 **Must fail when broken:** a filter that would match the gateway's own output
 accepted; a JSON payload whose declared type disagrees with its value
 published as good quality.
+
+**The foreign topic is the address.** `Sample.Address` carries it verbatim, so
+`raw.Topic` percent-encodes it into exactly one topic level and the historian
+reverses it to name the tag — the same path an OPC UA node id or a Modbus
+register takes. Letting the foreign topic's own slashes become topic levels
+would have broken the reversal for every message.
+
+**`type` lost its default, and `payload` now constrains it.** A defaulted
+Double would have had the gateway decide what a foreign broker's messages are,
+then publish every string payload as a null with quality bad and call the
+configuration valid. So `type` is required for `json_value` and `json_pointer`,
+must be absent or `String` for `raw_string`, and the pairing is enforced in
+`contracts.ValidateSource` — the schema cannot express it without an
+`if`/`then`, which is the generator defect this whole design is shaped around.
+
+**A disagreement is published, not dropped.** A message whose JSON type
+contradicts the declared type becomes a null with quality bad at the same
+address and timestamp a good one would have had. Dropping it would make a
+mis-declared tag look like a tag that stopped reporting, and those two need
+different fixes.
+
+**Integers are read with `json.Number` and `ParseInt` on the literal.** Through
+a float64 a counter at 2^53+1 comes back one short, with no error anywhere —
+the same failure the raw envelope's integer handling exists to prevent,
+arriving one layer earlier. It also refuses `1.5` and `1e3` where an Int64 was
+declared, rather than rounding a disagreement away.
+
+**Connected is not the same as collecting.** The driver reports the source up
+only once the broker has granted the subscription; a connection whose SUBSCRIBE
+is refused stays down, because a green lamp on a source delivering no values is
+the one state health exists to distinguish. It re-subscribes on every
+connection, since clean start leaves the broker holding nothing for this client.
+
+**Retained messages are collected**, stamped with the receive time. MQTT
+carries no timestamp, and for a tag that changes rarely the broker's retained
+value is the only value a new subscriber will see for a long time; the
+alternative is a tag with no value at all. This is the one place where the
+platform's wariness of "a dead retained value posing as live" is traded against
+having a reading, and it is traded knowingly: staleness still comes from
+gateway health, which is the statement that is actually about time.
+
+**Tested against a real broker socket.** `fake_test.go` speaks MQTT 5 over TCP
+with paho's own packet codec — CONNECT/CONNACK, SUBSCRIBE/SUBACK, server-side
+PUBLISH, PINGREQ/PINGRESP — so refusing a subscription, sending a DISCONNECT
+and dropping the socket without one are all testable, and none of them can be
+tested against an interface the driver does not use.
 
 ### I6 — Control API
 

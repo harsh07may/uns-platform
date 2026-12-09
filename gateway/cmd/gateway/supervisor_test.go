@@ -9,6 +9,7 @@ import (
 	"uns/gateway/internal/bootstrap"
 	"uns/gateway/internal/contracts"
 	"uns/gateway/internal/modbus"
+	"uns/gateway/internal/mqttin"
 	"uns/gateway/internal/source"
 )
 
@@ -298,10 +299,9 @@ func TestAConfigurationIsRefusedWholeNotPerSource(t *testing.T) {
 func TestEveryProtocolInTheContractIsEitherDrivenOrKnowinglyNot(t *testing.T) {
 	s := newTestSupervisor(t)
 
-	// Update this when a driver lands. I5 brings mqtt.
-	undriven := map[string]string{
-		"mqtt": "increment I5",
-	}
+	// Update this when a driver lands. Empty means every protocol the
+	// contract names can actually be collected from.
+	undriven := map[string]string{}
 
 	for _, p := range []contracts.SourceProtocol{
 		contracts.SourceProtocolOpcua,
@@ -360,5 +360,20 @@ func TestTheRegistryIsKeyedByTheDriversOwnProtocol(t *testing.T) {
 	}
 	if _, ok := m.(modbus.Driver); !ok {
 		t.Errorf("modbus_tcp is served by %T", m)
+	}
+
+	// The foreign-broker driver takes the same gateway-wide switch as OPC UA,
+	// because mqtt:// puts the credentials on the wire exactly as None does.
+	q, err := s.drivers.For("mqtt")
+	if err != nil {
+		t.Fatalf("the mqtt driver must be registered: %v", err)
+	}
+	in, ok := q.(mqttin.Driver)
+	if !ok {
+		t.Fatalf("mqtt is served by %T", q)
+	}
+	if in.AllowInsecure != s.settings.AllowInsecure {
+		t.Errorf("driver AllowInsecure=%v, gateway setting=%v",
+			in.AllowInsecure, s.settings.AllowInsecure)
 	}
 }

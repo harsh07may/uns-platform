@@ -61,13 +61,18 @@ with zero KPIs.
 
 ## Known gaps against the intent
 
-- **The UI is read-only.** `web/` shows the gateways, the tree and the values
-  arriving, over the read API in `engine/crates/control/`, but nothing on it
-  writes. Onboarding a device is still a JSON file. Items E, F.
+- **The UI is read-only.** `web/` shows the gateways, the tree, the values
+  arriving and one tag's stored history, over the read API in
+  `engine/crates/control/`, but nothing on it writes. Onboarding a device is
+  still a JSON file. Items E, F.
 - **No control API.** Item C — designed, not built. Configuration today is a
   JSON file seeded at boot, plus a hand-published retained MQTT message.
-- **One protocol.** OPC UA only. Modbus is item I and is parked; this is the
-  single biggest gap against MaestroHub, which ships hundreds of drivers.
+- **Three protocols.** OPC UA, Modbus TCP and ingest from a foreign MQTT
+  broker, all behind one driver seam (`gateway/internal/driver`), with the
+  registry pinned against the schema's protocol enum so a fourth cannot be
+  half-added. Still the biggest gap against MaestroHub, which ships hundreds of
+  drivers — but the seam is now proven by three protocols rather than argued
+  for by one.
 - **No standards-based models.** MaestroHub is sold on OPC Companion Specs,
   CESMII and AAS. We have our own tree and envelope. Not on the roadmap yet,
   and arguably should be.

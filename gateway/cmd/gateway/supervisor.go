@@ -12,6 +12,7 @@ import (
 	"uns/gateway/internal/driver"
 	"uns/gateway/internal/health"
 	"uns/gateway/internal/modbus"
+	"uns/gateway/internal/mqttin"
 	"uns/gateway/internal/source"
 )
 
@@ -52,6 +53,10 @@ func newSupervisor(
 	// protocol, so AllowInsecure has nothing to say about it: gating it on
 	// that switch would refuse the only form the protocol has.
 	drivers.Register(modbus.Driver{})
+	// A foreign broker reached over mqtt:// sends the username and password in
+	// the CONNECT packet, which is as unencrypted as OPC UA None -- so this
+	// driver asks the same switch the OPC UA one does.
+	drivers.Register(mqttin.Driver{AllowInsecure: settings.AllowInsecure})
 
 	return &supervisor{
 		settings: settings,

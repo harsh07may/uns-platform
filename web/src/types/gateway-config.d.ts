@@ -153,7 +153,7 @@ export interface MqttSettings {
    */
   pointer?: string;
   /**
-   * The platform type to publish the value as.
+   * The platform type to publish the value as. Required when payload is json_value or json_pointer: the declared type is what the gateway checks the message against, and a value whose JSON type disagrees with it is published as a null with quality bad rather than coerced. Must be absent or String when payload is raw_string, which has no JSON type to disagree with. There is deliberately no default -- a defaulted Double would silently decide what a foreign broker's messages are.
    */
   type?: "Boolean" | "Int64" | "Double" | "String";
   /**

@@ -555,8 +555,14 @@ type MqttSettings struct {
 	// the platform's traffic as device data and feed it back to itself.
 	TopicFilter string `json:"topic_filter"`
 
-	// The platform type to publish the value as.
-	Type MqttSettingsType `json:"type,omitempty"`
+	// The platform type to publish the value as. Required when payload is json_value
+	// or json_pointer: the declared type is what the gateway checks the message
+	// against, and a value whose JSON type disagrees with it is published as a null
+	// with quality bad rather than coerced. Must be absent or String when payload is
+	// raw_string, which has no JSON type to disagree with. There is deliberately no
+	// default -- a defaulted Double would silently decide what a foreign broker's
+	// messages are.
+	Type *MqttSettingsType `json:"type,omitempty"`
 
 	// User on the foreign broker.
 	Username *string `json:"username,omitempty"`
@@ -658,9 +664,6 @@ func (j *MqttSettings) UnmarshalJSON(value []byte) error {
 	}
 	if len(plain.TopicFilter) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "topic_filter", 1)
-	}
-	if v, ok := raw["type"]; !ok || v == nil {
-		plain.Type = "Double"
 	}
 	*j = MqttSettings(plain)
 	return nil
