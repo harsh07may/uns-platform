@@ -482,8 +482,9 @@ func (c *comparer) cmp(sub any, path string, a, b any) string {
 // stays an exact comparison; this test is what covers omitting them.
 func TestSchemaDefaultsAreApplied(t *testing.T) {
 	payload := []byte(`{"revision":1,"gateway_id":"gw1","sources":[` +
-		`{"source_id":"plc1","endpoint":"opc.tcp://testserver:4840",` +
-		`"security_policy":"None","security_mode":"None","tags":["ns=2;s=Temp"]}]}`)
+		`{"source_id":"plc1","protocol":"opcua","opcua":{` +
+		`"endpoint":"opc.tcp://testserver:4840",` +
+		`"security_policy":"None","security_mode":"None","tags":["ns=2;s=Temp"]}}]}`)
 
 	s := compile(t, "gateway-config")
 	var inst any
@@ -501,10 +502,10 @@ func TestSchemaDefaultsAreApplied(t *testing.T) {
 	if len(cfg.Sources) != 1 {
 		t.Fatalf("got %d sources, want 1", len(cfg.Sources))
 	}
-	if got := cfg.Sources[0].QueueSize; got != 100 {
+	if got := cfg.Sources[0].Opcua.QueueSize; got != 100 {
 		t.Errorf("queue_size = %d, want the schema default 100", got)
 	}
-	if got := cfg.Sources[0].SamplingIntervalMs; got != 0 {
+	if got := cfg.Sources[0].Opcua.SamplingIntervalMs; got != 0 {
 		t.Errorf("sampling_interval_ms = %d, want the schema default 0", got)
 	}
 }

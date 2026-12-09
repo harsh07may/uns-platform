@@ -385,7 +385,7 @@ func batch(
 func item(gatewayID string, s source.Sample) buffer.Item {
 	return buffer.Item{
 		SourceID: s.SourceID,
-		Topic:    raw.Topic(gatewayID, s.SourceID, s.NodeID),
+		Topic:    raw.Topic(gatewayID, s.SourceID, s.Address),
 		Enqueued: s.GatewayTime,
 		// Encoding happens inside the buffer's transaction, with the sequence
 		// number that was persisted, so the payload can never carry a number

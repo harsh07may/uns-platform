@@ -206,32 +206,44 @@ pub fn mismatch_detail(desired: Option<&Value>, reported: Option<&Value>) -> Vec
 /// How a source is addressed, for display. Each protocol keeps its address
 /// somewhere different, and an unknown protocol gets its settings object
 /// rendered rather than nothing.
-fn address_of(source: &Value) -> String {
-    // `gateway-config.schema.json` puts `endpoint` on the source itself. The
-    // `settings` nesting below is the shape I1 introduces for the protocol
-    // variants; looking only there returned an empty address for every real
-    // source, which the live broker showed and the unit tests did not, because
-    // they had invented the nested shape.
+/// settings_of returns the settings object `protocol` names.
+///
+/// A source carries its protocol-specific settings in a nested object named
+/// after the protocol -- `opcua`, `modbus_tcp`, `mqtt` -- with `protocol` as
+/// the sibling discriminator. The schema deliberately does not express the
+/// pairing with `oneOf`, for the generator reason CLAUDE.md records, so the
+/// discriminator is the only thing that says which object to read.
+pub fn settings_of(source: &Value) -> Option<&Value> {
+    let protocol = source.get("protocol").and_then(Value::as_str)?;
+    source.get(protocol)
+}
+
+/// address_of is what the console shows under a source's name: the endpoint,
+/// host or broker it collects from. Each protocol names it differently, so the
+/// keys are tried in turn rather than switched on.
+///
+/// Read from the wrong place this returns an empty string, and the console
+/// renders a source with a blank address -- which is what happened when it
+/// looked only inside a `settings` object that the schema does not have. The
+/// shape is now asserted against the schema's own example, in
+/// `a_sources_address_is_read_from_the_shape_the_schema_defines`.
+pub fn address_of(source: &Value) -> String {
     const KEYS: [&str; 5] = ["endpoint", "host", "broker", "url", "address"];
+
+    if let Some(settings) = settings_of(source) {
+        for key in KEYS {
+            if let Some(v) = settings.get(key).and_then(Value::as_str) {
+                return v.to_string();
+            }
+        }
+    }
+    // A retained `config/` message predating the protocol discriminator put
+    // `endpoint` on the source itself. A broker keeps a retained message until
+    // something replaces it, so the console can be the first thing to read a
+    // document written by an older gateway.
     for key in KEYS {
         if let Some(v) = source.get(key).and_then(Value::as_str) {
             return v.to_string();
-        }
-    }
-    let settings = source.get("settings");
-    for key in KEYS {
-        if let Some(v) = settings.and_then(|s| s.get(key)).and_then(Value::as_str) {
-            return v.to_string();
-        }
-    }
-    // Nested per-variant objects: settings.opcua.endpoint and the like.
-    if let Some(obj) = settings.and_then(Value::as_object) {
-        for (_, inner) in obj {
-            for key in KEYS {
-                if let Some(v) = inner.get(key).and_then(Value::as_str) {
-                    return v.to_string();
-                }
-            }
         }
     }
     String::new()
@@ -241,16 +253,20 @@ fn protocol_of(source: &Value) -> String {
     source
         .get("protocol")
         .and_then(Value::as_str)
+        // Only a document written before the discriminator existed can be
+        // missing it, and every such document was OPC UA: it was the only
+        // protocol the gateway had.
         .unwrap_or("opcua")
         .to_string()
 }
 
-fn tag_count(source: &Value) -> usize {
-    source
-        .get("tags")
-        .and_then(Value::as_array)
-        .map(Vec::len)
-        .unwrap_or(0)
+/// tag_count is how many points a source collects. It lives in the settings
+/// object, and in the pre-discriminator shape on the source itself.
+pub fn tag_count(source: &Value) -> usize {
+    let tags = settings_of(source)
+        .and_then(|s| s.get("tags"))
+        .or_else(|| source.get("tags"));
+    tags.and_then(Value::as_array).map(Vec::len).unwrap_or(0)
 }
 
 /// assemble builds the whole response.

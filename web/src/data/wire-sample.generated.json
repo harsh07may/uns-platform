@@ -26,7 +26,7 @@
         {
           "source_id": "rig_plc",
           "protocol": "opcua",
-          "address": "opc.tcp://rig:4840",
+          "address": "",
           "connected": true,
           "since": "2026-12-09T08:00:00Z",
           "tag_count": 1,

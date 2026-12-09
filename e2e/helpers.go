@@ -640,13 +640,16 @@ func deployConfig(t *testing.T, revision int, scenario string) {
 		"revision":   revision,
 		"gateway_id": gatewayID,
 		"sources": []any{map[string]any{
-			"source_id":            sourceID,
-			"endpoint":             "opc.tcp://testserver:4840",
-			"security_policy":      "None",
-			"security_mode":        "None",
-			"tags":                 tags,
-			"sampling_interval_ms": 0,
-			"queue_size":           100,
+			"source_id": sourceID,
+			"protocol":  "opcua",
+			"opcua": map[string]any{
+				"endpoint":             "opc.tcp://testserver:4840",
+				"security_policy":      "None",
+				"security_mode":        "None",
+				"tags":                 tags,
+				"sampling_interval_ms": 0,
+				"queue_size":           100,
+			},
 		}},
 	}
 	payload, err := json.Marshal(cfg)

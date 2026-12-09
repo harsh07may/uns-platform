@@ -33,10 +33,13 @@ func secureConfig() []byte {
 		"gateway_id": "gw1",
 		"sources": [{
 			"source_id": "plc1",
-			"endpoint": "opc.tcp://plc1.example:4840",
-			"security_policy": "Basic256Sha256",
-			"security_mode": "SignAndEncrypt",
-			"tags": ["ns=2;s=Temp"]
+			"protocol": "opcua",
+			"opcua": {
+				"endpoint": "opc.tcp://plc1.example:4840",
+				"security_policy": "Basic256Sha256",
+				"security_mode": "SignAndEncrypt",
+				"tags": ["ns=2;s=Temp"]
+			}
 		}]
 	}`)
 }
@@ -54,6 +57,19 @@ func withJSON(t *testing.T, edit func(map[string]any)) []byte {
 		t.Fatalf("encode edited config: %v", err)
 	}
 	return out
+}
+
+// opcuaOf reaches the first source's OPC UA settings. The settings a source
+// carries now live under the protocol that owns them, so a test changing one
+// has to say which protocol it means.
+func opcuaOf(t *testing.T, doc map[string]any) map[string]any {
+	t.Helper()
+	src := doc["sources"].([]any)[0].(map[string]any)
+	o, ok := src["opcua"].(map[string]any)
+	if !ok {
+		t.Fatalf("source has no opcua settings: %v", src)
+	}
+	return o
 }
 
 func mustParse(t *testing.T, b []byte) *contracts.GatewayConfig {
@@ -84,8 +100,7 @@ func TestParseRejectsUnknownField(t *testing.T) {
 
 func TestParseRejectsDuplicateTags(t *testing.T) {
 	b := withJSON(t, func(doc map[string]any) {
-		src := doc["sources"].([]any)[0].(map[string]any)
-		src["tags"] = []any{"ns=2;s=Temp", "ns=2;s=Temp"}
+		opcuaOf(t, doc)["tags"] = []any{"ns=2;s=Temp", "ns=2;s=Temp"}
 	})
 
 	if _, err := Parse(b); err == nil {
@@ -119,18 +134,30 @@ func TestValidateRejectsForeignGatewayID(t *testing.T) {
 	}
 }
 
-func TestValidateRejectsDuplicateSourceIDs(t *testing.T) {
+// A duplicated source_id is a shape rule, not an environment one, so Parse
+// refuses it: two sources with one id would publish to the same raw topic with
+// two independent sequence counters, and the historian would see a stream that
+// goes backwards.
+func TestParseRejectsDuplicateSourceIDs(t *testing.T) {
 	b := withJSON(t, func(doc map[string]any) {
 		src := doc["sources"].([]any)[0].(map[string]any)
 		second := map[string]any{}
 		for k, v := range src {
 			second[k] = v
 		}
-		second["endpoint"] = "opc.tcp://plc2.example:4840"
+		// A shallow copy shares the settings map, so give the second source its
+		// own; otherwise this edit would change both and the pair would be
+		// identical for a reason the test does not intend.
+		second["opcua"] = map[string]any{
+			"endpoint":        "opc.tcp://plc2.example:4840",
+			"security_policy": "Basic256Sha256",
+			"security_mode":   "SignAndEncrypt",
+			"tags":            []any{"ns=2;s=Temp"},
+		}
 		doc["sources"] = []any{src, second}
 	})
 
-	err := Validate(mustParse(t, b), settings(t))
+	_, err := Parse(b)
 	if err == nil {
 		t.Fatal("two sources with the same source_id must be rejected")
 	}
@@ -143,9 +170,9 @@ func TestValidateRejectsDuplicateSourceIDs(t *testing.T) {
 // opt-in it must be refused, so a config cannot quietly turn off encryption.
 func TestValidateRejectsInsecureUnlessAllowed(t *testing.T) {
 	b := withJSON(t, func(doc map[string]any) {
-		src := doc["sources"].([]any)[0].(map[string]any)
-		src["security_policy"] = "None"
-		src["security_mode"] = "None"
+		o := opcuaOf(t, doc)
+		o["security_policy"] = "None"
+		o["security_mode"] = "None"
 	})
 	c := mustParse(t, b)
 
@@ -169,9 +196,9 @@ func TestValidateRejectsMixedSecurity(t *testing.T) {
 	} {
 		t.Run(tc.policy+"/"+tc.mode, func(t *testing.T) {
 			b := withJSON(t, func(doc map[string]any) {
-				src := doc["sources"].([]any)[0].(map[string]any)
-				src["security_policy"] = tc.policy
-				src["security_mode"] = tc.mode
+				o := opcuaOf(t, doc)
+				o["security_policy"] = tc.policy
+				o["security_mode"] = tc.mode
 			})
 
 			if err := Validate(mustParse(t, b), settings(t)); err == nil {
@@ -187,9 +214,9 @@ func TestValidateRejectsMixedSecurity(t *testing.T) {
 // the revision is reported rejected instead of the source flapping.
 func TestValidateRequiresPasswordEnvSet(t *testing.T) {
 	b := withJSON(t, func(doc map[string]any) {
-		src := doc["sources"].([]any)[0].(map[string]any)
-		src["username"] = "uns_reader"
-		src["password_env"] = "PLC1_PW"
+		o := opcuaOf(t, doc)
+		o["username"] = "uns_reader"
+		o["password_env"] = "PLC1_PW"
 	})
 	c := mustParse(t, b)
 

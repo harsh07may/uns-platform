@@ -244,7 +244,7 @@ cheap to change today and expensive in three increments.
 
 Each is independently shippable and leaves the suite green.
 
-### I1 — The protocol contract. No drivers.
+### I1 — The protocol contract. No drivers. — **built**
 
 - `gateway-config.schema.json`: `protocol` enum plus nested `opcua`,
   `modbus_tcp` and `mqtt` settings objects, each `additionalProperties: false`.
@@ -271,6 +271,48 @@ regression test for the whole constraint.
 
 **Acceptance:** all 24 existing drills pass unchanged, with the OPC UA source
 expressed in the new shape.
+
+#### What changed while building it
+
+Four decisions departed from the plan above, each for a reason worth keeping.
+
+**`scale` and `offset` came off the Modbus tag.** The design gave them to the
+tag, which is what every competing product does. But the modelling engine
+already has a `Scale { factor, offset }` transform, and `raw/` is defined as
+what the device reported. A value scaled in the gateway is stored scaled, and
+the model's own scale transform would then scale it again — a wrong number with
+nothing anywhere saying so. Scaling belongs to the model, once. Word order
+stayed, because without it there is no number to scale.
+
+**`WordsFor` returns 0 for a type it does not know, and `validateModbus`
+refuses that.** The alternative — guessing one register — reads the low half of
+a 32-bit value and returns it as the whole number. The zero is what makes a
+type added to the schema and not to the driver a configuration error instead of
+a plausible wrong reading.
+
+**A protocol with no driver is refused whole, not skipped.** `driver.Registry`
+is deliberately separate from the schema's protocol enum: the enum says what a
+configuration may name, the registry says what the binary can do, and they come
+apart for as long as it takes to write a driver. `supervisor.resolve` pairs
+every source with its driver *before* starting any of them, so a configuration
+naming `modbus_tcp` today is rolled back. Starting the OPC UA sources and
+quietly skipping the Modbus one would report the revision applied while the
+device it was deployed for went uncollected — and a source that was never
+started reports no health, so nothing on the console would say so.
+
+**An unencrypted OPC UA configuration without `GW_ALLOW_INSECURE` is refused
+before the retry loop, not inside it.** It can never succeed, so retrying made
+it indistinguishable from an unreachable server: the deploy sat out
+`connectWait` and was reported failed with the real reason only in the log.
+
+**What the tests could not catch, and now can.** The control service's
+`address_of` and `tag_count` read a source's settings through the `protocol`
+discriminator. Both had been written against an invented `settings` nesting and
+returned nothing for a real source; the unit tests agreed with the bug because
+they had invented the same shape. They now read
+`schemas/examples/valid/gateway-config/*.json` directly and assert the
+fixture the other tests use agrees with them — so a fixture drifting from the
+contract fails that one test instead of hiding in all of them.
 
 ### I2 — Read API — **built**
 

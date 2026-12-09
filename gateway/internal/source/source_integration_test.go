@@ -224,13 +224,16 @@ func run(t *testing.T, cfg contracts.Source, allowInsecure bool) *collector {
 
 func insecureConfig(s *testServer, tags []string, samplingMs, queue int) contracts.Source {
 	return contracts.Source{
-		SourceId:           "plc1",
-		Endpoint:           s.endpoint(),
-		SecurityPolicy:     contracts.SourceSecurityPolicyNone,
-		SecurityMode:       contracts.SourceSecurityModeNone,
-		Tags:               tags,
-		SamplingIntervalMs: samplingMs,
-		QueueSize:          queue,
+		SourceId: "plc1",
+		Protocol: contracts.SourceProtocolOpcua,
+		Opcua: &contracts.OpcuaSettings{
+			Endpoint:           s.endpoint(),
+			SecurityPolicy:     contracts.OpcuaSettingsSecurityPolicyNone,
+			SecurityMode:       contracts.OpcuaSettingsSecurityModeNone,
+			Tags:               tags,
+			SamplingIntervalMs: samplingMs,
+			QueueSize:          queue,
+		},
 	}
 }
 
@@ -375,15 +378,18 @@ func TestSecureSessionWithUser(t *testing.T) {
 	username := user
 	passwordEnv := "PLC1_PW"
 	cfg := contracts.Source{
-		SourceId:           "plc1",
-		Endpoint:           server.endpoint(),
-		SecurityPolicy:     contracts.SourceSecurityPolicyBasic256Sha256,
-		SecurityMode:       contracts.SourceSecurityModeSignAndEncrypt,
-		Tags:               []string{"ns=2;s=Machine.Running"},
-		Username:           &username,
-		PasswordEnv:        &passwordEnv,
-		SamplingIntervalMs: 0,
-		QueueSize:          100,
+		SourceId: "plc1",
+		Protocol: contracts.SourceProtocolOpcua,
+		Opcua: &contracts.OpcuaSettings{
+			Endpoint:           server.endpoint(),
+			SecurityPolicy:     contracts.OpcuaSettingsSecurityPolicyBasic256Sha256,
+			SecurityMode:       contracts.OpcuaSettingsSecurityModeSignAndEncrypt,
+			Tags:               []string{"ns=2;s=Machine.Running"},
+			Username:           &username,
+			PasswordEnv:        &passwordEnv,
+			SamplingIntervalMs: 0,
+			QueueSize:          100,
+		},
 	}
 
 	good := run(t, cfg, false)

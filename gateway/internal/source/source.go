@@ -1,5 +1,10 @@
-// Package source subscribes to an OPC UA server's monitored items and reports
-// every value change.
+// Package source is the OPC UA driver: it subscribes to a server's monitored
+// items and reports every value change.
+//
+// It is one implementation of driver.Driver, and the only place in the gateway
+// that may name an OPC UA type. Everything it hands onward is neutral --
+// including quality, which it maps from ua.StatusCode here, because the rule
+// for reading one is OPC UA's and belongs with OPC UA.
 //
 // The gateway is read-only. Nothing here calls a write, a method or any other
 // mutating OPC UA service, and TestNoWriteCalls enforces that across the
@@ -25,25 +30,48 @@ import (
 	"github.com/gopcua/opcua/ua"
 
 	"uns/gateway/internal/contracts"
+	"uns/gateway/internal/driver"
 )
 
-// Sample is one value change as the source reported it. DataType is the OPC UA
-// built-in type name, which tells a decoder how to read Value: in particular
-// an Int64 or UInt64 arrives as an int64 or uint64 here and must stay one, not
-// become a float.
-type Sample struct {
-	SourceID    string
-	NodeID      string
-	DataType    string
-	Value       any
-	Status      ua.StatusCode
-	SourceTime  time.Time
-	GatewayTime time.Time
+// Sample and StateFunc are the neutral types, re-exported so this package's
+// own callers need not import both.
+type (
+	Sample    = driver.Sample
+	StateFunc = driver.StateFunc
+)
+
+// Driver is the OPC UA driver, for the supervisor to dispatch to.
+type Driver struct {
+	// AllowInsecure permits an unencrypted session. It is a gateway-wide
+	// setting, not a per-source one -- a configuration cannot turn encryption
+	// off for itself -- so it is bound here, when the driver is constructed,
+	// rather than read from the source.
+	AllowInsecure bool
 }
 
-// StateFunc is called whenever a source connects or disconnects, so health can
-// report which sources are up and since when.
-type StateFunc func(sourceID string, connected bool, at time.Time)
+// Protocol answers to the `protocol` discriminator in gateway-config.
+func (Driver) Protocol() string { return "opcua" }
+
+// Run satisfies driver.Driver.
+func (d Driver) Run(ctx context.Context, cfg contracts.Source, out chan<- Sample, state StateFunc) error {
+	return Run(ctx, cfg, d.AllowInsecure, out, state)
+}
+
+// quality maps an OPC UA status code onto the platform's two-value quality.
+//
+// A status code carries its severity in the top two bits: 00 is Good, 01 is
+// Uncertain and 10 is Bad. Both Uncertain and Bad become driver.Bad, because a
+// consumer that cannot act differently on the two is better served by trusting
+// neither. driver.Quality has no "stale": that belongs to the modelling
+// engine, which marks a tag stale when its gateway goes silent, and a gateway
+// cannot report its own silence.
+func quality(code ua.StatusCode) driver.Quality {
+	const severityMask = 0xC000_0000
+	if uint32(code)&severityMask == 0 {
+		return driver.Good
+	}
+	return driver.Bad
+}
 
 const (
 	backoffMin = 1 * time.Second
@@ -61,8 +89,23 @@ func Run(
 	out chan<- Sample,
 	state StateFunc,
 ) error {
-	if len(cfg.Tags) == 0 {
+	// contracts.ValidateSource guarantees the pairing, so a nil here means the
+	// source reached a driver without passing through config.Parse. Refuse it
+	// rather than panic on the first field read.
+	if cfg.Protocol != contracts.SourceProtocolOpcua || cfg.Opcua == nil {
+		return fmt.Errorf("source %s is not an opcua source", cfg.SourceId)
+	}
+	if len(cfg.Opcua.Tags) == 0 {
 		return fmt.Errorf("source %s has no tags", cfg.SourceId)
+	}
+
+	// An unencrypted configuration without the gateway-wide opt-in can never
+	// succeed, so it is refused here rather than inside an attempt. Left to
+	// the retry loop it would be indistinguishable from an unreachable server:
+	// the deploy would sit out connectWait and then be reported failed, with
+	// the actual reason only in the log.
+	if err := insecureRefusal(cfg, allowInsecure); err != nil {
+		return err
 	}
 
 	// One client certificate for the lifetime of the process. Regenerating it
@@ -94,7 +137,7 @@ func Run(
 			// something an operator can act on.
 			slog.Warn("opc ua source attempt failed",
 				"source", string(cfg.SourceId),
-				"endpoint", string(cfg.Endpoint),
+				"endpoint", string(cfg.Opcua.Endpoint),
 				"retry_in", backoff.String(),
 				"error", err)
 			// session reports disconnected from its own defer, but only once it
@@ -147,7 +190,7 @@ func session(
 	if err != nil {
 		return false, err
 	}
-	client, err := opcua.NewClient(string(cfg.Endpoint), opts...)
+	client, err := opcua.NewClient(string(cfg.Opcua.Endpoint), opts...)
 	if err != nil {
 		return false, fmt.Errorf("source %s: new client: %w", sourceID, err)
 	}
@@ -174,9 +217,9 @@ func session(
 
 	// Monitor every tag, remembering which handle is which node so a
 	// notification can name the tag it belongs to.
-	nodeOf := make(map[uint32]string, len(cfg.Tags))
-	requests := make([]*ua.MonitoredItemCreateRequest, 0, len(cfg.Tags))
-	for i, tag := range cfg.Tags {
+	nodeOf := make(map[uint32]string, len(cfg.Opcua.Tags))
+	requests := make([]*ua.MonitoredItemCreateRequest, 0, len(cfg.Opcua.Tags))
+	for i, tag := range cfg.Opcua.Tags {
 		id, err := ua.ParseNodeID(tag)
 		if err != nil {
 			return false, fmt.Errorf("source %s: tag %q: %w", sourceID, tag, err)
@@ -207,7 +250,7 @@ func session(
 	rejected := make([]string, 0, len(res.Results))
 	for i, r := range res.Results {
 		if r.StatusCode != ua.StatusOK {
-			rejected = append(rejected, fmt.Sprintf("%s (%s)", cfg.Tags[i], r.StatusCode))
+			rejected = append(rejected, fmt.Sprintf("%s (%s)", cfg.Opcua.Tags[i], r.StatusCode))
 			delete(nodeOf, uint32(i+1))
 		}
 	}
@@ -215,9 +258,9 @@ func session(
 		slog.Warn("some tags were rejected by the server and are not being collected; "+
 			"they are retried on the next reconnect",
 			"source", sourceID, "rejected", len(rejected),
-			"of", len(cfg.Tags), "tags", strings.Join(rejected, ", "))
+			"of", len(cfg.Opcua.Tags), "tags", strings.Join(rejected, ", "))
 	}
-	if len(rejected) == len(cfg.Tags) {
+	if len(rejected) == len(cfg.Opcua.Tags) {
 		// Nothing at all is being collected, so this is not a working session:
 		// report it and let the retry loop back off, rather than sitting on a
 		// subscription that can never deliver.
@@ -288,8 +331,8 @@ func toSample(
 	now := time.Now().UTC()
 	s := Sample{
 		SourceID:    sourceID,
-		NodeID:      nodeID,
-		Status:      item.Value.Status,
+		Address:     nodeID,
+		Quality:     quality(item.Value.Status),
 		SourceTime:  item.Value.SourceTimestamp.UTC(),
 		GatewayTime: now,
 	}
@@ -346,19 +389,39 @@ func TypeName(t ua.TypeID) string {
 const publishingInterval = 100 * time.Millisecond
 
 func samplingInterval(cfg contracts.Source) time.Duration {
-	return time.Duration(cfg.SamplingIntervalMs) * time.Millisecond
+	return time.Duration(cfg.Opcua.SamplingIntervalMs) * time.Millisecond
 }
 
 func queueSize(cfg contracts.Source) int {
-	if cfg.QueueSize <= 0 {
+	if cfg.Opcua.QueueSize <= 0 {
 		return 100
 	}
-	return cfg.QueueSize
+	return cfg.Opcua.QueueSize
 }
 
 func needsCertificate(cfg contracts.Source) bool {
-	return cfg.SecurityPolicy != contracts.SourceSecurityPolicyNone ||
-		cfg.SecurityMode != contracts.SourceSecurityModeNone
+	return cfg.Opcua.SecurityPolicy != contracts.OpcuaSettingsSecurityPolicyNone ||
+		cfg.Opcua.SecurityMode != contracts.OpcuaSettingsSecurityModeNone
+}
+
+// insecureRefusal reports why an unencrypted session may not be opened, or
+// nil when it may.
+//
+// Either half being None drops protection, so the two are checked together
+// rather than letting a mixed pair pass whichever branch it is not caught by.
+func insecureRefusal(cfg contracts.Source, allowInsecure bool) error {
+	if allowInsecure {
+		return nil
+	}
+	policy := cfg.Opcua.SecurityPolicy
+	mode := cfg.Opcua.SecurityMode
+	if policy != contracts.OpcuaSettingsSecurityPolicyNone &&
+		mode != contracts.OpcuaSettingsSecurityModeNone {
+		return nil
+	}
+	return fmt.Errorf(
+		"source %s: security_policy %q with security_mode %q is unencrypted "+
+			"and GW_ALLOW_INSECURE is not set", cfg.SourceId, policy, mode)
 }
 
 // clientOptions builds the gopcua options for one attempt. Security is taken
@@ -372,14 +435,14 @@ func clientOptions(
 	key *rsa.PrivateKey,
 ) ([]opcua.Option, error) {
 	sourceID := string(cfg.SourceId)
-	policy := string(cfg.SecurityPolicy)
-	mode := string(cfg.SecurityMode)
+	policy := string(cfg.Opcua.SecurityPolicy)
+	mode := string(cfg.Opcua.SecurityMode)
 
-	if (policy == string(contracts.SourceSecurityPolicyNone) ||
-		mode == string(contracts.SourceSecurityModeNone)) && !allowInsecure {
-		return nil, fmt.Errorf(
-			"source %s: security_policy %q with security_mode %q is unencrypted "+
-				"and GW_ALLOW_INSECURE is not set", sourceID, policy, mode)
+	// Checked again here, not only in Run: clientOptions is what hands the
+	// security settings to the client, so the refusal belongs next to the
+	// place it would otherwise be bypassed.
+	if err := insecureRefusal(cfg, allowInsecure); err != nil {
+		return nil, err
 	}
 
 	authOpt, tokenType, err := authOption(cfg)
@@ -387,7 +450,7 @@ func clientOptions(
 		return nil, err
 	}
 
-	endpoints, err := opcua.GetEndpoints(ctx, string(cfg.Endpoint))
+	endpoints, err := opcua.GetEndpoints(ctx, string(cfg.Opcua.Endpoint))
 	if err != nil {
 		return nil, fmt.Errorf("source %s: get endpoints: %w", sourceID, err)
 	}
@@ -414,19 +477,19 @@ func clientOptions(
 }
 
 func authOption(cfg contracts.Source) (opcua.Option, ua.UserTokenType, error) {
-	if cfg.Username == nil || *cfg.Username == "" {
+	if cfg.Opcua.Username == nil || *cfg.Opcua.Username == "" {
 		return opcua.AuthAnonymous(), ua.UserTokenTypeAnonymous, nil
 	}
-	if cfg.PasswordEnv == nil || *cfg.PasswordEnv == "" {
+	if cfg.Opcua.PasswordEnv == nil || *cfg.Opcua.PasswordEnv == "" {
 		return nil, 0, fmt.Errorf("source %s: username %q without password_env",
-			cfg.SourceId, *cfg.Username)
+			cfg.SourceId, *cfg.Opcua.Username)
 	}
-	password := os.Getenv(*cfg.PasswordEnv)
+	password := os.Getenv(*cfg.Opcua.PasswordEnv)
 	if password == "" {
 		return nil, 0, fmt.Errorf("source %s: %s is not set in the environment",
-			cfg.SourceId, *cfg.PasswordEnv)
+			cfg.SourceId, *cfg.Opcua.PasswordEnv)
 	}
-	return opcua.AuthUsername(*cfg.Username, password), ua.UserTokenTypeUserName, nil
+	return opcua.AuthUsername(*cfg.Opcua.Username, password), ua.UserTokenTypeUserName, nil
 }
 
 // securityMode maps a configured mode name onto the OPC UA enum.

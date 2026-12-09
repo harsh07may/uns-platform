@@ -56,13 +56,16 @@ func deployBadEndpoint(t *testing.T, revision int) {
 		"revision":   revision,
 		"gateway_id": gatewayID,
 		"sources": []any{map[string]any{
-			"source_id":            sourceID,
-			"endpoint":             "opc.tcp://testserver:4999",
-			"security_policy":      "None",
-			"security_mode":        "None",
-			"tags":                 []any{"ns=2;s=Machine.Running"},
-			"sampling_interval_ms": 0,
-			"queue_size":           100,
+			"source_id": sourceID,
+			"protocol":  "opcua",
+			"opcua": map[string]any{
+				"endpoint":             "opc.tcp://testserver:4999",
+				"security_policy":      "None",
+				"security_mode":        "None",
+				"tags":                 []any{"ns=2;s=Machine.Running"},
+				"sampling_interval_ms": 0,
+				"queue_size":           100,
+			},
 		}},
 	}
 	payload, err := json.Marshal(cfg)

@@ -1,0 +1,14 @@
+{
+    "revision": 1,
+    "gateway_id": "gw1",
+    "sources": [
+        {
+            "source_id": "p1",
+            "protocol": "modbus_tcp",
+            "modbus_tcp": {
+                "host": "10.0.0.5",
+                "tags": []
+            }
+        }
+    ]
+}

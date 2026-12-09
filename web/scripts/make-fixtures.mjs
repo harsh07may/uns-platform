@@ -72,21 +72,30 @@ function sourcesOf(model, gwCfg) {
     byPair.get(key).tags.push(a.raw_topic.split("/").slice(3).join("/"));
   }
   return [...byPair.values()].map(({ gateway, source, tags }) => {
+    // A source's settings live in a nested object named after its protocol,
+    // with `protocol` as the sibling discriminator, so the address is read
+    // through the discriminator rather than off the source. Reading it from
+    // the wrong place gives every source a blank address, which is how the
+    // console shipped once.
     const configured = gwCfg?.sources?.find((s) => s.source_id === source);
+    const settings = configured?.[configured.protocol];
     return {
       gateway_id: gateway,
       source_id: source,
-      protocol: "opcua",
-      address: configured?.endpoint ?? `opc.tcp://${source}:4840`,
+      protocol: configured?.protocol ?? "opcua",
+      address: settings?.endpoint ?? settings?.host ?? settings?.broker ?? `opc.tcp://${source}:4840`,
       connected: true,
       up_ms: 3_600_000 + Math.floor(seeded(source) * 7_200_000),
-      tag_count: tags.length,
+      tag_count: settings?.tags?.length ?? tags.length,
       config: configured ?? {
         source_id: source,
-        endpoint: `opc.tcp://${source}:4840`,
-        security_policy: "Basic256Sha256",
-        security_mode: "SignAndEncrypt",
-        tags,
+        protocol: "opcua",
+        opcua: {
+          endpoint: `opc.tcp://${source}:4840`,
+          security_policy: "Basic256Sha256",
+          security_mode: "SignAndEncrypt",
+          tags,
+        },
       },
     };
   });

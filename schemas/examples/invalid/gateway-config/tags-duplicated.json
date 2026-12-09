@@ -4,13 +4,16 @@
   "sources": [
     {
       "source_id": "plc1",
-      "endpoint": "opc.tcp://x:4840",
-      "security_policy": "None",
-      "security_mode": "None",
-      "tags": [
-        "ns=2;s=Temp",
-        "ns=2;s=Temp"
-      ]
+      "protocol": "opcua",
+      "opcua": {
+        "endpoint": "opc.tcp://x:4840",
+        "security_policy": "None",
+        "security_mode": "None",
+        "tags": [
+          "ns=2;s=Temp",
+          "ns=2;s=Temp"
+        ]
+      }
     }
   ]
 }

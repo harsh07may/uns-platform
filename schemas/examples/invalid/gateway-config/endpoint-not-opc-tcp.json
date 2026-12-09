@@ -4,12 +4,15 @@
   "sources": [
     {
       "source_id": "plc1",
-      "endpoint": "https://x:4840",
-      "security_policy": "None",
-      "security_mode": "None",
-      "tags": [
-        "ns=2;s=Temp"
-      ]
+      "protocol": "opcua",
+      "opcua": {
+        "endpoint": "https://x:4840",
+        "security_policy": "None",
+        "security_mode": "None",
+        "tags": [
+          "ns=2;s=Temp"
+        ]
+      }
     }
   ]
 }

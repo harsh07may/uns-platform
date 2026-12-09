@@ -38,13 +38,21 @@ func Parse(b []byte) (*contracts.GatewayConfig, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("desired configuration: %w", err)
 	}
+	// The shape rules the schema may not express: exactly one settings object
+	// and it must match `protocol`, an MQTT filter that cannot reach this
+	// platform's own namespaces, Modbus tags that fit their address space.
+	// They run on the decoded struct, after the defaults have been applied,
+	// because that is the configuration the drivers will actually see.
+	if err := contracts.ValidateConfig(c); err != nil {
+		return nil, fmt.Errorf("desired configuration: %w", err)
+	}
 	return &c, nil
 }
 
 // Validate checks a parsed configuration against this gateway's own settings
-// and its environment. These are the rules a schema cannot express, because
-// they depend on who is reading the configuration and on what is set around
-// it.
+// and its environment. These are the rules a schema cannot express, and that
+// contracts.ValidateConfig cannot either, because they depend on who is
+// reading the configuration and on what is set around it.
 func Validate(c *contracts.GatewayConfig, s bootstrap.Settings) error {
 	if c == nil {
 		return errors.New("no configuration")
@@ -57,45 +65,80 @@ func Validate(c *contracts.GatewayConfig, s bootstrap.Settings) error {
 		return errors.New("configuration has no sources")
 	}
 
-	seen := make(map[string]struct{}, len(c.Sources))
 	for i := range c.Sources {
 		src := &c.Sources[i]
-		id := string(src.SourceId)
-		if _, dup := seen[id]; dup {
-			return fmt.Errorf("source_id %q appears more than once", id)
-		}
-		seen[id] = struct{}{}
-
 		if err := validateSource(src, s); err != nil {
-			return fmt.Errorf("source %q: %w", id, err)
+			return fmt.Errorf("source %q: %w", src.SourceId, err)
 		}
 	}
 	return nil
 }
 
+// validateSource checks one source against the environment. It dispatches on
+// protocol: the settings object `protocol` names is the only one present, a
+// pairing contracts.ValidateSource has already enforced, so a nil pointer here
+// would mean Parse was skipped.
 func validateSource(src *contracts.Source, s bootstrap.Settings) error {
-	// Either half being None drops protection, so check them together rather
-	// than letting a mixed pair pass whichever branch it is not caught by.
-	insecure := src.SecurityPolicy == contracts.SourceSecurityPolicyNone ||
-		src.SecurityMode == contracts.SourceSecurityModeNone
-	if insecure && !s.AllowInsecure {
-		return fmt.Errorf(
-			"security_policy %q with security_mode %q is unencrypted; "+
-				"set GW_ALLOW_INSECURE=1 to allow it in test and development",
-			src.SecurityPolicy, src.SecurityMode)
-	}
+	switch src.Protocol {
+	case contracts.SourceProtocolOpcua:
+		if src.Opcua == nil {
+			return errors.New("protocol is opcua but no opcua settings are present")
+		}
+		o := src.Opcua
+		// Either half being None drops protection, so check them together
+		// rather than letting a mixed pair pass whichever branch it is not
+		// caught by.
+		insecure := o.SecurityPolicy == contracts.OpcuaSettingsSecurityPolicyNone ||
+			o.SecurityMode == contracts.OpcuaSettingsSecurityModeNone
+		if insecure && !s.AllowInsecure {
+			return fmt.Errorf(
+				"security_policy %q with security_mode %q is unencrypted; "+
+					"set GW_ALLOW_INSECURE=1 to allow it in test and development",
+				o.SecurityPolicy, o.SecurityMode)
+		}
+		return credentials(o.Username, o.PasswordEnv)
 
-	// The password lives in the environment, never in configuration. Checking
-	// it here means a bad revision is reported rejected once, instead of the
-	// source failing to connect over and over.
-	if src.PasswordEnv != nil && strings.TrimSpace(*src.PasswordEnv) != "" {
-		name := *src.PasswordEnv
-		if os.Getenv(name) == "" {
-			return fmt.Errorf("password_env names %q, which is not set in this gateway's environment", name)
+	case contracts.SourceProtocolMqtt:
+		if src.Mqtt == nil {
+			return errors.New("protocol is mqtt but no mqtt settings are present")
 		}
-		if src.Username == nil || strings.TrimSpace(*src.Username) == "" {
-			return fmt.Errorf("password_env names %q but no username is configured", name)
+		m := src.Mqtt
+		// mqtt:// to a foreign broker is as unencrypted as OPC UA None, and
+		// the same switch governs it.
+		if strings.HasPrefix(m.Broker, "mqtt://") && !s.AllowInsecure {
+			return fmt.Errorf(
+				"broker %q is unencrypted; use mqtts://, or set GW_ALLOW_INSECURE=1 "+
+					"to allow it in test and development", m.Broker)
 		}
+		return credentials(m.Username, m.PasswordEnv)
+
+	case contracts.SourceProtocolModbusTcp:
+		if src.ModbusTcp == nil {
+			return errors.New("protocol is modbus_tcp but no modbus_tcp settings are present")
+		}
+		// Modbus TCP has no authentication and no encryption anywhere in the
+		// protocol, so there is nothing here to check and nothing a gateway
+		// setting could soften. Deliberately not gated on AllowInsecure: that
+		// would refuse the only form the protocol has.
+		return nil
+	}
+	return fmt.Errorf("unknown protocol %q", src.Protocol)
+}
+
+// credentials checks the username/password pair the two authenticating
+// protocols share. The password lives in the environment, never in
+// configuration. Checking it here means a bad revision is reported rejected
+// once, instead of the source failing to connect over and over.
+func credentials(username, passwordEnv *string) error {
+	if passwordEnv == nil || strings.TrimSpace(*passwordEnv) == "" {
+		return nil
+	}
+	name := *passwordEnv
+	if os.Getenv(name) == "" {
+		return fmt.Errorf("password_env names %q, which is not set in this gateway's environment", name)
+	}
+	if username == nil || strings.TrimSpace(*username) == "" {
+		return fmt.Errorf("password_env names %q but no username is configured", name)
 	}
 	return nil
 }

@@ -57,7 +57,7 @@ pub mod error {
 #[doc = "      \"minimum\": 1.0"]
 #[doc = "    },"]
 #[doc = "    \"sources\": {"]
-#[doc = "      \"description\": \"OPC UA sources to subscribe to.\","]
+#[doc = "      \"description\": \"The sources to collect from. One protocol each.\","]
 #[doc = "      \"type\": \"array\","]
 #[doc = "      \"items\": {"]
 #[doc = "        \"$ref\": \"#/$defs/source\""]
@@ -76,7 +76,7 @@ pub struct GatewayConfig {
     pub gateway_id: GatewayConfigGatewayId,
     #[doc = "Monotonic revision. A gateway ignores a revision at or below the one it is running."]
     pub revision: ::std::num::NonZeroU64,
-    #[doc = "OPC UA sources to subscribe to."]
+    #[doc = "The sources to collect from. One protocol each."]
     pub sources: ::std::vec::Vec<Source>,
 }
 impl ::std::convert::From<&GatewayConfig> for GatewayConfig {
@@ -160,20 +160,1118 @@ impl<'de> ::serde::Deserialize<'de> for GatewayConfigGatewayId {
             })
     }
 }
-#[doc = "One OPC UA server and the tags to subscribe to on it."]
+#[doc = "One Modbus point. Nothing about its meaning is on the wire, so everything needed to read the value is stated here -- and only that. Scaling is deliberately absent: a device publishing tenths of a unit is handled by the model's `scale` transform, not here, because `raw/` carries what the register held and nothing else. Scaling in both places is how a value gets scaled twice, and the second application leaves no trace."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
 #[doc = r" ```json"]
 #[doc = "{"]
-#[doc = "  \"title\": \"Source\","]
-#[doc = "  \"description\": \"One OPC UA server and the tags to subscribe to on it.\","]
+#[doc = "  \"title\": \"ModbusTag\","]
+#[doc = "  \"description\": \"One Modbus point. Nothing about its meaning is on the wire, so everything needed to read the value is stated here -- and only that. Scaling is deliberately absent: a device publishing tenths of a unit is handled by the model's `scale` transform, not here, because `raw/` carries what the register held and nothing else. Scaling in both places is how a value gets scaled twice, and the second application leaves no trace.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"address\","]
+#[doc = "    \"area\","]
+#[doc = "    \"name\","]
+#[doc = "    \"type\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"address\": {"]
+#[doc = "      \"description\": \"Zero-based address within the area, as it goes on the wire. NOT the 4xxxx-style number printed in many device manuals: holding register 40001 in a manual is address 0 here.\","]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"maximum\": 65535.0,"]
+#[doc = "      \"minimum\": 0.0"]
+#[doc = "    },"]
+#[doc = "    \"area\": {"]
+#[doc = "      \"description\": \"Which of the four Modbus address spaces to read. coil and discrete_input are single bits; holding_register and input_register are 16-bit words. The spaces are separate: address 0 means a different thing in each.\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"coil\","]
+#[doc = "        \"discrete_input\","]
+#[doc = "        \"holding_register\","]
+#[doc = "        \"input_register\""]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"name\": {"]
+#[doc = "      \"description\": \"Identifies the point within this source and appears in the raw topic. Modbus addresses carry no names, so one is given here; without it every tag would be published as a bare number.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"minLength\": 1,"]
+#[doc = "      \"pattern\": \"^[A-Za-z0-9_.:/-]+$\""]
+#[doc = "    },"]
+#[doc = "    \"type\": {"]
+#[doc = "      \"description\": \"How to read the words at that address, in the platform's own type vocabulary. bool is the only type valid for coil and discrete_input. The others span one word (int16, uint16), two (int32, uint32, float32) or four (int64, uint64, float64), read from consecutive addresses.\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"bool\","]
+#[doc = "        \"int16\","]
+#[doc = "        \"uint16\","]
+#[doc = "        \"int32\","]
+#[doc = "        \"uint32\","]
+#[doc = "        \"int64\","]
+#[doc = "        \"uint64\","]
+#[doc = "        \"float32\","]
+#[doc = "        \"float64\""]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"word_order\": {"]
+#[doc = "      \"description\": \"Order of the 16-bit words for a type spanning more than one. Modbus fixes the byte order inside a word and says nothing about the order of words, so devices differ and there is no way to detect it: the wrong choice returns a plausible wrong number rather than an error. big is high word first, which most devices use; little is low word first, sometimes called word-swapped. Ignored for single-word types.\","]
+#[doc = "      \"default\": \"big\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"big\","]
+#[doc = "        \"little\""]
+#[doc = "      ]"]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ModbusTag {
+    #[doc = "Zero-based address within the area, as it goes on the wire. NOT the 4xxxx-style number printed in many device manuals: holding register 40001 in a manual is address 0 here."]
+    pub address: u16,
+    #[doc = "Which of the four Modbus address spaces to read. coil and discrete_input are single bits; holding_register and input_register are 16-bit words. The spaces are separate: address 0 means a different thing in each."]
+    pub area: ModbusTagArea,
+    #[doc = "Identifies the point within this source and appears in the raw topic. Modbus addresses carry no names, so one is given here; without it every tag would be published as a bare number."]
+    pub name: ModbusTagName,
+    #[doc = "How to read the words at that address, in the platform's own type vocabulary. bool is the only type valid for coil and discrete_input. The others span one word (int16, uint16), two (int32, uint32, float32) or four (int64, uint64, float64), read from consecutive addresses."]
+    #[serde(rename = "type")]
+    pub type_: ModbusTagType,
+    #[doc = "Order of the 16-bit words for a type spanning more than one. Modbus fixes the byte order inside a word and says nothing about the order of words, so devices differ and there is no way to detect it: the wrong choice returns a plausible wrong number rather than an error. big is high word first, which most devices use; little is low word first, sometimes called word-swapped. Ignored for single-word types."]
+    #[serde(default = "defaults::modbus_tag_word_order")]
+    pub word_order: ModbusTagWordOrder,
+}
+impl ::std::convert::From<&ModbusTag> for ModbusTag {
+    fn from(value: &ModbusTag) -> Self {
+        value.clone()
+    }
+}
+#[doc = "Which of the four Modbus address spaces to read. coil and discrete_input are single bits; holding_register and input_register are 16-bit words. The spaces are separate: address 0 means a different thing in each."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Which of the four Modbus address spaces to read. coil and discrete_input are single bits; holding_register and input_register are 16-bit words. The spaces are separate: address 0 means a different thing in each.\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"coil\","]
+#[doc = "    \"discrete_input\","]
+#[doc = "    \"holding_register\","]
+#[doc = "    \"input_register\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ModbusTagArea {
+    #[serde(rename = "coil")]
+    Coil,
+    #[serde(rename = "discrete_input")]
+    DiscreteInput,
+    #[serde(rename = "holding_register")]
+    HoldingRegister,
+    #[serde(rename = "input_register")]
+    InputRegister,
+}
+impl ::std::convert::From<&Self> for ModbusTagArea {
+    fn from(value: &ModbusTagArea) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for ModbusTagArea {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Coil => f.write_str("coil"),
+            Self::DiscreteInput => f.write_str("discrete_input"),
+            Self::HoldingRegister => f.write_str("holding_register"),
+            Self::InputRegister => f.write_str("input_register"),
+        }
+    }
+}
+impl ::std::str::FromStr for ModbusTagArea {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "coil" => Ok(Self::Coil),
+            "discrete_input" => Ok(Self::DiscreteInput),
+            "holding_register" => Ok(Self::HoldingRegister),
+            "input_register" => Ok(Self::InputRegister),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ModbusTagArea {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for ModbusTagArea {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ModbusTagArea {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "Identifies the point within this source and appears in the raw topic. Modbus addresses carry no names, so one is given here; without it every tag would be published as a bare number."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Identifies the point within this source and appears in the raw topic. Modbus addresses carry no names, so one is given here; without it every tag would be published as a bare number.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"minLength\": 1,"]
+#[doc = "  \"pattern\": \"^[A-Za-z0-9_.:/-]+$\""]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct ModbusTagName(::std::string::String);
+impl ::std::ops::Deref for ModbusTagName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<ModbusTagName> for ::std::string::String {
+    fn from(value: ModbusTagName) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&ModbusTagName> for ModbusTagName {
+    fn from(value: &ModbusTagName) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for ModbusTagName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[A-Za-z0-9_.:/-]+$").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[A-Za-z0-9_.:/-]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for ModbusTagName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for ModbusTagName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ModbusTagName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ModbusTagName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "How to read the words at that address, in the platform's own type vocabulary. bool is the only type valid for coil and discrete_input. The others span one word (int16, uint16), two (int32, uint32, float32) or four (int64, uint64, float64), read from consecutive addresses."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"How to read the words at that address, in the platform's own type vocabulary. bool is the only type valid for coil and discrete_input. The others span one word (int16, uint16), two (int32, uint32, float32) or four (int64, uint64, float64), read from consecutive addresses.\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"bool\","]
+#[doc = "    \"int16\","]
+#[doc = "    \"uint16\","]
+#[doc = "    \"int32\","]
+#[doc = "    \"uint32\","]
+#[doc = "    \"int64\","]
+#[doc = "    \"uint64\","]
+#[doc = "    \"float32\","]
+#[doc = "    \"float64\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ModbusTagType {
+    #[serde(rename = "bool")]
+    Bool,
+    #[serde(rename = "int16")]
+    Int16,
+    #[serde(rename = "uint16")]
+    Uint16,
+    #[serde(rename = "int32")]
+    Int32,
+    #[serde(rename = "uint32")]
+    Uint32,
+    #[serde(rename = "int64")]
+    Int64,
+    #[serde(rename = "uint64")]
+    Uint64,
+    #[serde(rename = "float32")]
+    Float32,
+    #[serde(rename = "float64")]
+    Float64,
+}
+impl ::std::convert::From<&Self> for ModbusTagType {
+    fn from(value: &ModbusTagType) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for ModbusTagType {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Bool => f.write_str("bool"),
+            Self::Int16 => f.write_str("int16"),
+            Self::Uint16 => f.write_str("uint16"),
+            Self::Int32 => f.write_str("int32"),
+            Self::Uint32 => f.write_str("uint32"),
+            Self::Int64 => f.write_str("int64"),
+            Self::Uint64 => f.write_str("uint64"),
+            Self::Float32 => f.write_str("float32"),
+            Self::Float64 => f.write_str("float64"),
+        }
+    }
+}
+impl ::std::str::FromStr for ModbusTagType {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "bool" => Ok(Self::Bool),
+            "int16" => Ok(Self::Int16),
+            "uint16" => Ok(Self::Uint16),
+            "int32" => Ok(Self::Int32),
+            "uint32" => Ok(Self::Uint32),
+            "int64" => Ok(Self::Int64),
+            "uint64" => Ok(Self::Uint64),
+            "float32" => Ok(Self::Float32),
+            "float64" => Ok(Self::Float64),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ModbusTagType {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for ModbusTagType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ModbusTagType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "Order of the 16-bit words for a type spanning more than one. Modbus fixes the byte order inside a word and says nothing about the order of words, so devices differ and there is no way to detect it: the wrong choice returns a plausible wrong number rather than an error. big is high word first, which most devices use; little is low word first, sometimes called word-swapped. Ignored for single-word types."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Order of the 16-bit words for a type spanning more than one. Modbus fixes the byte order inside a word and says nothing about the order of words, so devices differ and there is no way to detect it: the wrong choice returns a plausible wrong number rather than an error. big is high word first, which most devices use; little is low word first, sometimes called word-swapped. Ignored for single-word types.\","]
+#[doc = "  \"default\": \"big\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"big\","]
+#[doc = "    \"little\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ModbusTagWordOrder {
+    #[serde(rename = "big")]
+    Big,
+    #[serde(rename = "little")]
+    Little,
+}
+impl ::std::convert::From<&Self> for ModbusTagWordOrder {
+    fn from(value: &ModbusTagWordOrder) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for ModbusTagWordOrder {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Big => f.write_str("big"),
+            Self::Little => f.write_str("little"),
+        }
+    }
+}
+impl ::std::str::FromStr for ModbusTagWordOrder {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "big" => Ok(Self::Big),
+            "little" => Ok(Self::Little),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ModbusTagWordOrder {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for ModbusTagWordOrder {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ModbusTagWordOrder {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::default::Default for ModbusTagWordOrder {
+    fn default() -> Self {
+        ModbusTagWordOrder::Big
+    }
+}
+#[doc = "A Modbus TCP device and the registers to poll. Modbus has no subscriptions and no discovery: the gateway polls, and a register map is a document the person must supply, which is why every tag states its own type and word order."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"title\": \"ModbusTcpSettings\","]
+#[doc = "  \"description\": \"A Modbus TCP device and the registers to poll. Modbus has no subscriptions and no discovery: the gateway polls, and a register map is a document the person must supply, which is why every tag states its own type and word order.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"host\","]
+#[doc = "    \"tags\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"host\": {"]
+#[doc = "      \"description\": \"Hostname or IP of the device.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"minLength\": 1"]
+#[doc = "    },"]
+#[doc = "    \"max_registers_per_read\": {"]
+#[doc = "      \"description\": \"Largest contiguous block to request at once. 125 is the protocol's own limit for holding and input registers; lower it for devices that cannot manage it.\","]
+#[doc = "      \"default\": 125,"]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"maximum\": 125.0,"]
+#[doc = "      \"minimum\": 1.0"]
+#[doc = "    },"]
+#[doc = "    \"poll_interval_ms\": {"]
+#[doc = "      \"description\": \"How often to read every tag. Modbus reports nothing on its own, so this is the only thing that decides how current a value can be. A pulse shorter than this interval is not observed at all.\","]
+#[doc = "      \"default\": 1000,"]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"minimum\": 10.0"]
+#[doc = "    },"]
+#[doc = "    \"port\": {"]
+#[doc = "      \"description\": \"TCP port. 502 is the registered Modbus port.\","]
+#[doc = "      \"default\": 502,"]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"maximum\": 65535.0,"]
+#[doc = "      \"minimum\": 1.0"]
+#[doc = "    },"]
+#[doc = "    \"tags\": {"]
+#[doc = "      \"description\": \"The registers to poll.\","]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/modbus_tag\""]
+#[doc = "      },"]
+#[doc = "      \"minItems\": 1"]
+#[doc = "    },"]
+#[doc = "    \"timeout_ms\": {"]
+#[doc = "      \"description\": \"How long to wait for one response before treating the device as unreachable.\","]
+#[doc = "      \"default\": 1000,"]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"minimum\": 10.0"]
+#[doc = "    },"]
+#[doc = "    \"unit_id\": {"]
+#[doc = "      \"description\": \"Modbus unit (slave) id. Gateways bridging serial devices use it to address them; a native TCP device usually ignores it, and 1 is the convention.\","]
+#[doc = "      \"default\": 1,"]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"maximum\": 255.0,"]
+#[doc = "      \"minimum\": 0.0"]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ModbusTcpSettings {
+    #[doc = "Hostname or IP of the device."]
+    pub host: ModbusTcpSettingsHost,
+    #[doc = "Largest contiguous block to request at once. 125 is the protocol's own limit for holding and input registers; lower it for devices that cannot manage it."]
+    #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 125>")]
+    pub max_registers_per_read: ::std::num::NonZeroU64,
+    #[doc = "How often to read every tag. Modbus reports nothing on its own, so this is the only thing that decides how current a value can be. A pulse shorter than this interval is not observed at all."]
+    #[serde(default = "defaults::default_u64::<i64, 1000>")]
+    pub poll_interval_ms: i64,
+    #[doc = "TCP port. 502 is the registered Modbus port."]
+    #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 502>")]
+    pub port: ::std::num::NonZeroU64,
+    #[doc = "The registers to poll."]
+    pub tags: ::std::vec::Vec<ModbusTag>,
+    #[doc = "How long to wait for one response before treating the device as unreachable."]
+    #[serde(default = "defaults::default_u64::<i64, 1000>")]
+    pub timeout_ms: i64,
+    #[doc = "Modbus unit (slave) id. Gateways bridging serial devices use it to address them; a native TCP device usually ignores it, and 1 is the convention."]
+    #[serde(default = "defaults::default_u64::<u8, 1>")]
+    pub unit_id: u8,
+}
+impl ::std::convert::From<&ModbusTcpSettings> for ModbusTcpSettings {
+    fn from(value: &ModbusTcpSettings) -> Self {
+        value.clone()
+    }
+}
+#[doc = "Hostname or IP of the device."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Hostname or IP of the device.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"minLength\": 1"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct ModbusTcpSettingsHost(::std::string::String);
+impl ::std::ops::Deref for ModbusTcpSettingsHost {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<ModbusTcpSettingsHost> for ::std::string::String {
+    fn from(value: ModbusTcpSettingsHost) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&ModbusTcpSettingsHost> for ModbusTcpSettingsHost {
+    fn from(value: &ModbusTcpSettingsHost) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for ModbusTcpSettingsHost {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for ModbusTcpSettingsHost {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for ModbusTcpSettingsHost {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ModbusTcpSettingsHost {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ModbusTcpSettingsHost {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "A foreign MQTT broker to collect from. Outbound only: the gateway subscribes to someone else's broker and republishes what it finds into raw/."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"title\": \"MqttSettings\","]
+#[doc = "  \"description\": \"A foreign MQTT broker to collect from. Outbound only: the gateway subscribes to someone else's broker and republishes what it finds into raw/.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"broker\","]
+#[doc = "    \"payload\","]
+#[doc = "    \"topic_filter\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"broker\": {"]
+#[doc = "      \"description\": \"URL of the foreign broker, mqtt:// or mqtts://.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"pattern\": \"^mqtts?://\""]
+#[doc = "    },"]
+#[doc = "    \"password_env\": {"]
+#[doc = "      \"description\": \"Name of the environment variable holding that user's password. The password itself never appears in configuration.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"payload\": {"]
+#[doc = "      \"description\": \"How to read a message body. json_value takes the whole body as one value; json_pointer takes the field named by `pointer`; raw_string takes the bytes as a string.\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"json_value\","]
+#[doc = "        \"json_pointer\","]
+#[doc = "        \"raw_string\""]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"pointer\": {"]
+#[doc = "      \"description\": \"RFC 6901 JSON pointer, required when payload is json_pointer.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"pattern\": \"^/\""]
+#[doc = "    },"]
+#[doc = "    \"topic_filter\": {"]
+#[doc = "      \"description\": \"What to subscribe to there. It is validated against this platform's own namespaces: a filter that could match raw/, _meta/ or config/ is refused, because a gateway subscribing to its own broker's namespaces would republish the platform's traffic as device data and feed it back to itself.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"minLength\": 1"]
+#[doc = "    },"]
+#[doc = "    \"type\": {"]
+#[doc = "      \"description\": \"The platform type to publish the value as.\","]
+#[doc = "      \"default\": \"Double\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"Boolean\","]
+#[doc = "        \"Int64\","]
+#[doc = "        \"Double\","]
+#[doc = "        \"String\""]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"username\": {"]
+#[doc = "      \"description\": \"User on the foreign broker.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MqttSettings {
+    #[doc = "URL of the foreign broker, mqtt:// or mqtts://."]
+    pub broker: MqttSettingsBroker,
+    #[doc = "Name of the environment variable holding that user's password. The password itself never appears in configuration."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub password_env: ::std::option::Option<::std::string::String>,
+    #[doc = "How to read a message body. json_value takes the whole body as one value; json_pointer takes the field named by `pointer`; raw_string takes the bytes as a string."]
+    pub payload: MqttSettingsPayload,
+    #[doc = "RFC 6901 JSON pointer, required when payload is json_pointer."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub pointer: ::std::option::Option<MqttSettingsPointer>,
+    #[doc = "What to subscribe to there. It is validated against this platform's own namespaces: a filter that could match raw/, _meta/ or config/ is refused, because a gateway subscribing to its own broker's namespaces would republish the platform's traffic as device data and feed it back to itself."]
+    pub topic_filter: MqttSettingsTopicFilter,
+    #[doc = "The platform type to publish the value as."]
+    #[serde(rename = "type", default = "defaults::mqtt_settings_type")]
+    pub type_: MqttSettingsType,
+    #[doc = "User on the foreign broker."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub username: ::std::option::Option<::std::string::String>,
+}
+impl ::std::convert::From<&MqttSettings> for MqttSettings {
+    fn from(value: &MqttSettings) -> Self {
+        value.clone()
+    }
+}
+#[doc = "URL of the foreign broker, mqtt:// or mqtts://."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"URL of the foreign broker, mqtt:// or mqtts://.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"pattern\": \"^mqtts?://\""]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct MqttSettingsBroker(::std::string::String);
+impl ::std::ops::Deref for MqttSettingsBroker {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<MqttSettingsBroker> for ::std::string::String {
+    fn from(value: MqttSettingsBroker) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&MqttSettingsBroker> for MqttSettingsBroker {
+    fn from(value: &MqttSettingsBroker) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for MqttSettingsBroker {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::new("^mqtts?://").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^mqtts?://\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for MqttSettingsBroker {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for MqttSettingsBroker {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MqttSettingsBroker {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for MqttSettingsBroker {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "How to read a message body. json_value takes the whole body as one value; json_pointer takes the field named by `pointer`; raw_string takes the bytes as a string."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"How to read a message body. json_value takes the whole body as one value; json_pointer takes the field named by `pointer`; raw_string takes the bytes as a string.\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"json_value\","]
+#[doc = "    \"json_pointer\","]
+#[doc = "    \"raw_string\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum MqttSettingsPayload {
+    #[serde(rename = "json_value")]
+    JsonValue,
+    #[serde(rename = "json_pointer")]
+    JsonPointer,
+    #[serde(rename = "raw_string")]
+    RawString,
+}
+impl ::std::convert::From<&Self> for MqttSettingsPayload {
+    fn from(value: &MqttSettingsPayload) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for MqttSettingsPayload {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::JsonValue => f.write_str("json_value"),
+            Self::JsonPointer => f.write_str("json_pointer"),
+            Self::RawString => f.write_str("raw_string"),
+        }
+    }
+}
+impl ::std::str::FromStr for MqttSettingsPayload {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "json_value" => Ok(Self::JsonValue),
+            "json_pointer" => Ok(Self::JsonPointer),
+            "raw_string" => Ok(Self::RawString),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for MqttSettingsPayload {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for MqttSettingsPayload {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MqttSettingsPayload {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "RFC 6901 JSON pointer, required when payload is json_pointer."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"RFC 6901 JSON pointer, required when payload is json_pointer.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"pattern\": \"^/\""]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct MqttSettingsPointer(::std::string::String);
+impl ::std::ops::Deref for MqttSettingsPointer {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<MqttSettingsPointer> for ::std::string::String {
+    fn from(value: MqttSettingsPointer) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&MqttSettingsPointer> for MqttSettingsPointer {
+    fn from(value: &MqttSettingsPointer) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for MqttSettingsPointer {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::new("^/").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^/\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for MqttSettingsPointer {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for MqttSettingsPointer {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MqttSettingsPointer {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for MqttSettingsPointer {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "What to subscribe to there. It is validated against this platform's own namespaces: a filter that could match raw/, _meta/ or config/ is refused, because a gateway subscribing to its own broker's namespaces would republish the platform's traffic as device data and feed it back to itself."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"What to subscribe to there. It is validated against this platform's own namespaces: a filter that could match raw/, _meta/ or config/ is refused, because a gateway subscribing to its own broker's namespaces would republish the platform's traffic as device data and feed it back to itself.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"minLength\": 1"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct MqttSettingsTopicFilter(::std::string::String);
+impl ::std::ops::Deref for MqttSettingsTopicFilter {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<MqttSettingsTopicFilter> for ::std::string::String {
+    fn from(value: MqttSettingsTopicFilter) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&MqttSettingsTopicFilter> for MqttSettingsTopicFilter {
+    fn from(value: &MqttSettingsTopicFilter) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for MqttSettingsTopicFilter {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for MqttSettingsTopicFilter {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for MqttSettingsTopicFilter {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MqttSettingsTopicFilter {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for MqttSettingsTopicFilter {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "The platform type to publish the value as."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"The platform type to publish the value as.\","]
+#[doc = "  \"default\": \"Double\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"Boolean\","]
+#[doc = "    \"Int64\","]
+#[doc = "    \"Double\","]
+#[doc = "    \"String\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum MqttSettingsType {
+    Boolean,
+    Int64,
+    Double,
+    String,
+}
+impl ::std::convert::From<&Self> for MqttSettingsType {
+    fn from(value: &MqttSettingsType) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for MqttSettingsType {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Boolean => f.write_str("Boolean"),
+            Self::Int64 => f.write_str("Int64"),
+            Self::Double => f.write_str("Double"),
+            Self::String => f.write_str("String"),
+        }
+    }
+}
+impl ::std::str::FromStr for MqttSettingsType {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "Boolean" => Ok(Self::Boolean),
+            "Int64" => Ok(Self::Int64),
+            "Double" => Ok(Self::Double),
+            "String" => Ok(Self::String),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for MqttSettingsType {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for MqttSettingsType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MqttSettingsType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::default::Default for MqttSettingsType {
+    fn default() -> Self {
+        MqttSettingsType::Double
+    }
+}
+#[doc = "An OPC UA server and the node ids to subscribe to on it."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"title\": \"OpcuaSettings\","]
+#[doc = "  \"description\": \"An OPC UA server and the node ids to subscribe to on it.\","]
 #[doc = "  \"type\": \"object\","]
 #[doc = "  \"required\": ["]
 #[doc = "    \"endpoint\","]
 #[doc = "    \"security_mode\","]
 #[doc = "    \"security_policy\","]
-#[doc = "    \"source_id\","]
 #[doc = "    \"tags\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
@@ -213,11 +1311,6 @@ impl<'de> ::serde::Deserialize<'de> for GatewayConfigGatewayId {
 #[doc = "        \"None\""]
 #[doc = "      ]"]
 #[doc = "    },"]
-#[doc = "    \"source_id\": {"]
-#[doc = "      \"description\": \"Identifies the source within this gateway; appears in the raw topic and in per-source sequence numbers.\","]
-#[doc = "      \"type\": \"string\","]
-#[doc = "      \"pattern\": \"^[a-z0-9_]+$\""]
-#[doc = "    },"]
 #[doc = "    \"tags\": {"]
 #[doc = "      \"description\": \"Node IDs to monitor.\","]
 #[doc = "      \"type\": \"array\","]
@@ -239,9 +1332,9 @@ impl<'de> ::serde::Deserialize<'de> for GatewayConfigGatewayId {
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct Source {
+pub struct OpcuaSettings {
     #[doc = "OPC UA endpoint URL."]
-    pub endpoint: SourceEndpoint,
+    pub endpoint: OpcuaSettingsEndpoint,
     #[doc = "Name of the environment variable holding that user's password. The password itself never appears in configuration."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub password_env: ::std::option::Option<::std::string::String>,
@@ -252,19 +1345,17 @@ pub struct Source {
     #[serde(default)]
     pub sampling_interval_ms: u64,
     #[doc = "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1."]
-    pub security_mode: SourceSecurityMode,
+    pub security_mode: OpcuaSettingsSecurityMode,
     #[doc = "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1."]
-    pub security_policy: SourceSecurityPolicy,
-    #[doc = "Identifies the source within this gateway; appears in the raw topic and in per-source sequence numbers."]
-    pub source_id: SourceSourceId,
+    pub security_policy: OpcuaSettingsSecurityPolicy,
     #[doc = "Node IDs to monitor."]
-    pub tags: Vec<SourceTagsItem>,
+    pub tags: Vec<OpcuaSettingsTagsItem>,
     #[doc = "OPC UA user for the read-only session."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub username: ::std::option::Option<::std::string::String>,
 }
-impl ::std::convert::From<&Source> for Source {
-    fn from(value: &Source) -> Self {
+impl ::std::convert::From<&OpcuaSettings> for OpcuaSettings {
+    fn from(value: &OpcuaSettings) -> Self {
         value.clone()
     }
 }
@@ -282,24 +1373,24 @@ impl ::std::convert::From<&Source> for Source {
 #[doc = r" </details>"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct SourceEndpoint(::std::string::String);
-impl ::std::ops::Deref for SourceEndpoint {
+pub struct OpcuaSettingsEndpoint(::std::string::String);
+impl ::std::ops::Deref for OpcuaSettingsEndpoint {
     type Target = ::std::string::String;
     fn deref(&self) -> &::std::string::String {
         &self.0
     }
 }
-impl ::std::convert::From<SourceEndpoint> for ::std::string::String {
-    fn from(value: SourceEndpoint) -> Self {
+impl ::std::convert::From<OpcuaSettingsEndpoint> for ::std::string::String {
+    fn from(value: OpcuaSettingsEndpoint) -> Self {
         value.0
     }
 }
-impl ::std::convert::From<&SourceEndpoint> for SourceEndpoint {
-    fn from(value: &SourceEndpoint) -> Self {
+impl ::std::convert::From<&OpcuaSettingsEndpoint> for OpcuaSettingsEndpoint {
+    fn from(value: &OpcuaSettingsEndpoint) -> Self {
         value.clone()
     }
 }
-impl ::std::str::FromStr for SourceEndpoint {
+impl ::std::str::FromStr for OpcuaSettingsEndpoint {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
@@ -310,13 +1401,13 @@ impl ::std::str::FromStr for SourceEndpoint {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<&str> for SourceEndpoint {
+impl ::std::convert::TryFrom<&str> for OpcuaSettingsEndpoint {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
 }
-impl ::std::convert::TryFrom<&::std::string::String> for SourceEndpoint {
+impl ::std::convert::TryFrom<&::std::string::String> for OpcuaSettingsEndpoint {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &::std::string::String,
@@ -324,7 +1415,7 @@ impl ::std::convert::TryFrom<&::std::string::String> for SourceEndpoint {
         value.parse()
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for SourceEndpoint {
+impl ::std::convert::TryFrom<::std::string::String> for OpcuaSettingsEndpoint {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -332,7 +1423,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SourceEndpoint {
         value.parse()
     }
 }
-impl<'de> ::serde::Deserialize<'de> for SourceEndpoint {
+impl<'de> ::serde::Deserialize<'de> for OpcuaSettingsEndpoint {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -370,16 +1461,16 @@ impl<'de> ::serde::Deserialize<'de> for SourceEndpoint {
     PartialEq,
     PartialOrd,
 )]
-pub enum SourceSecurityMode {
+pub enum OpcuaSettingsSecurityMode {
     SignAndEncrypt,
     None,
 }
-impl ::std::convert::From<&Self> for SourceSecurityMode {
-    fn from(value: &SourceSecurityMode) -> Self {
+impl ::std::convert::From<&Self> for OpcuaSettingsSecurityMode {
+    fn from(value: &OpcuaSettingsSecurityMode) -> Self {
         value.clone()
     }
 }
-impl ::std::fmt::Display for SourceSecurityMode {
+impl ::std::fmt::Display for OpcuaSettingsSecurityMode {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::SignAndEncrypt => f.write_str("SignAndEncrypt"),
@@ -387,7 +1478,7 @@ impl ::std::fmt::Display for SourceSecurityMode {
         }
     }
 }
-impl ::std::str::FromStr for SourceSecurityMode {
+impl ::std::str::FromStr for OpcuaSettingsSecurityMode {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
@@ -397,13 +1488,13 @@ impl ::std::str::FromStr for SourceSecurityMode {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for SourceSecurityMode {
+impl ::std::convert::TryFrom<&str> for OpcuaSettingsSecurityMode {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
 }
-impl ::std::convert::TryFrom<&::std::string::String> for SourceSecurityMode {
+impl ::std::convert::TryFrom<&::std::string::String> for OpcuaSettingsSecurityMode {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &::std::string::String,
@@ -411,7 +1502,7 @@ impl ::std::convert::TryFrom<&::std::string::String> for SourceSecurityMode {
         value.parse()
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for SourceSecurityMode {
+impl ::std::convert::TryFrom<::std::string::String> for OpcuaSettingsSecurityMode {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -445,16 +1536,16 @@ impl ::std::convert::TryFrom<::std::string::String> for SourceSecurityMode {
     PartialEq,
     PartialOrd,
 )]
-pub enum SourceSecurityPolicy {
+pub enum OpcuaSettingsSecurityPolicy {
     Basic256Sha256,
     None,
 }
-impl ::std::convert::From<&Self> for SourceSecurityPolicy {
-    fn from(value: &SourceSecurityPolicy) -> Self {
+impl ::std::convert::From<&Self> for OpcuaSettingsSecurityPolicy {
+    fn from(value: &OpcuaSettingsSecurityPolicy) -> Self {
         value.clone()
     }
 }
-impl ::std::fmt::Display for SourceSecurityPolicy {
+impl ::std::fmt::Display for OpcuaSettingsSecurityPolicy {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Basic256Sha256 => f.write_str("Basic256Sha256"),
@@ -462,7 +1553,7 @@ impl ::std::fmt::Display for SourceSecurityPolicy {
         }
     }
 }
-impl ::std::str::FromStr for SourceSecurityPolicy {
+impl ::std::str::FromStr for OpcuaSettingsSecurityPolicy {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
@@ -472,13 +1563,13 @@ impl ::std::str::FromStr for SourceSecurityPolicy {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for SourceSecurityPolicy {
+impl ::std::convert::TryFrom<&str> for OpcuaSettingsSecurityPolicy {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
 }
-impl ::std::convert::TryFrom<&::std::string::String> for SourceSecurityPolicy {
+impl ::std::convert::TryFrom<&::std::string::String> for OpcuaSettingsSecurityPolicy {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &::std::string::String,
@@ -486,7 +1577,222 @@ impl ::std::convert::TryFrom<&::std::string::String> for SourceSecurityPolicy {
         value.parse()
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for SourceSecurityPolicy {
+impl ::std::convert::TryFrom<::std::string::String> for OpcuaSettingsSecurityPolicy {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "`OpcuaSettingsTagsItem`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"minLength\": 1"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct OpcuaSettingsTagsItem(::std::string::String);
+impl ::std::ops::Deref for OpcuaSettingsTagsItem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<OpcuaSettingsTagsItem> for ::std::string::String {
+    fn from(value: OpcuaSettingsTagsItem) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&OpcuaSettingsTagsItem> for OpcuaSettingsTagsItem {
+    fn from(value: &OpcuaSettingsTagsItem) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for OpcuaSettingsTagsItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for OpcuaSettingsTagsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for OpcuaSettingsTagsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for OpcuaSettingsTagsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for OpcuaSettingsTagsItem {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "One source and the points to collect from it. `protocol` names the driver; the settings object of the same name carries everything specific to it. Exactly one settings object may be present and it must be the one `protocol` names -- a rule this schema deliberately does NOT express with oneOf or if/then. go-jsonschema silently drops every oneOf branch and emits interface{} for if/then, so a document would validate against the runtime validator and then be stripped of the fields its branch carried, with no error anywhere. contracts.ValidateSource enforces it by hand. See the working agreement in CLAUDE.md."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"title\": \"Source\","]
+#[doc = "  \"description\": \"One source and the points to collect from it. `protocol` names the driver; the settings object of the same name carries everything specific to it. Exactly one settings object may be present and it must be the one `protocol` names -- a rule this schema deliberately does NOT express with oneOf or if/then. go-jsonschema silently drops every oneOf branch and emits interface{} for if/then, so a document would validate against the runtime validator and then be stripped of the fields its branch carried, with no error anywhere. contracts.ValidateSource enforces it by hand. See the working agreement in CLAUDE.md.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"protocol\","]
+#[doc = "    \"source_id\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"modbus_tcp\": {"]
+#[doc = "      \"$ref\": \"#/$defs/modbus_tcp_settings\""]
+#[doc = "    },"]
+#[doc = "    \"mqtt\": {"]
+#[doc = "      \"$ref\": \"#/$defs/mqtt_settings\""]
+#[doc = "    },"]
+#[doc = "    \"opcua\": {"]
+#[doc = "      \"$ref\": \"#/$defs/opcua_settings\""]
+#[doc = "    },"]
+#[doc = "    \"protocol\": {"]
+#[doc = "      \"description\": \"Which driver collects from this source, and which settings object applies.\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"opcua\","]
+#[doc = "        \"modbus_tcp\","]
+#[doc = "        \"mqtt\""]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"source_id\": {"]
+#[doc = "      \"description\": \"Identifies the source within this gateway; appears in the raw topic and in per-source sequence numbers.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"pattern\": \"^[a-z0-9_]+$\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub modbus_tcp: ::std::option::Option<ModbusTcpSettings>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub mqtt: ::std::option::Option<MqttSettings>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub opcua: ::std::option::Option<OpcuaSettings>,
+    #[doc = "Which driver collects from this source, and which settings object applies."]
+    pub protocol: SourceProtocol,
+    #[doc = "Identifies the source within this gateway; appears in the raw topic and in per-source sequence numbers."]
+    pub source_id: SourceSourceId,
+}
+impl ::std::convert::From<&Source> for Source {
+    fn from(value: &Source) -> Self {
+        value.clone()
+    }
+}
+#[doc = "Which driver collects from this source, and which settings object applies."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Which driver collects from this source, and which settings object applies.\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"opcua\","]
+#[doc = "    \"modbus_tcp\","]
+#[doc = "    \"mqtt\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SourceProtocol {
+    #[serde(rename = "opcua")]
+    Opcua,
+    #[serde(rename = "modbus_tcp")]
+    ModbusTcp,
+    #[serde(rename = "mqtt")]
+    Mqtt,
+}
+impl ::std::convert::From<&Self> for SourceProtocol {
+    fn from(value: &SourceProtocol) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for SourceProtocol {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Opcua => f.write_str("opcua"),
+            Self::ModbusTcp => f.write_str("modbus_tcp"),
+            Self::Mqtt => f.write_str("mqtt"),
+        }
+    }
+}
+impl ::std::str::FromStr for SourceProtocol {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "opcua" => Ok(Self::Opcua),
+            "modbus_tcp" => Ok(Self::ModbusTcp),
+            "mqtt" => Ok(Self::Mqtt),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SourceProtocol {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SourceProtocol {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SourceProtocol {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -570,86 +1876,26 @@ impl<'de> ::serde::Deserialize<'de> for SourceSourceId {
             })
     }
 }
-#[doc = "`SourceTagsItem`"]
-#[doc = r""]
-#[doc = r" <details><summary>JSON schema</summary>"]
-#[doc = r""]
-#[doc = r" ```json"]
-#[doc = "{"]
-#[doc = "  \"type\": \"string\","]
-#[doc = "  \"minLength\": 1"]
-#[doc = "}"]
-#[doc = r" ```"]
-#[doc = r" </details>"]
-#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct SourceTagsItem(::std::string::String);
-impl ::std::ops::Deref for SourceTagsItem {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
-        &self.0
-    }
-}
-impl ::std::convert::From<SourceTagsItem> for ::std::string::String {
-    fn from(value: SourceTagsItem) -> Self {
-        value.0
-    }
-}
-impl ::std::convert::From<&SourceTagsItem> for SourceTagsItem {
-    fn from(value: &SourceTagsItem) -> Self {
-        value.clone()
-    }
-}
-impl ::std::str::FromStr for SourceTagsItem {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() < 1usize {
-            return Err("shorter than 1 characters".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<&str> for SourceTagsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<&::std::string::String> for SourceTagsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for SourceTagsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for SourceTagsItem {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        ::std::string::String::deserialize(deserializer)?
-            .parse()
-            .map_err(|e: self::error::ConversionError| {
-                <D::Error as ::serde::de::Error>::custom(e.to_string())
-            })
-    }
-}
 #[doc = r" Generation of default values for serde."]
 pub mod defaults {
+    pub(super) fn default_u64<T, const V: u64>() -> T
+    where
+        T: ::std::convert::TryFrom<u64>,
+        <T as ::std::convert::TryFrom<u64>>::Error: ::std::fmt::Debug,
+    {
+        T::try_from(V).unwrap()
+    }
     pub(super) fn default_nzu64<T, const V: u64>() -> T
     where
         T: ::std::convert::TryFrom<::std::num::NonZeroU64>,
         <T as ::std::convert::TryFrom<::std::num::NonZeroU64>>::Error: ::std::fmt::Debug,
     {
         T::try_from(::std::num::NonZeroU64::try_from(V).unwrap()).unwrap()
+    }
+    pub(super) fn modbus_tag_word_order() -> super::ModbusTagWordOrder {
+        super::ModbusTagWordOrder::Big
+    }
+    pub(super) fn mqtt_settings_type() -> super::MqttSettingsType {
+        super::MqttSettingsType::Double
     }
 }

@@ -90,9 +90,9 @@ func TestRejectsInvalidKeepsCurrent(t *testing.T) {
 		{"foreign gateway", desired(t, 9, func(doc map[string]any) { doc["gateway_id"] = "gw2" })},
 		{"no sources", desired(t, 9, func(doc map[string]any) { doc["sources"] = []any{} })},
 		{"unencrypted without the opt-in", desired(t, 9, func(doc map[string]any) {
-			src := doc["sources"].([]any)[0].(map[string]any)
-			src["security_policy"] = "None"
-			src["security_mode"] = "None"
+			o := opcuaOf(t, doc)
+			o["security_policy"] = "None"
+			o["security_mode"] = "None"
 		})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

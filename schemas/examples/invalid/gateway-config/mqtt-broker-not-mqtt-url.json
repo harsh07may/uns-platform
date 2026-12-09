@@ -1,0 +1,15 @@
+{
+    "revision": 1,
+    "gateway_id": "gw1",
+    "sources": [
+        {
+            "source_id": "f1",
+            "protocol": "mqtt",
+            "mqtt": {
+                "broker": "http://b:1883",
+                "topic_filter": "factory/#",
+                "payload": "json_value"
+            }
+        }
+    ]
+}

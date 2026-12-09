@@ -1,5 +1,11 @@
-// Package raw turns an OPC UA sample into the topic and payload the gateway
-// publishes: raw/<gateway-id>/<source-id>/<node-id>, carrying a raw envelope.
+// Package raw turns a driver's sample into the topic and payload the gateway
+// publishes: raw/<gateway-id>/<source-id>/<address>, carrying a raw envelope.
+//
+// Protocol-neutral, and a test enforces it: this package names no OPC UA type.
+// It used to, because the sample carried a ua.StatusCode and this is where the
+// gateway decided whether a value was usable. That decision is now the
+// driver's, which is the only place that can make it -- "usable" is a thing
+// each protocol says in its own way.
 package raw
 
 import (
@@ -8,10 +14,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/gopcua/opcua/ua"
-
 	"uns/gateway/internal/contracts"
-	"uns/gateway/internal/source"
+	"uns/gateway/internal/driver"
 	"uns/gateway/topic"
 )
 
@@ -39,7 +43,7 @@ func DecodeNodeID(s string) (string, error) { return topic.DecodeNodeID(s) }
 // A value the envelope cannot carry -- an array, a structure, a byte string, a
 // non-finite float -- is published as a null with quality bad, so the gap is
 // visible in history rather than silently absent.
-func Envelope(s source.Sample, seq uint64) ([]byte, error) {
+func Envelope(s driver.Sample, seq uint64) ([]byte, error) {
 	declared, err := envelopeType(s.DataType)
 	if err != nil {
 		return nil, err
@@ -48,7 +52,7 @@ func Envelope(s source.Sample, seq uint64) ([]byte, error) {
 	value, representable := encodeValue(s.DataType, s.Value)
 
 	quality := contracts.RawEnvelopeQualityGood
-	if !representable || !isGood(s.Status) {
+	if !representable || s.Quality != driver.Good {
 		quality = contracts.RawEnvelopeQualityBad
 	}
 
@@ -69,7 +73,7 @@ func Envelope(s source.Sample, seq uint64) ([]byte, error) {
 	}
 	b, err := json.Marshal(env)
 	if err != nil {
-		return nil, fmt.Errorf("encode envelope for %s: %w", s.NodeID, err)
+		return nil, fmt.Errorf("encode envelope for %s: %w", s.Address, err)
 	}
 	return b, nil
 }
@@ -151,27 +155,12 @@ func encodeValue(dataType string, v any) (any, bool) {
 		return value, true
 	case time.Time:
 		return value.UTC().Format(time.RFC3339Nano), true
-	case ua.StatusCode:
-		// A status code is a diagnostic, not a tag value.
-		return nil, false
 	default:
 		// Arrays, byte strings, structures, extension objects: no
 		// representation in the value union.
 		_ = dataType
 		return nil, false
 	}
-}
-
-// isGood reports whether an OPC UA status code means the value is usable.
-//
-// A status code carries its severity in the top two bits: 00 is Good, 01 is
-// Uncertain and 10 is Bad. Both Uncertain and Bad become quality "bad" in the
-// envelope, because a consumer that cannot tell them apart is better served by
-// not trusting either. Quality "stale" is not set here: it belongs to the
-// modelling engine, which marks a tag stale when its gateway goes offline.
-func isGood(code ua.StatusCode) bool {
-	const severityMask = 0xC000_0000
-	return uint32(code)&severityMask == 0
 }
 
 // finite rejects NaN and the infinities, which are not valid JSON numbers: a

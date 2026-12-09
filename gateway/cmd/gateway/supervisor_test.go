@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,11 +18,14 @@ func configFor(revision int) *contracts.GatewayConfig {
 		Revision:  revision,
 		GatewayId: "gw1",
 		Sources: []contracts.Source{{
-			SourceId:       "plc1",
-			Endpoint:       "opc.tcp://127.0.0.1:1",
-			SecurityPolicy: contracts.SourceSecurityPolicyNone,
-			SecurityMode:   contracts.SourceSecurityModeNone,
-			Tags:           []string{"ns=2;s=Missing"},
+			SourceId: "plc1",
+			Protocol: contracts.SourceProtocolOpcua,
+			Opcua: &contracts.OpcuaSettings{
+				Endpoint:       "opc.tcp://127.0.0.1:1",
+				SecurityPolicy: contracts.OpcuaSettingsSecurityPolicyNone,
+				SecurityMode:   contracts.OpcuaSettingsSecurityModeNone,
+				Tags:           []string{"ns=2;s=Missing"},
+			},
 		}},
 	}
 }
@@ -183,5 +187,111 @@ func TestDesiredConfigArrivingDuringInitIsNotDropped(t *testing.T) {
 				"retained desired configuration would have been dropped", attempt)
 		}
 		sup.Close()
+	}
+}
+
+// modbusConfig names a protocol the contract allows and this binary has no
+// driver for. That window is real: a protocol lands in the schema, the
+// examples and the console before its driver is written.
+func modbusConfig(revision int) *contracts.GatewayConfig {
+	return &contracts.GatewayConfig{
+		Revision:  revision,
+		GatewayId: "gw1",
+		Sources: []contracts.Source{{
+			SourceId: "press1",
+			Protocol: contracts.SourceProtocolModbusTcp,
+			ModbusTcp: &contracts.ModbusTcpSettings{
+				Host: "10.0.0.5",
+				Tags: []contracts.ModbusTag{{
+					Name: "cycle", Area: contracts.ModbusTagAreaCoil,
+					Address: 0, Type: contracts.ModbusTagTypeBool,
+				}},
+			},
+		}},
+	}
+}
+
+// A configuration naming a protocol with no driver must be refused, not
+// half-applied. Skipping the source and starting the rest would have the
+// gateway report the revision applied while the device it was deployed for
+// went uncollected -- and nothing on the console would say so, because a
+// source that was never started reports no health at all.
+func TestAConfigurationNamingAProtocolWithNoDriverIsRefused(t *testing.T) {
+	s := newTestSupervisor(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	err := s.Apply(ctx, modbusConfig(1))
+	if err == nil {
+		t.Fatal("a source whose protocol has no driver must not be applied")
+	}
+	if !strings.Contains(err.Error(), "modbus_tcp") {
+		t.Errorf("the error must name the protocol, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "press1") {
+		t.Errorf("the error must name the source, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "opcua") {
+		t.Errorf("the error must say what this gateway does speak, got: %v", err)
+	}
+	if s.Running() != nil {
+		t.Error("nothing may be in effect after a refused configuration")
+	}
+
+	// The cached-configuration path takes the same refusal. It is the one path
+	// that deliberately leaves sources running when they do not connect, so it
+	// is the one that could leave an unrunnable configuration in effect.
+	if err := s.StartCached(ctx, modbusConfig(2)); err == nil {
+		t.Error("a cached configuration with no driver must be refused too")
+	}
+	if s.Running() != nil {
+		t.Error("nothing may be in effect after a refused cached configuration")
+	}
+}
+
+// A mixed configuration is refused whole. The OPC UA source in it is
+// perfectly runnable, which is exactly why this is worth pinning: starting it
+// and skipping the other is the tempting, wrong behaviour.
+func TestAConfigurationIsRefusedWholeNotPerSource(t *testing.T) {
+	s := newTestSupervisor(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	mixed := configFor(1)
+	mixed.Sources = append(mixed.Sources, modbusConfig(1).Sources[0])
+
+	if err := s.Apply(ctx, mixed); err == nil {
+		t.Fatal("a configuration with one undriveable source must be refused whole")
+	}
+	if s.Running() != nil {
+		t.Error("nothing may be in effect")
+	}
+	if up := s.states.snapshot(); len(up) != 0 {
+		t.Errorf("no source may have been started, got health for %v", up)
+	}
+}
+
+// The registry is what says a protocol can be collected from, and it is keyed
+// by the driver's own answer rather than by a string written beside it.
+func TestTheRegistryIsKeyedByTheDriversOwnProtocol(t *testing.T) {
+	s := newTestSupervisor(t)
+
+	d, err := s.drivers.For("opcua")
+	if err != nil {
+		t.Fatalf("the opcua driver must be registered: %v", err)
+	}
+	if d.Protocol() != "opcua" {
+		t.Errorf("registered under opcua but answers %q", d.Protocol())
+	}
+
+	// GW_ALLOW_INSECURE is a gateway-wide setting bound into the driver, not
+	// something a configuration can ask for.
+	opcua, ok := d.(source.Driver)
+	if !ok {
+		t.Fatalf("opcua is served by %T", d)
+	}
+	if opcua.AllowInsecure != s.settings.AllowInsecure {
+		t.Errorf("driver AllowInsecure=%v, gateway setting=%v",
+			opcua.AllowInsecure, s.settings.AllowInsecure)
 	}
 }

@@ -36,29 +36,32 @@ export const rawFixture = {
           "tag_count": 16,
           "config": {
             "source_id": "rig_plc",
-            "endpoint": "opc.tcp://testserver-rig:4840",
-            "security_policy": "None",
-            "security_mode": "None",
-            "tags": [
-              "ns=2;s=MagazineA.PartPresent",
-              "ns=2;s=MagazineA.DispensedCount",
-              "ns=2;s=MagazineB.PartPresent",
-              "ns=2;s=MagazineB.DispensedCount",
-              "ns=2;s=Conveyor.Running",
-              "ns=2;s=Conveyor.SpeedRaw",
-              "ns=2;s=HandlingArm.ModeCode",
-              "ns=2;s=HandlingArm.CycleComplete",
-              "ns=2;s=RejectCylinder1.Extended",
-              "ns=2;s=RejectCylinder2.Extended",
-              "ns=2;s=Chute1.SortedCount",
-              "ns=2;s=Chute2.SortedCount",
-              "ns=2;s=Chute3.SortedCount",
-              "ns=2;s=Rack.SlotsFilled",
-              "ns=2;s=Rack.StatusWord",
-              "ns=2;s=AirSupply.PressureMbar"
-            ],
-            "sampling_interval_ms": 0,
-            "queue_size": 100
+            "protocol": "opcua",
+            "opcua": {
+              "endpoint": "opc.tcp://testserver-rig:4840",
+              "security_policy": "None",
+              "security_mode": "None",
+              "tags": [
+                "ns=2;s=MagazineA.PartPresent",
+                "ns=2;s=MagazineA.DispensedCount",
+                "ns=2;s=MagazineB.PartPresent",
+                "ns=2;s=MagazineB.DispensedCount",
+                "ns=2;s=Conveyor.Running",
+                "ns=2;s=Conveyor.SpeedRaw",
+                "ns=2;s=HandlingArm.ModeCode",
+                "ns=2;s=HandlingArm.CycleComplete",
+                "ns=2;s=RejectCylinder1.Extended",
+                "ns=2;s=RejectCylinder2.Extended",
+                "ns=2;s=Chute1.SortedCount",
+                "ns=2;s=Chute2.SortedCount",
+                "ns=2;s=Chute3.SortedCount",
+                "ns=2;s=Rack.SlotsFilled",
+                "ns=2;s=Rack.StatusWord",
+                "ns=2;s=AirSupply.PressureMbar"
+              ],
+              "sampling_interval_ms": 0,
+              "queue_size": 100
+            }
           }
         }
       ]
@@ -94,18 +97,21 @@ export const rawFixture = {
           "tag_count": 7,
           "config": {
             "source_id": "scada",
-            "endpoint": "opc.tcp://scada:4840",
-            "security_policy": "Basic256Sha256",
-            "security_mode": "SignAndEncrypt",
-            "tags": [
-              "ns=4;s=Tank1.LevelMm",
-              "ns=4;s=Tank2.LevelMm",
-              "ns=4;s=TransferPump.Running",
-              "ns=4;s=TransferPump.ModeCode",
-              "ns=4;s=DosingValve.Open",
-              "ns=4;s=DosingValve.PositionPermille",
-              "ns=4;s=PhSensor.Value"
-            ]
+            "protocol": "opcua",
+            "opcua": {
+              "endpoint": "opc.tcp://scada:4840",
+              "security_policy": "Basic256Sha256",
+              "security_mode": "SignAndEncrypt",
+              "tags": [
+                "ns=4;s=Tank1.LevelMm",
+                "ns=4;s=Tank2.LevelMm",
+                "ns=4;s=TransferPump.Running",
+                "ns=4;s=TransferPump.ModeCode",
+                "ns=4;s=DosingValve.Open",
+                "ns=4;s=DosingValve.PositionPermille",
+                "ns=4;s=PhSensor.Value"
+              ]
+            }
           }
         }
       ]

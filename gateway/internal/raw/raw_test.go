@@ -9,10 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gopcua/opcua/ua"
-
 	"uns/gateway/internal/contracts"
-	"uns/gateway/internal/source"
+	"uns/gateway/internal/driver"
 )
 
 var (
@@ -20,19 +18,19 @@ var (
 	gatewayTime = time.Date(2026, 11, 26, 10, 0, 0, int(time.Millisecond), time.UTC)
 )
 
-func sample(dataType string, value any) source.Sample {
-	return source.Sample{
+func sample(dataType string, value any) driver.Sample {
+	return driver.Sample{
 		SourceID:    "plc1",
-		NodeID:      "ns=2;s=Machine.Running",
+		Address:     "ns=2;s=Machine.Running",
 		DataType:    dataType,
 		Value:       value,
-		Status:      ua.StatusOK,
+		Quality:     driver.Good,
 		SourceTime:  sourceTime,
 		GatewayTime: gatewayTime,
 	}
 }
 
-func envelope(t *testing.T, s source.Sample, seq uint64) []byte {
+func envelope(t *testing.T, s driver.Sample, seq uint64) []byte {
 	t.Helper()
 	b, err := Envelope(s, seq)
 	if err != nil {
@@ -159,18 +157,16 @@ func TestDecodeNodeIDRejectsBadEscapes(t *testing.T) {
 
 func TestEnvelopeQualityMapping(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		status ua.StatusCode
-		want   string
+		name string
+		q    driver.Quality
+		want string
 	}{
-		{"good", ua.StatusOK, "good"},
-		{"uncertain", ua.StatusUncertain, "bad"},
-		{"bad", ua.StatusBad, "bad"},
-		{"bad node id unknown", ua.StatusBadNodeIDUnknown, "bad"},
+		{"good", driver.Good, "good"},
+		{"bad", driver.Bad, "bad"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := sample("Boolean", true)
-			s.Status = tc.status
+			s.Quality = tc.q
 
 			var got struct {
 				Quality string `json:"quality"`
@@ -179,9 +175,28 @@ func TestEnvelopeQualityMapping(t *testing.T) {
 				t.Fatalf("decode: %v", err)
 			}
 			if got.Quality != tc.want {
-				t.Errorf("status %v gave quality %q, want %q", tc.status, got.Quality, tc.want)
+				t.Errorf("quality %v gave %q, want %q", tc.q, got.Quality, tc.want)
 			}
 		})
+	}
+}
+
+// This package is protocol-neutral and must stay so. It used to import the
+// OPC UA library for one thing -- reading a status code to decide whether a
+// value was usable -- and that single import was most of what made the
+// gateway's publishing path OPC UA's rather than the platform's.
+func TestPackageNamesNoProtocol(t *testing.T) {
+	src, err := os.ReadFile("raw.go")
+	if err != nil {
+		t.Fatalf("read raw.go: %v", err)
+	}
+	for _, line := range strings.Split(string(src), "\n") {
+		code, _, _ := strings.Cut(line, "//")
+		for _, banned := range []string{"gopcua", "ua.", "modbus", "mqtt"} {
+			if strings.Contains(code, banned) {
+				t.Errorf("raw.go names %q in code: %s", banned, strings.TrimSpace(line))
+			}
+		}
 	}
 }
 
@@ -226,7 +241,11 @@ func TestEnvelopeUnsupportedTypeIsBad(t *testing.T) {
 		{"byte string", []byte{0x01, 0x02}},
 		{"struct", struct{ A int }{A: 1}},
 		{"map", map[string]int{"a": 1}},
-		{"nil extension object", (*ua.ExtensionObject)(nil)},
+		// A typed nil pointer, which is what an empty protocol-specific
+		// wrapper arrives as. It is not nil to a type switch, so it reaches
+		// the default branch rather than the nil check.
+		{"typed nil pointer", (*struct{ A int })(nil)},
+		{"channel", make(chan int)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := envelope(t, sample("Int32", tc.value), 1)

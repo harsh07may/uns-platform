@@ -17,7 +17,9 @@ use std::collections::BTreeMap;
 use chrono::{Duration, TimeZone, Utc};
 use control::api::Quality;
 use control::cache::Cache;
-use control::overview::{assemble, mismatch_detail, Inputs, DEFAULT_STALENESS_HORIZON};
+use control::overview::{
+    address_of, assemble, mismatch_detail, tag_count, Inputs, DEFAULT_STALENESS_HORIZON,
+};
 use control::store::{Attribute, ModelRow, StoredValue};
 use serde_json::{json, Value};
 
@@ -37,19 +39,24 @@ fn health(status: &str, age: Duration, sources: Value) -> Value {
 }
 
 /// A desired configuration shaped as `gateway-config.schema.json` really
-/// shapes one: `endpoint` on the source itself, tags as plain node-id
-/// strings. Not as the I1 design will shape it -- inventing that shape here is
-/// how the first version of these tests agreed with two bugs at once.
+/// shapes one: a `protocol` discriminator with the settings in a nested object
+/// of that name. Inventing a shape here is how the first version of these
+/// tests agreed with two bugs at once, so
+/// `a_sources_address_is_read_from_the_shape_the_schema_defines` checks this
+/// helper against the schema's own example rather than trusting it.
 fn desired(revision: i64, source_ids: &[&str]) -> Value {
     json!({
         "revision": revision,
         "gateway_id": "gw_lab_1",
         "sources": source_ids.iter().map(|id| json!({
             "source_id": id,
-            "endpoint": "opc.tcp://testserver:4840",
-            "security_policy": "None",
-            "security_mode": "None",
-            "tags": ["ns=2;s=A", "ns=2;s=B"],
+            "protocol": "opcua",
+            "opcua": {
+                "endpoint": "opc.tcp://rig-plc.lab:4840",
+                "security_policy": "None",
+                "security_mode": "None",
+                "tags": ["ns=2;s=A", "ns=2;s=B"],
+            },
         })).collect::<Vec<_>>(),
     })
 }
@@ -458,11 +465,6 @@ fn the_schemas_own_examples_are_read_the_way_the_console_needs() {
     };
 
     let cfg = read("gateway-config/minimal.json");
-    assert!(
-        cfg["sources"][0].get("settings").is_none(),
-        "the real source has no `settings` object; if this ever fails, the \
-         contract moved and address_of should follow it"
-    );
 
     // The examples are independent documents, not a matched pair: the config
     // is revision 1 and the applied report is revision 3. What is being
@@ -499,19 +501,96 @@ fn the_schemas_own_examples_are_read_the_way_the_console_needs() {
     }
 }
 
-/// `gateway-config.schema.json` puts `endpoint` on the source itself. Reading
-/// it only from a nested `settings` object returned an empty address for every
-/// real source — invisible in unit tests that had invented the nested shape,
-/// and obvious the moment the service ran against the broker.
+/// Reading a source's address from a shape the schema does not have returns an
+/// empty string, and the console renders every source with a blank address.
+/// That shipped once: `address_of` looked inside a `settings` object that the
+/// contract has never had, invisible to unit tests that had invented it and
+/// obvious the moment the service ran against the broker.
+///
+/// So this test does not use the fixture's own source. It reads the schema's
+/// examples, asserts the address and tag count come out of them, and only then
+/// checks that the fixture agrees -- which is what keeps every other test in
+/// this file honest.
 #[test]
 fn a_sources_address_is_read_from_the_shape_the_schema_defines() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../schemas/examples/valid");
+
+    for (example, want_address, want_tags) in [
+        (
+            "gateway-config/minimal.json",
+            "opc.tcp://testserver:4840",
+            1,
+        ),
+        (
+            "gateway-config/secure-with-user.json",
+            "opc.tcp://plc1.example:4840",
+            2,
+        ),
+    ] {
+        let path = dir.join(example);
+        let cfg: Value = serde_json::from_str(
+            &std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", path.display())),
+        )
+        .expect("valid JSON");
+        let source = &cfg["sources"][0];
+
+        assert_eq!(
+            address_of(source),
+            want_address,
+            "{example}: the address was read from somewhere the schema does not put it"
+        );
+        assert_eq!(
+            tag_count(source),
+            want_tags,
+            "{example}: the tag count was read from somewhere the schema does not put it"
+        );
+    }
+
+    // A document written before the protocol discriminator existed is still
+    // sitting retained on brokers, and the console may be the first thing to
+    // read it. It had `endpoint` and `tags` on the source itself.
+    let legacy = json!({
+        "source_id": "plc1",
+        "endpoint": "opc.tcp://old.example:4840",
+        "tags": ["ns=2;s=A"],
+    });
+    assert_eq!(address_of(&legacy), "opc.tcp://old.example:4840");
+    assert_eq!(tag_count(&legacy), 1);
+
+    // `protocol` is what decides which object is read, not "whichever nested
+    // object turns up first". A retained `config/` message is whatever a
+    // gateway last published, and contracts::ValidateSource runs in the
+    // gateway, not here -- so the console can be handed a source carrying two
+    // settings objects, and showing the wrong one would misreport which device
+    // a source is talking to.
+    for (protocol, want) in [("opcua", "opc.tcp://both:4840"), ("modbus_tcp", "10.9.9.9")] {
+        let two_blocks = json!({
+            "source_id": "plc1",
+            "protocol": protocol,
+            "modbus_tcp": { "host": "10.9.9.9", "tags": [{ "name": "a" }] },
+            "opcua": { "endpoint": "opc.tcp://both:4840", "tags": ["ns=2;s=A", "ns=2;s=B"] },
+        });
+        assert_eq!(
+            address_of(&two_blocks),
+            want,
+            "protocol {protocol} must decide which settings object is read"
+        );
+        assert_eq!(
+            tag_count(&two_blocks),
+            if protocol == "opcua" { 2 } else { 1 },
+            "protocol {protocol} must decide where the tags are counted"
+        );
+    }
+
+    // And the fixture the other tests use is the current shape, read the same
+    // way, so none of them is passing through the fallback above.
     let f = Fixture::new();
     let s = &f.assemble().gateways[0].sources[0];
-    assert_eq!(
-        s.address, "opc.tcp://testserver:4840",
-        "the endpoint is on the source itself in the real contract"
-    );
+    assert_eq!(s.address, "opc.tcp://rig-plc.lab:4840");
     assert_eq!(s.tag_count, 2);
+    assert_eq!(s.protocol, "opcua");
 }
 
 // ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@ import (
 
 	"uns/gateway/internal/bootstrap"
 	"uns/gateway/internal/contracts"
+	"uns/gateway/internal/driver"
 	"uns/gateway/internal/health"
 	"uns/gateway/internal/source"
 )
@@ -26,6 +27,7 @@ const connectWait = 20 * time.Second
 // not come up is rolled back, so a bad deploy cannot take a line down.
 type supervisor struct {
 	settings bootstrap.Settings
+	drivers  driver.Registry
 	samples  chan<- source.Sample
 	states   *sourceStates
 
@@ -40,7 +42,37 @@ func newSupervisor(
 	samples chan<- source.Sample,
 	states *sourceStates,
 ) *supervisor {
-	return &supervisor{settings: settings, samples: samples, states: states}
+	// The protocols this binary can collect from. A protocol in the schema's
+	// enum but absent here is refused by resolve, loudly, rather than started
+	// as a source that reports nothing.
+	drivers := driver.Registry{}
+	drivers.Register(source.Driver{AllowInsecure: settings.AllowInsecure})
+
+	return &supervisor{
+		settings: settings,
+		drivers:  drivers,
+		samples:  samples,
+		states:   states,
+	}
+}
+
+// resolve pairs every source with the driver that will run it, before any of
+// them is started.
+//
+// All of them or none. A configuration naming a protocol this binary has no
+// driver for is refused whole: starting the sources that do have drivers would
+// report the revision applied while one device went uncollected, which is
+// worse than a rollback because nothing says so.
+func (s *supervisor) resolve(cfg *contracts.GatewayConfig) ([]driver.Driver, error) {
+	out := make([]driver.Driver, len(cfg.Sources))
+	for i := range cfg.Sources {
+		d, err := s.drivers.For(string(cfg.Sources[i].Protocol))
+		if err != nil {
+			return nil, fmt.Errorf("source %s: %w", cfg.Sources[i].SourceId, err)
+		}
+		out[i] = d
+	}
+	return out, nil
 }
 
 // Running is the configuration currently in effect, or nil when none is.
@@ -86,19 +118,24 @@ func (s *supervisor) Apply(ctx context.Context, cfg *contracts.GatewayConfig) er
 
 // start stops the current sources and runs cfg's, waiting for each to connect.
 func (s *supervisor) start(ctx context.Context, cfg *contracts.GatewayConfig) error {
+	drivers, err := s.resolve(cfg)
+	if err != nil {
+		return err
+	}
+
 	s.stop()
 
 	sourcesCtx, cancel := context.WithCancel(ctx)
 	wg := &sync.WaitGroup{}
 
 	for i := range cfg.Sources {
-		src := cfg.Sources[i]
+		src, d := cfg.Sources[i], drivers[i]
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := source.Run(sourcesCtx, src, s.settings.AllowInsecure,
-				s.samples, s.states.set); err != nil {
-				slog.Error("source stopped", "source_id", src.SourceId, "error", err)
+			if err := d.Run(sourcesCtx, src, s.samples, s.states.set); err != nil {
+				slog.Error("source stopped",
+					"source_id", src.SourceId, "protocol", d.Protocol(), "error", err)
 			}
 		}()
 	}
@@ -157,18 +194,23 @@ func (s *supervisor) StartCached(ctx context.Context, cfg *contracts.GatewayConf
 // startWithoutWaiting runs cfg's sources and records it as in effect without
 // waiting for them to connect.
 func (s *supervisor) startWithoutWaiting(ctx context.Context, cfg *contracts.GatewayConfig) error {
+	drivers, err := s.resolve(cfg)
+	if err != nil {
+		return err
+	}
+
 	s.stop()
 
 	sourcesCtx, cancel := context.WithCancel(ctx)
 	wg := &sync.WaitGroup{}
 	for i := range cfg.Sources {
-		src := cfg.Sources[i]
+		src, d := cfg.Sources[i], drivers[i]
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := source.Run(sourcesCtx, src, s.settings.AllowInsecure,
-				s.samples, s.states.set); err != nil {
-				slog.Error("source stopped", "source_id", src.SourceId, "error", err)
+			if err := d.Run(sourcesCtx, src, s.samples, s.states.set); err != nil {
+				slog.Error("source stopped",
+					"source_id", src.SourceId, "protocol", d.Protocol(), "error", err)
 			}
 		}()
 	}

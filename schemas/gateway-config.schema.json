@@ -5,7 +5,11 @@
   "description": "The product configuration a gateway runs, delivered retained on config/<gateway-id>/desired.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["revision", "gateway_id", "sources"],
+  "required": [
+    "revision",
+    "gateway_id",
+    "sources"
+  ],
   "properties": {
     "revision": {
       "type": "integer",
@@ -20,23 +24,59 @@
     "sources": {
       "type": "array",
       "minItems": 1,
-      "description": "OPC UA sources to subscribe to.",
-      "items": { "$ref": "#/$defs/source" }
+      "description": "The sources to collect from. One protocol each.",
+      "items": {
+        "$ref": "#/$defs/source"
+      }
     }
   },
   "$defs": {
     "source": {
       "title": "Source",
-      "description": "One OPC UA server and the tags to subscribe to on it.",
+      "description": "One source and the points to collect from it. `protocol` names the driver; the settings object of the same name carries everything specific to it. Exactly one settings object may be present and it must be the one `protocol` names -- a rule this schema deliberately does NOT express with oneOf or if/then. go-jsonschema silently drops every oneOf branch and emits interface{} for if/then, so a document would validate against the runtime validator and then be stripped of the fields its branch carried, with no error anywhere. contracts.ValidateSource enforces it by hand. See the working agreement in CLAUDE.md.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["source_id", "endpoint", "security_policy", "security_mode", "tags"],
+      "required": [
+        "source_id",
+        "protocol"
+      ],
       "properties": {
         "source_id": {
           "type": "string",
           "pattern": "^[a-z0-9_]+$",
           "description": "Identifies the source within this gateway; appears in the raw topic and in per-source sequence numbers."
         },
+        "protocol": {
+          "description": "Which driver collects from this source, and which settings object applies.",
+          "enum": [
+            "opcua",
+            "modbus_tcp",
+            "mqtt"
+          ]
+        },
+        "opcua": {
+          "$ref": "#/$defs/opcua_settings"
+        },
+        "modbus_tcp": {
+          "$ref": "#/$defs/modbus_tcp_settings"
+        },
+        "mqtt": {
+          "$ref": "#/$defs/mqtt_settings"
+        }
+      }
+    },
+    "opcua_settings": {
+      "title": "OpcuaSettings",
+      "description": "An OPC UA server and the node ids to subscribe to on it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "endpoint",
+        "security_policy",
+        "security_mode",
+        "tags"
+      ],
+      "properties": {
         "endpoint": {
           "type": "string",
           "pattern": "^opc\\.tcp://",
@@ -44,18 +84,27 @@
         },
         "security_policy": {
           "description": "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.",
-          "enum": ["Basic256Sha256", "None"]
+          "enum": [
+            "Basic256Sha256",
+            "None"
+          ]
         },
         "security_mode": {
           "description": "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.",
-          "enum": ["SignAndEncrypt", "None"]
+          "enum": [
+            "SignAndEncrypt",
+            "None"
+          ]
         },
         "tags": {
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
           "description": "Node IDs to monitor.",
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "username": {
           "type": "string",
@@ -77,6 +126,175 @@
           "maximum": 10000,
           "default": 100,
           "description": "Monitored-item queue size, so short pulses between samples are not lost."
+        }
+      }
+    },
+    "modbus_tcp_settings": {
+      "title": "ModbusTcpSettings",
+      "description": "A Modbus TCP device and the registers to poll. Modbus has no subscriptions and no discovery: the gateway polls, and a register map is a document the person must supply, which is why every tag states its own type and word order.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "tags"
+      ],
+      "properties": {
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Hostname or IP of the device."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 502,
+          "description": "TCP port. 502 is the registered Modbus port."
+        },
+        "unit_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 1,
+          "description": "Modbus unit (slave) id. Gateways bridging serial devices use it to address them; a native TCP device usually ignores it, and 1 is the convention."
+        },
+        "poll_interval_ms": {
+          "type": "integer",
+          "minimum": 10,
+          "default": 1000,
+          "description": "How often to read every tag. Modbus reports nothing on its own, so this is the only thing that decides how current a value can be. A pulse shorter than this interval is not observed at all."
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 10,
+          "default": 1000,
+          "description": "How long to wait for one response before treating the device as unreachable."
+        },
+        "max_registers_per_read": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 125,
+          "default": 125,
+          "description": "Largest contiguous block to request at once. 125 is the protocol's own limit for holding and input registers; lower it for devices that cannot manage it."
+        },
+        "tags": {
+          "type": "array",
+          "minItems": 1,
+          "description": "The registers to poll.",
+          "items": {
+            "$ref": "#/$defs/modbus_tag"
+          }
+        }
+      }
+    },
+    "modbus_tag": {
+      "title": "ModbusTag",
+      "description": "One Modbus point. Nothing about its meaning is on the wire, so everything needed to read the value is stated here -- and only that. Scaling is deliberately absent: a device publishing tenths of a unit is handled by the model's `scale` transform, not here, because `raw/` carries what the register held and nothing else. Scaling in both places is how a value gets scaled twice, and the second application leaves no trace.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "area",
+        "address",
+        "type"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/-]+$",
+          "minLength": 1,
+          "description": "Identifies the point within this source and appears in the raw topic. Modbus addresses carry no names, so one is given here; without it every tag would be published as a bare number."
+        },
+        "area": {
+          "description": "Which of the four Modbus address spaces to read. coil and discrete_input are single bits; holding_register and input_register are 16-bit words. The spaces are separate: address 0 means a different thing in each.",
+          "enum": [
+            "coil",
+            "discrete_input",
+            "holding_register",
+            "input_register"
+          ]
+        },
+        "address": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Zero-based address within the area, as it goes on the wire. NOT the 4xxxx-style number printed in many device manuals: holding register 40001 in a manual is address 0 here."
+        },
+        "type": {
+          "description": "How to read the words at that address, in the platform's own type vocabulary. bool is the only type valid for coil and discrete_input. The others span one word (int16, uint16), two (int32, uint32, float32) or four (int64, uint64, float64), read from consecutive addresses.",
+          "enum": [
+            "bool",
+            "int16",
+            "uint16",
+            "int32",
+            "uint32",
+            "int64",
+            "uint64",
+            "float32",
+            "float64"
+          ]
+        },
+        "word_order": {
+          "description": "Order of the 16-bit words for a type spanning more than one. Modbus fixes the byte order inside a word and says nothing about the order of words, so devices differ and there is no way to detect it: the wrong choice returns a plausible wrong number rather than an error. big is high word first, which most devices use; little is low word first, sometimes called word-swapped. Ignored for single-word types.",
+          "enum": [
+            "big",
+            "little"
+          ],
+          "default": "big"
+        }
+      }
+    },
+    "mqtt_settings": {
+      "title": "MqttSettings",
+      "description": "A foreign MQTT broker to collect from. Outbound only: the gateway subscribes to someone else's broker and republishes what it finds into raw/.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "broker",
+        "topic_filter",
+        "payload"
+      ],
+      "properties": {
+        "broker": {
+          "type": "string",
+          "pattern": "^mqtts?://",
+          "description": "URL of the foreign broker, mqtt:// or mqtts://."
+        },
+        "topic_filter": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What to subscribe to there. It is validated against this platform's own namespaces: a filter that could match raw/, _meta/ or config/ is refused, because a gateway subscribing to its own broker's namespaces would republish the platform's traffic as device data and feed it back to itself."
+        },
+        "payload": {
+          "description": "How to read a message body. json_value takes the whole body as one value; json_pointer takes the field named by `pointer`; raw_string takes the bytes as a string.",
+          "enum": [
+            "json_value",
+            "json_pointer",
+            "raw_string"
+          ]
+        },
+        "pointer": {
+          "type": "string",
+          "pattern": "^/",
+          "description": "RFC 6901 JSON pointer, required when payload is json_pointer."
+        },
+        "type": {
+          "description": "The platform type to publish the value as.",
+          "enum": [
+            "Boolean",
+            "Int64",
+            "Double",
+            "String"
+          ],
+          "default": "Double"
+        },
+        "username": {
+          "type": "string",
+          "description": "User on the foreign broker."
+        },
+        "password_env": {
+          "type": "string",
+          "description": "Name of the environment variable holding that user's password. The password itself never appears in configuration."
         }
       }
     }

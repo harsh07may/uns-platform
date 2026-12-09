@@ -96,7 +96,7 @@ type GatewayConfig struct {
 	// running.
 	Revision int `json:"revision"`
 
-	// OPC UA sources to subscribe to.
+	// The sources to collect from. One protocol each.
 	Sources []Source `json:"sources"`
 }
 
@@ -248,6 +248,563 @@ func (j *Metrics) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// One Modbus point. Nothing about its meaning is on the wire, so everything needed
+// to read the value is stated here -- and only that. Scaling is deliberately
+// absent: a device publishing tenths of a unit is handled by the model's `scale`
+// transform, not here, because `raw/` carries what the register held and nothing
+// else. Scaling in both places is how a value gets scaled twice, and the second
+// application leaves no trace.
+type ModbusTag struct {
+	// Zero-based address within the area, as it goes on the wire. NOT the 4xxxx-style
+	// number printed in many device manuals: holding register 40001 in a manual is
+	// address 0 here.
+	Address int `json:"address"`
+
+	// Which of the four Modbus address spaces to read. coil and discrete_input are
+	// single bits; holding_register and input_register are 16-bit words. The spaces
+	// are separate: address 0 means a different thing in each.
+	Area ModbusTagArea `json:"area"`
+
+	// Identifies the point within this source and appears in the raw topic. Modbus
+	// addresses carry no names, so one is given here; without it every tag would be
+	// published as a bare number.
+	Name string `json:"name"`
+
+	// How to read the words at that address, in the platform's own type vocabulary.
+	// bool is the only type valid for coil and discrete_input. The others span one
+	// word (int16, uint16), two (int32, uint32, float32) or four (int64, uint64,
+	// float64), read from consecutive addresses.
+	Type ModbusTagType `json:"type"`
+
+	// Order of the 16-bit words for a type spanning more than one. Modbus fixes the
+	// byte order inside a word and says nothing about the order of words, so devices
+	// differ and there is no way to detect it: the wrong choice returns a plausible
+	// wrong number rather than an error. big is high word first, which most devices
+	// use; little is low word first, sometimes called word-swapped. Ignored for
+	// single-word types.
+	WordOrder ModbusTagWordOrder `json:"word_order,omitempty"`
+}
+
+type ModbusTagArea string
+
+const ModbusTagAreaCoil ModbusTagArea = "coil"
+const ModbusTagAreaDiscreteInput ModbusTagArea = "discrete_input"
+const ModbusTagAreaHoldingRegister ModbusTagArea = "holding_register"
+const ModbusTagAreaInputRegister ModbusTagArea = "input_register"
+
+var enumValues_ModbusTagArea = []interface{}{
+	"coil",
+	"discrete_input",
+	"holding_register",
+	"input_register",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModbusTagArea) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ModbusTagArea {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ModbusTagArea, v)
+	}
+	*j = ModbusTagArea(v)
+	return nil
+}
+
+type ModbusTagType string
+
+const ModbusTagTypeBool ModbusTagType = "bool"
+const ModbusTagTypeFloat32 ModbusTagType = "float32"
+const ModbusTagTypeFloat64 ModbusTagType = "float64"
+const ModbusTagTypeInt16 ModbusTagType = "int16"
+const ModbusTagTypeInt32 ModbusTagType = "int32"
+const ModbusTagTypeInt64 ModbusTagType = "int64"
+const ModbusTagTypeUint16 ModbusTagType = "uint16"
+const ModbusTagTypeUint32 ModbusTagType = "uint32"
+const ModbusTagTypeUint64 ModbusTagType = "uint64"
+
+var enumValues_ModbusTagType = []interface{}{
+	"bool",
+	"int16",
+	"uint16",
+	"int32",
+	"uint32",
+	"int64",
+	"uint64",
+	"float32",
+	"float64",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModbusTagType) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ModbusTagType {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ModbusTagType, v)
+	}
+	*j = ModbusTagType(v)
+	return nil
+}
+
+type ModbusTagWordOrder string
+
+const ModbusTagWordOrderBig ModbusTagWordOrder = "big"
+const ModbusTagWordOrderLittle ModbusTagWordOrder = "little"
+
+var enumValues_ModbusTagWordOrder = []interface{}{
+	"big",
+	"little",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModbusTagWordOrder) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ModbusTagWordOrder {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ModbusTagWordOrder, v)
+	}
+	*j = ModbusTagWordOrder(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModbusTag) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["address"]; raw != nil && !ok {
+		return fmt.Errorf("field address in ModbusTag: required")
+	}
+	if _, ok := raw["area"]; raw != nil && !ok {
+		return fmt.Errorf("field area in ModbusTag: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in ModbusTag: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in ModbusTag: required")
+	}
+	type Plain ModbusTag
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 65535 < plain.Address {
+		return fmt.Errorf("field %s: must be <= %v", "address", 65535)
+	}
+	if 0 > plain.Address {
+		return fmt.Errorf("field %s: must be >= %v", "address", 0)
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_.:/-]+$`, string(plain.Name)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Name", `^[A-Za-z0-9_.:/-]+$`)
+	}
+	if len(plain.Name) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "name", 1)
+	}
+	if v, ok := raw["word_order"]; !ok || v == nil {
+		plain.WordOrder = "big"
+	}
+	*j = ModbusTag(plain)
+	return nil
+}
+
+// A Modbus TCP device and the registers to poll. Modbus has no subscriptions and
+// no discovery: the gateway polls, and a register map is a document the person
+// must supply, which is why every tag states its own type and word order.
+type ModbusTcpSettings struct {
+	// Hostname or IP of the device.
+	Host string `json:"host"`
+
+	// Largest contiguous block to request at once. 125 is the protocol's own limit
+	// for holding and input registers; lower it for devices that cannot manage it.
+	MaxRegistersPerRead int `json:"max_registers_per_read,omitempty"`
+
+	// How often to read every tag. Modbus reports nothing on its own, so this is the
+	// only thing that decides how current a value can be. A pulse shorter than this
+	// interval is not observed at all.
+	PollIntervalMs int `json:"poll_interval_ms,omitempty"`
+
+	// TCP port. 502 is the registered Modbus port.
+	Port int `json:"port,omitempty"`
+
+	// The registers to poll.
+	Tags []ModbusTag `json:"tags"`
+
+	// How long to wait for one response before treating the device as unreachable.
+	TimeoutMs int `json:"timeout_ms,omitempty"`
+
+	// Modbus unit (slave) id. Gateways bridging serial devices use it to address
+	// them; a native TCP device usually ignores it, and 1 is the convention.
+	UnitId int `json:"unit_id,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModbusTcpSettings) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["host"]; raw != nil && !ok {
+		return fmt.Errorf("field host in ModbusTcpSettings: required")
+	}
+	if _, ok := raw["tags"]; raw != nil && !ok {
+		return fmt.Errorf("field tags in ModbusTcpSettings: required")
+	}
+	type Plain ModbusTcpSettings
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if len(plain.Host) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "host", 1)
+	}
+	if v, ok := raw["max_registers_per_read"]; !ok || v == nil {
+		plain.MaxRegistersPerRead = 125.0
+	}
+	if 125 < plain.MaxRegistersPerRead {
+		return fmt.Errorf("field %s: must be <= %v", "max_registers_per_read", 125)
+	}
+	if 1 > plain.MaxRegistersPerRead {
+		return fmt.Errorf("field %s: must be >= %v", "max_registers_per_read", 1)
+	}
+	if v, ok := raw["poll_interval_ms"]; !ok || v == nil {
+		plain.PollIntervalMs = 1000.0
+	}
+	if 10 > plain.PollIntervalMs {
+		return fmt.Errorf("field %s: must be >= %v", "poll_interval_ms", 10)
+	}
+	if v, ok := raw["port"]; !ok || v == nil {
+		plain.Port = 502.0
+	}
+	if 65535 < plain.Port {
+		return fmt.Errorf("field %s: must be <= %v", "port", 65535)
+	}
+	if 1 > plain.Port {
+		return fmt.Errorf("field %s: must be >= %v", "port", 1)
+	}
+	if plain.Tags != nil && len(plain.Tags) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "tags", 1)
+	}
+	if v, ok := raw["timeout_ms"]; !ok || v == nil {
+		plain.TimeoutMs = 1000.0
+	}
+	if 10 > plain.TimeoutMs {
+		return fmt.Errorf("field %s: must be >= %v", "timeout_ms", 10)
+	}
+	if v, ok := raw["unit_id"]; !ok || v == nil {
+		plain.UnitId = 1.0
+	}
+	if 255 < plain.UnitId {
+		return fmt.Errorf("field %s: must be <= %v", "unit_id", 255)
+	}
+	if 0 > plain.UnitId {
+		return fmt.Errorf("field %s: must be >= %v", "unit_id", 0)
+	}
+	*j = ModbusTcpSettings(plain)
+	return nil
+}
+
+// A foreign MQTT broker to collect from. Outbound only: the gateway subscribes to
+// someone else's broker and republishes what it finds into raw/.
+type MqttSettings struct {
+	// URL of the foreign broker, mqtt:// or mqtts://.
+	Broker string `json:"broker"`
+
+	// Name of the environment variable holding that user's password. The password
+	// itself never appears in configuration.
+	PasswordEnv *string `json:"password_env,omitempty"`
+
+	// How to read a message body. json_value takes the whole body as one value;
+	// json_pointer takes the field named by `pointer`; raw_string takes the bytes as
+	// a string.
+	Payload MqttSettingsPayload `json:"payload"`
+
+	// RFC 6901 JSON pointer, required when payload is json_pointer.
+	Pointer *string `json:"pointer,omitempty"`
+
+	// What to subscribe to there. It is validated against this platform's own
+	// namespaces: a filter that could match raw/, _meta/ or config/ is refused,
+	// because a gateway subscribing to its own broker's namespaces would republish
+	// the platform's traffic as device data and feed it back to itself.
+	TopicFilter string `json:"topic_filter"`
+
+	// The platform type to publish the value as.
+	Type MqttSettingsType `json:"type,omitempty"`
+
+	// User on the foreign broker.
+	Username *string `json:"username,omitempty"`
+}
+
+type MqttSettingsPayload string
+
+const MqttSettingsPayloadJsonPointer MqttSettingsPayload = "json_pointer"
+const MqttSettingsPayloadJsonValue MqttSettingsPayload = "json_value"
+const MqttSettingsPayloadRawString MqttSettingsPayload = "raw_string"
+
+var enumValues_MqttSettingsPayload = []interface{}{
+	"json_value",
+	"json_pointer",
+	"raw_string",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MqttSettingsPayload) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_MqttSettingsPayload {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_MqttSettingsPayload, v)
+	}
+	*j = MqttSettingsPayload(v)
+	return nil
+}
+
+type MqttSettingsType string
+
+const MqttSettingsTypeBoolean MqttSettingsType = "Boolean"
+const MqttSettingsTypeDouble MqttSettingsType = "Double"
+const MqttSettingsTypeInt64 MqttSettingsType = "Int64"
+const MqttSettingsTypeString MqttSettingsType = "String"
+
+var enumValues_MqttSettingsType = []interface{}{
+	"Boolean",
+	"Int64",
+	"Double",
+	"String",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MqttSettingsType) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_MqttSettingsType {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_MqttSettingsType, v)
+	}
+	*j = MqttSettingsType(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MqttSettings) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["broker"]; raw != nil && !ok {
+		return fmt.Errorf("field broker in MqttSettings: required")
+	}
+	if _, ok := raw["payload"]; raw != nil && !ok {
+		return fmt.Errorf("field payload in MqttSettings: required")
+	}
+	if _, ok := raw["topic_filter"]; raw != nil && !ok {
+		return fmt.Errorf("field topic_filter in MqttSettings: required")
+	}
+	type Plain MqttSettings
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^mqtts?://`, string(plain.Broker)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Broker", `^mqtts?://`)
+	}
+	if plain.Pointer != nil {
+		if matched, _ := regexp.MatchString(`^/`, string(*plain.Pointer)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Pointer", `^/`)
+		}
+	}
+	if len(plain.TopicFilter) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "topic_filter", 1)
+	}
+	if v, ok := raw["type"]; !ok || v == nil {
+		plain.Type = "Double"
+	}
+	*j = MqttSettings(plain)
+	return nil
+}
+
+// An OPC UA server and the node ids to subscribe to on it.
+type OpcuaSettings struct {
+	// OPC UA endpoint URL.
+	Endpoint string `json:"endpoint"`
+
+	// Name of the environment variable holding that user's password. The password
+	// itself never appears in configuration.
+	PasswordEnv *string `json:"password_env,omitempty"`
+
+	// Monitored-item queue size, so short pulses between samples are not lost.
+	QueueSize int `json:"queue_size,omitempty"`
+
+	// Requested sampling interval for this source's tags. 0 asks the server for its
+	// fastest. It governs sampling only: the subscription's publishing interval is
+	// fixed and short, so raising this adds no delay for the other tags in the
+	// source. The p95 latency target excludes this interval.
+	SamplingIntervalMs int `json:"sampling_interval_ms,omitempty"`
+
+	// None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
+	SecurityMode OpcuaSettingsSecurityMode `json:"security_mode"`
+
+	// None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
+	SecurityPolicy OpcuaSettingsSecurityPolicy `json:"security_policy"`
+
+	// Node IDs to monitor.
+	Tags []string `json:"tags"`
+
+	// OPC UA user for the read-only session.
+	Username *string `json:"username,omitempty"`
+}
+
+type OpcuaSettingsSecurityMode string
+
+const OpcuaSettingsSecurityModeNone OpcuaSettingsSecurityMode = "None"
+const OpcuaSettingsSecurityModeSignAndEncrypt OpcuaSettingsSecurityMode = "SignAndEncrypt"
+
+var enumValues_OpcuaSettingsSecurityMode = []interface{}{
+	"SignAndEncrypt",
+	"None",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *OpcuaSettingsSecurityMode) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_OpcuaSettingsSecurityMode {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_OpcuaSettingsSecurityMode, v)
+	}
+	*j = OpcuaSettingsSecurityMode(v)
+	return nil
+}
+
+type OpcuaSettingsSecurityPolicy string
+
+const OpcuaSettingsSecurityPolicyBasic256Sha256 OpcuaSettingsSecurityPolicy = "Basic256Sha256"
+const OpcuaSettingsSecurityPolicyNone OpcuaSettingsSecurityPolicy = "None"
+
+var enumValues_OpcuaSettingsSecurityPolicy = []interface{}{
+	"Basic256Sha256",
+	"None",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *OpcuaSettingsSecurityPolicy) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_OpcuaSettingsSecurityPolicy {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_OpcuaSettingsSecurityPolicy, v)
+	}
+	*j = OpcuaSettingsSecurityPolicy(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *OpcuaSettings) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["endpoint"]; raw != nil && !ok {
+		return fmt.Errorf("field endpoint in OpcuaSettings: required")
+	}
+	if _, ok := raw["security_mode"]; raw != nil && !ok {
+		return fmt.Errorf("field security_mode in OpcuaSettings: required")
+	}
+	if _, ok := raw["security_policy"]; raw != nil && !ok {
+		return fmt.Errorf("field security_policy in OpcuaSettings: required")
+	}
+	if _, ok := raw["tags"]; raw != nil && !ok {
+		return fmt.Errorf("field tags in OpcuaSettings: required")
+	}
+	type Plain OpcuaSettings
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^opc\.tcp://`, string(plain.Endpoint)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Endpoint", `^opc\.tcp://`)
+	}
+	if v, ok := raw["queue_size"]; !ok || v == nil {
+		plain.QueueSize = 100.0
+	}
+	if 10000 < plain.QueueSize {
+		return fmt.Errorf("field %s: must be <= %v", "queue_size", 10000)
+	}
+	if 1 > plain.QueueSize {
+		return fmt.Errorf("field %s: must be >= %v", "queue_size", 1)
+	}
+	if v, ok := raw["sampling_interval_ms"]; !ok || v == nil {
+		plain.SamplingIntervalMs = 0.0
+	}
+	if 0 > plain.SamplingIntervalMs {
+		return fmt.Errorf("field %s: must be >= %v", "sampling_interval_ms", 0)
+	}
+	if plain.Tags != nil && len(plain.Tags) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "tags", 1)
+	}
+	*j = OpcuaSettings(plain)
+	return nil
+}
+
 // One OPC UA value change as published by a gateway to
 // raw/<gateway-id>/<source-id>/<node-id>.
 type RawEnvelope struct {
@@ -267,7 +824,18 @@ type RawEnvelope struct {
 	// Falls back to gw_ts when the server reports no source timestamp.
 	Ts time.Time `json:"ts"`
 
-	// The OPC UA built-in data type the source declared for this node.
+	// The platform's own type vocabulary. The names are OPC UA's built-in data type
+	// names because OPC UA was the first protocol and the historian's stored rows
+	// carry them; they are the platform's spelling now, and every driver maps its
+	// protocol's types into this list. Integers must survive the mapping as integers:
+	// an Int64 or UInt64 above 2^53 becomes a different number the moment it passes
+	// through a float64, and the historian stores those two kinds in their own exact
+	// columns. Modbus TCP: bool -> Boolean, int16 -> Int16, uint16 -> UInt16, int32
+	// -> Int32, uint32 -> UInt32, int64 -> Int64, uint64 -> UInt64, float32 -> Float,
+	// float64 -> Double. MQTT: a raw_string payload is String; a json_value or
+	// json_pointer payload takes the type the source's `type` setting declares,
+	// because a JSON number carries no width and guessing one per message would make
+	// a tag change type as its values move.
 	Type RawEnvelopeType `json:"type"`
 
 	// The tag value as reported by the source. Read it together with `type`, which
@@ -405,39 +973,30 @@ func (j *RawEnvelope) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// One OPC UA server and the tags to subscribe to on it.
+// One source and the points to collect from it. `protocol` names the driver; the
+// settings object of the same name carries everything specific to it. Exactly one
+// settings object may be present and it must be the one `protocol` names -- a rule
+// this schema deliberately does NOT express with oneOf or if/then. go-jsonschema
+// silently drops every oneOf branch and emits interface{} for if/then, so a
+// document would validate against the runtime validator and then be stripped of
+// the fields its branch carried, with no error anywhere. contracts.ValidateSource
+// enforces it by hand. See the working agreement in CLAUDE.md.
 type Source struct {
-	// OPC UA endpoint URL.
-	Endpoint string `json:"endpoint"`
+	// ModbusTcp corresponds to the JSON schema field "modbus_tcp".
+	ModbusTcp *ModbusTcpSettings `json:"modbus_tcp,omitempty"`
 
-	// Name of the environment variable holding that user's password. The password
-	// itself never appears in configuration.
-	PasswordEnv *string `json:"password_env,omitempty"`
+	// Mqtt corresponds to the JSON schema field "mqtt".
+	Mqtt *MqttSettings `json:"mqtt,omitempty"`
 
-	// Monitored-item queue size, so short pulses between samples are not lost.
-	QueueSize int `json:"queue_size,omitempty"`
+	// Opcua corresponds to the JSON schema field "opcua".
+	Opcua *OpcuaSettings `json:"opcua,omitempty"`
 
-	// Requested sampling interval for this source's tags. 0 asks the server for its
-	// fastest. It governs sampling only: the subscription's publishing interval is
-	// fixed and short, so raising this adds no delay for the other tags in the
-	// source. The p95 latency target excludes this interval.
-	SamplingIntervalMs int `json:"sampling_interval_ms,omitempty"`
-
-	// None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
-	SecurityMode SourceSecurityMode `json:"security_mode"`
-
-	// None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
-	SecurityPolicy SourceSecurityPolicy `json:"security_policy"`
+	// Which driver collects from this source, and which settings object applies.
+	Protocol SourceProtocol `json:"protocol"`
 
 	// Identifies the source within this gateway; appears in the raw topic and in
 	// per-source sequence numbers.
 	SourceId string `json:"source_id"`
-
-	// Node IDs to monitor.
-	Tags []string `json:"tags"`
-
-	// OPC UA user for the read-only session.
-	Username *string `json:"username,omitempty"`
 }
 
 type SourceHealth struct {
@@ -469,63 +1028,35 @@ func (j *SourceHealth) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-type SourceSecurityMode string
+type SourceProtocol string
 
-const SourceSecurityModeNone SourceSecurityMode = "None"
-const SourceSecurityModeSignAndEncrypt SourceSecurityMode = "SignAndEncrypt"
+const SourceProtocolModbusTcp SourceProtocol = "modbus_tcp"
+const SourceProtocolMqtt SourceProtocol = "mqtt"
+const SourceProtocolOpcua SourceProtocol = "opcua"
 
-var enumValues_SourceSecurityMode = []interface{}{
-	"SignAndEncrypt",
-	"None",
+var enumValues_SourceProtocol = []interface{}{
+	"opcua",
+	"modbus_tcp",
+	"mqtt",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
-func (j *SourceSecurityMode) UnmarshalJSON(value []byte) error {
+func (j *SourceProtocol) UnmarshalJSON(value []byte) error {
 	var v string
 	if err := json.Unmarshal(value, &v); err != nil {
 		return err
 	}
 	var ok bool
-	for _, expected := range enumValues_SourceSecurityMode {
+	for _, expected := range enumValues_SourceProtocol {
 		if reflect.DeepEqual(v, expected) {
 			ok = true
 			break
 		}
 	}
 	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SourceSecurityMode, v)
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SourceProtocol, v)
 	}
-	*j = SourceSecurityMode(v)
-	return nil
-}
-
-type SourceSecurityPolicy string
-
-const SourceSecurityPolicyBasic256Sha256 SourceSecurityPolicy = "Basic256Sha256"
-const SourceSecurityPolicyNone SourceSecurityPolicy = "None"
-
-var enumValues_SourceSecurityPolicy = []interface{}{
-	"Basic256Sha256",
-	"None",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SourceSecurityPolicy) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_SourceSecurityPolicy {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SourceSecurityPolicy, v)
-	}
-	*j = SourceSecurityPolicy(v)
+	*j = SourceProtocol(v)
 	return nil
 }
 
@@ -535,49 +1066,19 @@ func (j *Source) UnmarshalJSON(value []byte) error {
 	if err := json.Unmarshal(value, &raw); err != nil {
 		return err
 	}
-	if _, ok := raw["endpoint"]; raw != nil && !ok {
-		return fmt.Errorf("field endpoint in Source: required")
-	}
-	if _, ok := raw["security_mode"]; raw != nil && !ok {
-		return fmt.Errorf("field security_mode in Source: required")
-	}
-	if _, ok := raw["security_policy"]; raw != nil && !ok {
-		return fmt.Errorf("field security_policy in Source: required")
+	if _, ok := raw["protocol"]; raw != nil && !ok {
+		return fmt.Errorf("field protocol in Source: required")
 	}
 	if _, ok := raw["source_id"]; raw != nil && !ok {
 		return fmt.Errorf("field source_id in Source: required")
-	}
-	if _, ok := raw["tags"]; raw != nil && !ok {
-		return fmt.Errorf("field tags in Source: required")
 	}
 	type Plain Source
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
 	}
-	if matched, _ := regexp.MatchString(`^opc\.tcp://`, string(plain.Endpoint)); !matched {
-		return fmt.Errorf("field %s pattern match: must match %s", "Endpoint", `^opc\.tcp://`)
-	}
-	if v, ok := raw["queue_size"]; !ok || v == nil {
-		plain.QueueSize = 100.0
-	}
-	if 10000 < plain.QueueSize {
-		return fmt.Errorf("field %s: must be <= %v", "queue_size", 10000)
-	}
-	if 1 > plain.QueueSize {
-		return fmt.Errorf("field %s: must be >= %v", "queue_size", 1)
-	}
-	if v, ok := raw["sampling_interval_ms"]; !ok || v == nil {
-		plain.SamplingIntervalMs = 0.0
-	}
-	if 0 > plain.SamplingIntervalMs {
-		return fmt.Errorf("field %s: must be >= %v", "sampling_interval_ms", 0)
-	}
 	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.SourceId)); !matched {
 		return fmt.Errorf("field %s pattern match: must match %s", "SourceId", `^[a-z0-9_]+$`)
-	}
-	if plain.Tags != nil && len(plain.Tags) < 1 {
-		return fmt.Errorf("field %s length: must be >= %d", "tags", 1)
 	}
 	*j = Source(plain)
 	return nil
