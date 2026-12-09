@@ -243,6 +243,34 @@ means encrypted, not authenticated. See
 `docs/decisions/0003-opc-ua-server-certificate-trust.md` before deploying
 anywhere it matters.
 
+**Bumping a model's revision is not an upgrade.** In the `models` table
+`revision` is identity and version at once, and seeding clears only the
+revision it writes. So editing a model and giving it a new revision leaves the
+old row in place, and both would publish to the same topics with independent
+`seq` counters — identical `(topic, time, seq)` triples, one of which the
+historian silently drops, and a retained topic flapping between two models'
+values. The engine now refuses the collision instead: models load in revision
+order, the first to claim a topic keeps it, the rest are refused with an error
+naming both revisions and the topic, and counted in `models_rejected`. It does
+not guess which revision you meant, because a revision string is not ordered by
+age. **To replace a model, remove the old row.**
+
+**A `seq` can repeat across an ungraceful restart.** `seq` is durable only to
+the last checkpoint, so up to ten seconds of its advance can be lost. In the
+normal path this is harmless: what the engine republishes after a restart is
+reconstructed from checkpoint plus replay, so it carries the same content at
+the same `(topic, time, seq)` and the historian's dedup drops it correctly, and
+a later genuine revision takes a fresh, higher `seq`. Worth knowing if you read
+MQTT directly and see a `seq` you have seen before.
+
+**Events are not republished after a restart, and no KPI will show it.** A
+reading the historian had already stored is replayed from `samples` rather than
+taken from the live stream, and a replay rebuilds state without re-announcing:
+the KPI comes out exactly right while the `events/*` message for that reading
+is never published. Do not point a webhook, an alarm, or any counter kept
+outside the engine at `events/*` until this is fixed. See
+`docs/decisions/0004-events-are-not-replayed.md`.
+
 **Both containers run as root** and the broker's dev ACL grants `tester`
 `readwrite #`. Neither is fit for a line; both are deliberate for a dev stack
 and belong to the hardening work, not here.

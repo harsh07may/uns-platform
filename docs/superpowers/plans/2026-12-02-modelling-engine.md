@@ -776,3 +776,58 @@ second KPI contribution), so the tree no longer certifies the loss as intended
 behaviour; the restart drill logs `duplicates_dropped_total` on its success path,
 which is the signal that the loss happened; and the drill's watcher is created
 early enough that a subscription race cannot be mistaken for this defect.
+
+## Also carried out of this plan
+
+### The cycle-time accumulator is unbounded
+
+Found by the whole-branch review. `kpi.rs` pushes a `(DateTime<Utc>, i64)` onto
+`WindowAccum.events` for every positive `CycleTime` delta, with no cap. That
+vector is then cloned and sorted on every `median_cycle_s`, deep-cloned by
+`Router::checkpoints`, and serialized into one JSONB row in
+`engine_checkpoints` every 10 seconds.
+
+A plant producing a part every two seconds on the default 24-hour shift reaches
+about 43,000 entries per KPI per window, and a reopened window keeps growing
+until the 26-hour horizon. The checkpoint row grows monotonically through the
+shift, which makes `SAVE_TIMEOUT = 10s` progressively easier to breach — and a
+save timeout flips `/healthz` to `CheckpointFailing`. So the failure mode is an
+engine that reports itself unhealthy late in a long shift, for a reason an
+operator would struggle to connect to cycle time.
+
+**It must be fixed before any `cycle_time` KPI runs on a high-rate source.**
+Below that, it is latent. The fix is a streaming median — a bounded reservoir,
+a t-digest or a fixed-width histogram — or a documented cap on `events` that
+taints the KPI's quality when it is hit. If the full list has to stay, bound
+it, keep it out of the checkpoint, and sort in place rather than cloning.
+
+Not fixed here because it changes what a median means, which is a decision
+about the KPI's contract rather than a repair.
+
+**Also worth doing with it:** the 5,000 msg/s gate cannot see this, because the
+load model uses `count`, not `cycle_time`. Adding a `cycle_time` KPI to that
+model, or a separate long-window soak, would make the growth something a test
+can see rather than something a plant discovers.
+
+### A seventh way a test here proved unable to fail
+
+Recorded because the first six each got through a review at the time, and this
+one got through three.
+
+**A test can prove a property only in the configuration where the property is
+easy, while being named as though it proved the property in general.**
+
+`two_models_run_side_by_side_without_touching_each_other` gave its two models
+disjoint roots, gateways and sources, then asserted they did not interfere.
+Every assertion was real and a mutation breaking per-model routing would have
+been caught. What it could not catch was the only interference that actually
+happens in operation — two revisions of *one* model, sharing every topic, which
+is the Critical the whole-branch review found. The test's name, not its body,
+is what made the gap invisible: a reviewer scanning the suite reads the name and
+crosses model isolation off the list.
+
+The defence: name a test after the configuration it exercises, not the property
+it suggests, and ask of every isolation test which *sharing* case it avoided.
+The test has been renamed to
+`two_models_with_disjoint_roots_and_sources_stay_disjoint` and the hard case
+added beside it.
