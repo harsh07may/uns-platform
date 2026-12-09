@@ -25,6 +25,7 @@ export const rawFixture = {
       "desired_revision": 7,
       "reported_revision": 7,
       "config_mismatch": false,
+      "mismatch_detail": [],
       "sources": [
         {
           "source_id": "rig_plc",
@@ -80,6 +81,9 @@ export const rawFixture = {
       "desired_revision": 8,
       "reported_revision": 7,
       "config_mismatch": true,
+      "mismatch_detail": [
+        "Running revision 7; revision 8 is waiting."
+      ],
       "sources": [
         {
           "source_id": "scada",

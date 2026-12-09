@@ -62,8 +62,8 @@ with zero KPIs.
 ## Known gaps against the intent
 
 - **The UI is read-only.** `web/` shows the gateways, the tree and the values
-  arriving, but nothing on it writes, and it renders a fixture until the read
-  API (I2) answers. Onboarding a device is still a JSON file. Items E, F.
+  arriving, over the read API in `engine/crates/control/`, but nothing on it
+  writes. Onboarding a device is still a JSON file. Items E, F.
 - **No control API.** Item C — designed, not built. Configuration today is a
   JSON file seeded at boot, plus a hand-published retained MQTT message.
 - **One protocol.** OPC UA only. Modbus is item I and is parked; this is the

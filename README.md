@@ -23,6 +23,7 @@ current order of work.
 | `gateway/` | Go. Reads OPC UA, buffers to disk, publishes to MQTT. |
 | `engine/crates/historian/` | Rust. Subscribes to the tree, writes to TimescaleDB. |
 | `engine/crates/modelling/` | Rust. The modelling engine: raw tags in, the ISA-95 tree of states and events out. It can also compute KPIs over shift windows; no shipped fixture configures any, and `CLAUDE.md` says why. |
+| `engine/crates/control/` | Rust. The read API the console calls. Reads only; its broker ACL grants no write. Has its own README. |
 | `engine/crates/opcua-testserver/` | Rust. A scripted OPC UA server, so a drill reproduces. |
 | `e2e/` | The drills. A separate Go module, behind the `e2e` build tag. |
 | `web/` | React. The console: the screen a person sees the platform in. Read-only, and it says so when the read API is not answering. Has its own README. |
@@ -104,11 +105,20 @@ npm ci --prefix web
 npm run --prefix web dev
 ```
 
-`http://localhost:5173`. It renders with nothing else running: the read API it
-wants on `/v1` does not exist yet (increment I2), so it falls back to a fixture
-built from this repository's own `testdata/models/` and says so in a banner on
-the page. Read-only for now — onboarding a device is still a JSON file and a
-retained MQTT message. `web/README.md` has the rest.
+`http://localhost:5173`. With the stack up it reads the live plant through the
+read API on `:9105`; with nothing else running it falls back to a fixture built
+from this repository's own `testdata/models/` and says so in a banner on the
+page. Still read-only — onboarding a device is a JSON file and a retained MQTT
+message until the control API (I6). `web/README.md` has the rest.
+
+The API it calls is `engine/crates/control/`. Every value it serves carries its
+age, and the historian's lag is served beside them, because these are *newest
+stored* values rather than live ones:
+
+```bash
+curl -sH "Authorization: Bearer local-development-token" \
+  http://localhost:9105/v1/overview | jq '.freshness, .readings[0]'
+```
 
 
 ## Running the tests

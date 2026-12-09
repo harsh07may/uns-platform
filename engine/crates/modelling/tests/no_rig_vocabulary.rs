@@ -101,7 +101,16 @@ fn no_source_file_mentions_the_rig() {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     // engine/crates/modelling -> the repository root.
     let root = here.join("..").join("..").join("..");
-    let roots = [here.join("src"), root.join("gateway")];
+    // Every engine crate that is product code, plus the gateway. The read
+    // API was added after this scan was written and was not covered by it:
+    // a new crate is exactly where the rig's vocabulary leaks in, because
+    // whoever writes it has the demo line in front of them.
+    let roots = [
+        here.join("src"),
+        here.join("..").join("control").join("src"),
+        here.join("..").join("historian").join("src"),
+        root.join("gateway"),
+    ];
 
     let mut files = Vec::new();
     for r in &roots {

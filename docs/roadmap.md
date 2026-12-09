@@ -21,9 +21,12 @@ the KPI engine.
 until the read API answers, but it is a screen that shows the gateways, the
 tree and the values arriving.
 
-**Still not built:** the read API behind it, the control API, a second
-protocol, device discovery. Everything that writes is still a JSON file and a
-hand-published retained message.
+**Built since:** the read API (`engine/crates/control/`), so the console shows
+a real plant rather than a fixture.
+
+**Still not built:** the control API, a second protocol, device discovery.
+Everything that writes is still a JSON file and a hand-published retained
+message.
 
 That asymmetry is the whole of the project's risk. The data plane is the part
 most projects of this kind get wrong and ours is proven; the part a buyer

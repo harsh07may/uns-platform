@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 out=out
 days=3650
-clients=(gw1 gw_lab_1 historian modelling tester)
+clients=(gw1 gw_lab_1 historian modelling control tester)
 
 issue_client() {
     local c=$1

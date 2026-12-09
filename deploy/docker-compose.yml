@@ -195,6 +195,55 @@ services:
   # parallel with the historian, not behind it, so a slow database cannot stall
   # the tree. The seeded models are mounted and seeded at every boot; seeding
   # replaces a revision, so repeating it is safe.
+  # The read API: what the console shows. Reads only -- its broker ACL grants
+  # it no write at all, and it opens no write path to Postgres.
+  control:
+    build:
+      context: ..
+      dockerfile: deploy/control.Dockerfile
+    restart: unless-stopped
+    command:
+      - "--mqtt-host"
+      - "mosquitto"
+      - "--mqtt-port"
+      - "8883"
+      - "--ca"
+      - "/certs/ca.crt"
+      - "--cert"
+      - "/certs/control.crt"
+      - "--key"
+      - "/certs/control.key"
+      - "--listen"
+      - "0.0.0.0:9105"
+    environment:
+      DATABASE_URL: postgres://uns:uns@timescale:5432/uns
+      # Local stack only. A real deployment supplies this from a secret store;
+      # the service refuses to start without one, rather than serving openly.
+      CONTROL_API_TOKEN: ${CONTROL_API_TOKEN:-local-development-token}
+      SITE: plant-1
+    ports:
+      - "9105:9105"
+    volumes:
+      - ./certs/out:/certs:ro
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      timescale:
+        condition: service_healthy
+    healthcheck:
+      # Unauthenticated on purpose, and it says only that the process is up:
+      # whether the broker and the database are answering is visible in the
+      # response itself, which is where an operator should read it.
+      test:
+        - CMD-SHELL
+        - |
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/9105 &&
+          printf "GET /healthz HTTP/1.0\r\n\r\n" >&3 &&
+          head -1 <&3 | grep -q " 200 "'
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   modelling:
     build:
       context: ..

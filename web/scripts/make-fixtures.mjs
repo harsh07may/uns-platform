@@ -122,6 +122,10 @@ const gateways = [...byGateway.entries()].map(([gateway_id, sources], i) => {
     desired_revision: desired,
     reported_revision: reported,
     config_mismatch: desired !== reported,
+    // Worded exactly as control::overview::mismatch_detail words it, so the
+    // fixture and the real API produce the same sentence for the same state.
+    mismatch_detail:
+      desired !== reported ? [`Running revision ${reported}; revision ${desired} is waiting.`] : [],
     sources: sources.map(({ gateway_id: _g, ...rest }) => rest),
   };
 });

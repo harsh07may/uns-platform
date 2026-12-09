@@ -1,0 +1,260 @@
+//! The routes.
+//!
+//! Thin on purpose: each handler gathers, calls a pure function in `overview`
+//! or `store`, and serialises. The decisions are in those modules, where they
+//! can be tested without a socket.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::extract::{Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use chrono::{DateTime, Duration, Utc};
+use serde::Deserialize;
+use serde_json::json;
+use tokio::sync::RwLock;
+use tokio_postgres::Client;
+
+use crate::auth::bearer_ok;
+use crate::cache::Cache;
+use crate::overview::{assemble, Inputs};
+use crate::store;
+
+pub struct AppState {
+    pub db: Arc<Client>,
+    pub cache: Arc<RwLock<Cache>>,
+    pub token: String,
+    pub site: String,
+    pub horizon: Duration,
+}
+
+pub fn router(state: Arc<AppState>) -> Router {
+    Router::new()
+        // Unauthenticated on purpose: a liveness probe runs before anything
+        // has a token, and it reveals only that the process is up.
+        .route("/healthz", get(healthz))
+        .route("/v1/overview", get(overview))
+        .route("/v1/history", get(history))
+        .with_state(state)
+}
+
+async fn healthz() -> impl IntoResponse {
+    (StatusCode::OK, "ok")
+}
+
+fn unauthorised() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        [(header::WWW_AUTHENTICATE, "Bearer")],
+        Json(json!({"error": "a bearer token is required"})),
+    )
+        .into_response()
+}
+
+fn db_error(e: tokio_postgres::Error) -> Response {
+    // The message can name tables, columns and the connection. It goes to the
+    // log, where an operator can read it; the caller gets that something
+    // failed, because an error page is not a place to publish schema.
+    tracing::error!(error = %e, "query failed");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({"error": "the database did not answer"})),
+    )
+        .into_response()
+}
+
+async fn overview(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if !bearer_ok(
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok()),
+        &s.token,
+    ) {
+        return unauthorised();
+    }
+
+    let models = match store::models(&s.db).await {
+        Ok(v) => v,
+        Err(e) => return db_error(e),
+    };
+    let attributes = match store::attributes(&s.db).await {
+        Ok(v) => v,
+        Err(e) => return db_error(e),
+    };
+    let values = match store::newest_values(&s.db).await {
+        Ok(v) => v,
+        Err(e) => return db_error(e),
+    };
+    let stored_health = match store::stored_health(&s.db).await {
+        Ok(v) => v,
+        Err(e) => return db_error(e),
+    };
+
+    let cache = s.cache.read().await.clone();
+    let body = assemble(Inputs {
+        site: s.site.clone(),
+        cache: &cache,
+        models: &models,
+        attributes: &attributes,
+        values: &values,
+        stored_health: &stored_health,
+        now: Utc::now(),
+        horizon: s.horizon,
+    });
+
+    // No caching anywhere in front of this. The whole value of the response is
+    // that it is current, and a proxy holding it for even a few seconds would
+    // make the ages it carries wrong.
+    ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HistoryQuery {
+    pub topic: String,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub limit: Option<i64>,
+}
+
+/// The most rows one history request may return.
+///
+/// A tag changing ten times a second over a day is nearly a million rows;
+/// serving that would spend the service's memory on a chart nobody can read.
+pub const MAX_POINTS: i64 = 5_000;
+
+/// How far back a history request reaches when it does not say.
+pub const DEFAULT_WINDOW: Duration = Duration::hours(1);
+
+/// Resolves the window and row limit, clamping both.
+///
+/// Returned separately from the handler so the clamping is testable: an
+/// unclamped `limit` is a denial of service spelled `?limit=100000000`.
+pub fn resolve_window(
+    q: &HistoryQuery,
+    now: DateTime<Utc>,
+) -> Result<(DateTime<Utc>, DateTime<Utc>, i64), String> {
+    let parse = |s: &str| {
+        DateTime::parse_from_rfc3339(s)
+            .map(|d| d.with_timezone(&Utc))
+            .map_err(|_| format!("{s:?} is not an RFC 3339 date-time"))
+    };
+
+    let to = match &q.to {
+        Some(s) => parse(s)?,
+        None => now,
+    };
+    let from = match &q.from {
+        Some(s) => parse(s)?,
+        None => to - DEFAULT_WINDOW,
+    };
+    if from > to {
+        return Err("from is after to".into());
+    }
+
+    let limit = q.limit.unwrap_or(MAX_POINTS).clamp(1, MAX_POINTS);
+    Ok((from, to, limit))
+}
+
+async fn history(
+    State(s): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HistoryQuery>,
+) -> Response {
+    if !bearer_ok(
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok()),
+        &s.token,
+    ) {
+        return unauthorised();
+    }
+
+    let (from, to, limit) = match resolve_window(&q, Utc::now()) {
+        Ok(v) => v,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response();
+        }
+    };
+
+    match store::history(&s.db, &q.topic, from, to, limit).await {
+        Ok(points) => (
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(json!({
+                "topic": q.topic,
+                "from": from.to_rfc3339(),
+                "to": to.to_rfc3339(),
+                "truncated": points.len() as i64 == limit,
+                "points": points,
+            })),
+        )
+            .into_response(),
+        Err(e) => db_error(e),
+    }
+}
+
+/// Unused outside tests, but kept beside the handlers it describes: the
+/// mapping from a service name to the key `stored_health` returns.
+pub fn health_services(stored: &BTreeMap<String, DateTime<Utc>>) -> Vec<String> {
+    stored.keys().cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn q(limit: Option<i64>, from: Option<&str>, to: Option<&str>) -> HistoryQuery {
+        HistoryQuery {
+            topic: "demo/lab/assembly/line1/state/mode".into(),
+            from: from.map(str::to_string),
+            to: to.map(str::to_string),
+            limit,
+        }
+    }
+
+    /// `?limit=100000000` is a request to build a hundred-million-row response
+    /// in memory. The clamp is the only thing between that and the process.
+    #[test]
+    fn the_row_limit_is_clamped_at_both_ends() {
+        let now = Utc::now();
+        for asked in [MAX_POINTS + 1, 100_000_000, i64::MAX] {
+            let (_, _, limit) = resolve_window(&q(Some(asked), None, None), now).unwrap();
+            assert_eq!(
+                limit, MAX_POINTS,
+                "a request for {asked} rows was not clamped"
+            );
+        }
+        for asked in [0, -1, i64::MIN] {
+            let (_, _, limit) = resolve_window(&q(Some(asked), None, None), now).unwrap();
+            assert_eq!(limit, 1, "a request for {asked} rows did not clamp to 1");
+        }
+        let (_, _, limit) = resolve_window(&q(Some(10), None, None), now).unwrap();
+        assert_eq!(limit, 10, "a reasonable limit was not honoured");
+    }
+
+    #[test]
+    fn an_absent_window_is_the_last_hour_ending_now() {
+        let now = Utc::now();
+        let (from, to, _) = resolve_window(&q(None, None, None), now).unwrap();
+        assert_eq!(to, now);
+        assert_eq!(to - from, DEFAULT_WINDOW);
+    }
+
+    #[test]
+    fn a_backwards_or_unparseable_window_is_refused() {
+        let now = Utc::now();
+        assert!(resolve_window(
+            &q(
+                None,
+                Some("2026-12-09T10:00:00Z"),
+                Some("2026-12-09T09:00:00Z")
+            ),
+            now
+        )
+        .is_err());
+        assert!(resolve_window(&q(None, Some("yesterday"), None), now).is_err());
+        assert!(resolve_window(&q(None, None, Some("")), now).is_err());
+    }
+}

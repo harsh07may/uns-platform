@@ -1,0 +1,26 @@
+//! The read API: everything the console shows, and nothing that writes.
+//!
+//! Three sources, because no one of them has it all:
+//!
+//! - **Retained MQTT** for gateway configuration and health. Postgres holds
+//!   neither: the historian ignores `config/` entirely and keeps only the
+//!   status word from a health message. See `cache`.
+//! - **Postgres** for the model -- the tree, units, lineage -- and for the
+//!   newest stored value of every path in it.
+//! - **This service's clock**, for the one thing neither of the above can
+//!   supply: how old all of it is.
+//!
+//! The honesty rule, which is why the third source is listed as a source:
+//! values here are *newest stored*, not *now*. Every reading carries its age
+//! and the historian's lag is served beside them, so a console cannot show a
+//! number without showing how much to trust it.
+
+pub mod api;
+pub mod auth;
+pub mod cache;
+pub mod http;
+pub mod overview;
+pub mod store;
+
+/// The service name, used as the MQTT client id and in its meta topics.
+pub const SERVICE: &str = "control";

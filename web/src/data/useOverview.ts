@@ -1,20 +1,12 @@
 import { useEffect, useState } from "react";
-import type { GatewaySummary, Overview, Reading } from "../types/api";
+import type { GatewaySummary, ModelSummary, Overview, Reading } from "../types/api";
 import { rawFixture } from "./fixture.generated";
 
 export type Origin = "api" | "fixture";
 
-export interface ModelSummary {
-  revision: string;
-  root: string;
-  attribute_count: number;
-  rule_count: number;
-  events: string[];
-}
+export type { ModelSummary };
 
 export interface Snapshot extends Overview {
-  readings: Reading[];
-  models: ModelSummary[];
   origin: Origin;
 }
 
@@ -38,6 +30,7 @@ function materialise(): Snapshot {
       desired_revision: number;
       reported_revision: number;
       config_mismatch: boolean;
+      mismatch_detail: string[];
       sources: { source_id: string; protocol: string; address: string; connected: boolean;
         up_ms: number; tag_count: number; config: unknown }[];
     }[];
@@ -65,6 +58,7 @@ function materialise(): Snapshot {
     desired_revision: g.desired_revision,
     reported_revision: g.reported_revision,
     config_mismatch: g.config_mismatch,
+    mismatch_detail: g.mismatch_detail,
     sources: g.sources.map((s) => ({
       source_id: s.source_id,
       protocol: s.protocol as GatewaySummary["sources"][number]["protocol"],
@@ -86,6 +80,7 @@ function materialise(): Snapshot {
       unit: r.unit,
       quality: r.quality,
       ts: iso(r.age_ms),
+      age_s: r.age_ms / 1000,
       source: r.source,
       model: r.model,
       seq: r.seq,

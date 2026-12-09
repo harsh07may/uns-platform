@@ -40,17 +40,19 @@ export default function App() {
         </p>
       ) : null}
 
-      {mismatched.length > 0 ? (
-        <p className="notice">
+      {mismatched.map((g) => (
+        <p className="notice" key={g.gateway_id}>
           <span className="notice__bar" aria-hidden="true" />
           <span>
-            <b>{mismatched.map((g) => g.gateway_id).join(", ")}</b>{" "}
-            {mismatched.length === 1 ? "is" : "are"} still running an older configuration. The
-            gateway keeps collecting on the revision it last applied; it adopts the new one when it
-            can reach every source in it.
+            {/* The API says why, per gateway. A single hardcoded sentence here
+                used to claim every mismatch was an unadopted revision, which
+                is wrong for the case that matters most: a gateway reporting
+                the right revision while not collecting a source in it. */}
+            <b>{g.gateway_id}</b> does not match its configuration.{" "}
+            {g.mismatch_detail.join(" ")} The gateway keeps collecting on what it last applied.
           </span>
         </p>
-      ) : null}
+      ))}
 
       <div className="shell">
         <Namespace nodes={tree} selected={selected} onSelect={setSelected} />

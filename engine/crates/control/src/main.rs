@@ -1,0 +1,170 @@
+//! The read API binary.
+//!
+//! Two long-lived things: a Postgres connection, queried per request, and an
+//! MQTT subscription that keeps the retained configuration and health in
+//! memory. Retained messages arrive on subscribe, so the second needs no
+//! polling -- it sits in the event loop and folds in what the broker sends.
+
+use std::sync::Arc;
+use std::time::Duration as StdDuration;
+
+use anyhow::{Context, Result};
+use chrono::Duration;
+use clap::Parser;
+use control::cache::{Cache, FILTERS};
+use control::http::{router, AppState};
+use control::overview::DEFAULT_STALENESS_HORIZON;
+use control::SERVICE;
+use rumqttc::v5::mqttbytes::v5::{ConnectProperties, Packet};
+use rumqttc::v5::mqttbytes::QoS;
+use rumqttc::v5::{AsyncClient, Event, MqttOptions};
+use rumqttc::Transport;
+use tokio::sync::RwLock;
+use tokio_postgres::NoTls;
+
+#[derive(Parser, Debug)]
+#[command(about = "Serves what the console shows. Reads only.")]
+struct Args {
+    #[arg(long, default_value = "localhost")]
+    mqtt_host: String,
+    #[arg(long, default_value_t = 8883)]
+    mqtt_port: u16,
+
+    /// TLS material. The certificate's common name is the MQTT username the
+    /// broker's ACL is applied to.
+    #[arg(long)]
+    ca: String,
+    #[arg(long)]
+    cert: String,
+    #[arg(long)]
+    key: String,
+
+    #[arg(long, env = "DATABASE_URL")]
+    database_url: String,
+
+    /// The bearer token every /v1 request must carry.
+    ///
+    /// Required, and taken from the environment rather than a flag so it does
+    /// not sit in the process list for anyone with `ps`. Starting without one
+    /// refuses every request rather than serving the plant openly.
+    #[arg(long, env = "CONTROL_API_TOKEN")]
+    token: String,
+
+    /// Shown as the heading. One site per service for now.
+    #[arg(long, env = "SITE", default_value = "plant-1")]
+    site: String,
+
+    #[arg(long, default_value = "0.0.0.0:9105")]
+    listen: String,
+
+    /// How many seconds a retained health message is believed. Past this a
+    /// gateway is reported as having no health rather than as online.
+    #[arg(long, default_value_t = DEFAULT_STALENESS_HORIZON.num_seconds())]
+    staleness_horizon_s: i64,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .json()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+
+    let args = Args::parse();
+    if args.token.trim().is_empty() {
+        anyhow::bail!(
+            "CONTROL_API_TOKEN is empty. The read API serves a plant's \
+             configuration and data; starting it without a token would put \
+             that on the network for anyone who finds the port."
+        );
+    }
+
+    let db = connect_database(&args.database_url).await?;
+    let cache = Arc::new(RwLock::new(Cache::default()));
+
+    let (mqtt, mut eventloop) = connect_broker(&args)?;
+    let mqtt_cache = Arc::clone(&cache);
+    tokio::spawn(async move {
+        loop {
+            match eventloop.poll().await {
+                Ok(Event::Incoming(Packet::ConnAck(_))) => {
+                    // Subscribe on every connection, not only the first. A
+                    // broker that lost our session accepts the connection and
+                    // then delivers nothing -- the failure the historian's
+                    // `should_subscribe` exists for, and the same one here
+                    // would leave the console showing a configuration frozen
+                    // at whenever the connection dropped.
+                    for f in FILTERS {
+                        if let Err(e) = mqtt.subscribe(f, QoS::AtLeastOnce).await {
+                            tracing::error!(filter = f, error = %e, "subscribe failed");
+                        }
+                    }
+                    tracing::info!("subscribed to retained configuration and health");
+                }
+                Ok(Event::Incoming(Packet::Publish(p))) => {
+                    let topic = String::from_utf8_lossy(&p.topic).to_string();
+                    if mqtt_cache.write().await.apply(&topic, &p.payload) {
+                        tracing::debug!(topic = %topic, "retained state updated");
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::warn!(error = %e, "broker connection lost; retrying");
+                    tokio::time::sleep(StdDuration::from_secs(2)).await;
+                }
+            }
+        }
+    });
+
+    let state = Arc::new(AppState {
+        db: Arc::new(db),
+        cache,
+        token: args.token,
+        site: args.site,
+        horizon: Duration::seconds(args.staleness_horizon_s),
+    });
+
+    let listener = tokio::net::TcpListener::bind(&args.listen)
+        .await
+        .with_context(|| format!("binding {}", args.listen))?;
+    tracing::info!(listen = %args.listen, "read API up");
+    axum::serve(listener, router(state)).await?;
+    Ok(())
+}
+
+async fn connect_database(url: &str) -> Result<tokio_postgres::Client> {
+    let (client, connection) = tokio_postgres::connect(url, NoTls)
+        .await
+        .context("connecting to the database")?;
+    tokio::spawn(async move {
+        if let Err(e) = connection.await {
+            tracing::error!(error = %e, "database connection closed");
+        }
+    });
+    Ok(client)
+}
+
+fn connect_broker(args: &Args) -> Result<(AsyncClient, rumqttc::v5::EventLoop)> {
+    let ca = std::fs::read(&args.ca).with_context(|| format!("reading {}", args.ca))?;
+    let cert = std::fs::read(&args.cert).with_context(|| format!("reading {}", args.cert))?;
+    let key = std::fs::read(&args.key).with_context(|| format!("reading {}", args.key))?;
+
+    let mut options = MqttOptions::new(SERVICE, &args.mqtt_host, args.mqtt_port);
+    // Clean start: this service holds no history and wants none. Everything it
+    // needs is retained, so it arrives again on every subscribe, and a
+    // persistent session would only have the broker queue traffic for a
+    // read API that was not running.
+    options.set_clean_start(true);
+    let mut props = ConnectProperties::new();
+    props.session_expiry_interval = Some(0);
+    options.set_connect_properties(props);
+    // A thousand-tag desired configuration is about 22 KiB; rumqttc defaults
+    // to 10 KiB, which wedged the historian on exactly this kind of message.
+    options.set_max_packet_size(Some(16 * 1024 * 1024));
+    options.set_keep_alive(StdDuration::from_secs(20));
+    options.set_transport(Transport::tls(ca, Some((cert, key)), None));
+
+    Ok(AsyncClient::new(options, 64))
+}

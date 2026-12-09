@@ -193,10 +193,21 @@ special-case anyway — the same branch, moved somewhere it reads worse.
 | What the UI shows | Where it comes from |
 | --- | --- |
 | Gateways, and the sources and tags each collects | Retained `config/+/desired` and `config/+/reported` over MQTT |
-| Gateway online / offline, per-source connectivity | Postgres, `topics.kind = 'meta'` |
+| Gateway online / offline, per-source connectivity | Retained `_meta/<gw>/health` over MQTT — **corrected, see below** |
 | The tree: paths, current values, units, quality | Postgres, `topics.kind = 'uns'`, newest row per topic |
 | History behind any value | Postgres |
 | Historian lag | Postgres, age of the newest `_meta/<gw>/health` row when stored |
+
+**Correction, made while building I2.** The row above originally read
+"Postgres, `topics.kind = 'meta'`". That is wrong, and it was wrong when
+written. `historian::decode::decode_health` stores only the `status` string
+and discards `sources`, `clock_skew_ms` and `config_revision` — so the stored
+row cannot say which of a gateway's sources is down, which is precisely what
+the console shows. Health is read from the retained `_meta/<gw>/health`
+message instead: it carries the whole document, arrives on subscribe with no
+polling, and is current rather than newest-stored. The stored rows are still
+used for one thing, the thing that needs them by definition — measuring how
+far behind the historian is.
 
 So: one axum service with an MQTT subscription (retained config only, which
 arrives on subscribe and needs no polling) and a Postgres pool.
@@ -261,9 +272,12 @@ regression test for the whole constraint.
 **Acceptance:** all 24 existing drills pass unchanged, with the OPC UA source
 expressed in the new shape.
 
-### I2 — Read API
+### I2 — Read API — **built**
 
-Endpoints over the inputs table above. Bearer token. No writes.
+`engine/crates/control/`. `GET /v1/overview` and `GET /v1/history`, bearer
+token, no writes — the broker ACL grants the service no write at all, so it
+could not publish a configuration change if it were asked to. The write grant
+arrives with I6, with the audit that justifies it.
 
 **Must fail when broken:** a tree value served without its age; a gateway
 reported online whose health row is older than the staleness horizon; a source

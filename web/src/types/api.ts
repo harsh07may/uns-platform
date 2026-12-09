@@ -9,13 +9,6 @@ import type { Health } from "./health";
 import type { Source } from "./gateway-config";
 import type { UnsEnvelope } from "./uns-envelope";
 
-/** Everything the API serves carries the age of what it is serving. */
-export interface Aged<T> {
-  value: T;
-  /** Seconds between the reading's event time and the moment it was stored. */
-  age_s: number;
-}
-
 export type Protocol = "opcua" | "modbus_tcp" | "mqtt";
 
 export interface GatewaySummary {
@@ -28,6 +21,13 @@ export interface GatewaySummary {
   reported_revision: number | null;
   /** desired and reported disagree: the gateway has not adopted the config. */
   config_mismatch: boolean;
+  /**
+   * Why they disagree, in sentences to show. Empty when they agree.
+   *
+   * More than a revision comparison: a gateway can report the revision it was
+   * given and still not be collecting a source in it.
+   */
+  mismatch_detail: string[];
   sources: SourceSummary[];
 }
 
@@ -66,6 +66,14 @@ export interface Reading {
   quality: Quality;
   /** Event time, as the envelope carried it. */
   ts: string;
+  /**
+   * Seconds between that event time and the moment the API answered.
+   *
+   * Served, not computed here. Subtracting `ts` from the browser's clock
+   * would make a laptop a minute out show every tag a minute stale — the age
+   * is a fact about the data, and only the API knows it.
+   */
+  age_s: number;
   /** The raw topic this was derived from. Lineage. */
   source: string;
   model: string;
@@ -74,14 +82,28 @@ export interface Reading {
 
 /** What the UI needs to be honest about how current the page is. */
 export interface Freshness {
-  /** Age of the newest health row when stored, in seconds. */
+  /**
+   * Age of the newest stored health row, in seconds. Negative when nothing is
+   * stored at all — which is not the same as being caught up.
+   */
   historian_lag_s: number;
   /** When the API answered. */
   served_at: string;
 }
 
+export interface ModelSummary {
+  revision: string;
+  root: string;
+  attribute_count: number;
+  rule_count: number;
+  events: string[];
+}
+
 export interface Overview {
   site: string;
   gateways: GatewaySummary[];
+  /** One per model attribute that has a stored value. */
+  readings: Reading[];
+  models: ModelSummary[];
   freshness: Freshness;
 }

@@ -1,0 +1,78 @@
+{
+  "site": "plant-1",
+  "gateways": [
+    {
+      "gateway_id": "gw_lab_1",
+      "health": {
+        "clock_skew_ms": 12,
+        "config_revision": 6,
+        "sources": {
+          "rig_plc": {
+            "connected": true,
+            "since": "2026-12-09T08:00:00Z"
+          }
+        },
+        "status": "online",
+        "ts": "2026-12-09T11:59:58+00:00",
+        "version": "0.9.3"
+      },
+      "desired_revision": 7,
+      "reported_revision": 6,
+      "config_mismatch": true,
+      "mismatch_detail": [
+        "Running revision 6; revision 7 is waiting."
+      ],
+      "sources": [
+        {
+          "source_id": "rig_plc",
+          "protocol": "opcua",
+          "address": "opc.tcp://rig:4840",
+          "connected": true,
+          "since": "2026-12-09T08:00:00Z",
+          "tag_count": 1,
+          "config": {
+            "protocol": "opcua",
+            "settings": {
+              "endpoint": "opc.tcp://rig:4840"
+            },
+            "source_id": "rig_plc",
+            "tags": [
+              {
+                "node_id": "ns=2;s=Conveyor.Speed"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "readings": [
+    {
+      "path": "demo/lab/assembly/line1/conveyor/state/speed",
+      "value": 4957.5,
+      "unit": "mm/s",
+      "quality": "good",
+      "ts": "2026-12-09T11:59:57.800+00:00",
+      "age_s": 2.2,
+      "source": "raw/gw_lab_1/rig_plc/ns=2;s=Conveyor.Speed",
+      "model": "rig-2026-12-02",
+      "seq": 41
+    }
+  ],
+  "models": [
+    {
+      "revision": "rig-2026-12-02",
+      "root": "demo/lab/assembly/line1",
+      "attribute_count": 1,
+      "rule_count": 9,
+      "events": [
+        "cycle_completed",
+        "part_rejected"
+      ]
+    }
+  ],
+  "freshness": {
+    "historian_lag_s": 0.42,
+    "served_at": "2026-12-09T12:00:00+00:00"
+  }
+}

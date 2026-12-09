@@ -2,10 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import type { Reading } from "../types/api";
 import { Lamp } from "./Lamp";
 
-function age(iso: string): number {
-  return (Date.now() - new Date(iso).getTime()) / 1000;
-}
-
 function show(value: Reading["value"]): string {
   if (value === null) return "no value";
   if (typeof value === "boolean") return value ? "true" : "false";
@@ -72,7 +68,11 @@ export function Schedule({ readings, root }: { readings: Reading[]; root: string
       <tbody>
         {readings.map((r) => {
           const relative = r.path.startsWith(`${root}/`) ? r.path.slice(root.length + 1) : r.path;
-          const seconds = age(r.ts);
+          // The API measured this. Subtracting the reading's timestamp from
+          // this browser's clock would make a laptop a minute out show every
+          // tag a minute stale, on a page whose whole job is saying how
+          // current the data is.
+          const seconds = r.age_s;
           const asset = relative.split("/state/")[0];
           const name = relative.split("/state/")[1] ?? relative;
           return (

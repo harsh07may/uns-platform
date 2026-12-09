@@ -43,3 +43,14 @@ topic write _meta/modelling/#
 # Test and drill identity. Publishes desired configuration and reads anything.
 user tester
 topic readwrite #
+
+# The read API. Read-only everywhere, and not even that widely: it needs the
+# retained gateway configuration and every service's health, and nothing else.
+# It is granted no write at all -- not even its own health -- because this
+# increment serves reads only, and a service with no write grant cannot
+# publish a configuration change even if it were asked to. The write grant
+# arrives with the control API (I6), together with the audit that justifies it.
+user control
+topic read config/+/desired
+topic read config/+/reported
+topic read _meta/+/health
