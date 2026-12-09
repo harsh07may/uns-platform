@@ -2645,14 +2645,8 @@ async fn two_revisions_of_one_model_do_not_both_publish_to_its_topics() {
     }
 
     let metrics = Arc::new(Metrics::new());
-    let booted = modelling::service::boot(
-        &client,
-        &paths,
-        Config::default(),
-        metrics.clone(),
-        64,
-    )
-    .await;
+    let booted =
+        modelling::service::boot(&client, &paths, Config::default(), metrics.clone(), 64).await;
     for revision in [&first, &second] {
         let _ = client
             .execute("DELETE FROM models WHERE revision = $1", &[&revision])
@@ -2691,7 +2685,8 @@ async fn two_revisions_of_one_model_do_not_both_publish_to_its_topics() {
         "one topic, published once"
     );
     assert_eq!(
-        body(&out[0])["model"], first,
+        body(&out[0])["model"],
+        first,
         "the surviving revision is the one that publishes"
     );
 }

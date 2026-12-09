@@ -753,7 +753,10 @@ impl Router {
     /// how many there are; this says which, which is what a caller needs to
     /// tell "the model I expected is running" from "something is running".
     pub fn revisions(&self) -> Vec<&str> {
-        self.models.iter().map(|m| m.model.revision.as_str()).collect()
+        self.models
+            .iter()
+            .map(|m| m.model.revision.as_str())
+            .collect()
     }
 
     pub fn metrics(&self) -> &Metrics {

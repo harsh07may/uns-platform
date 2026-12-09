@@ -755,7 +755,11 @@ fn a_kpi_fed_by_events_accepts_events_in_those_positions() {
                 ideal_cycle_time_s: Some(10.0),
             }],
         );
-        assert_eq!(validate(&m), Ok(()), "{kind:?} with events must be accepted");
+        assert_eq!(
+            validate(&m),
+            Ok(()),
+            "{kind:?} with events must be accepted"
+        );
     }
 }
 
