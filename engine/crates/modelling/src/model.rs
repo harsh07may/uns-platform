@@ -692,6 +692,51 @@ fn check_kpi_inputs(k: &Kpi, problems: &mut Vec<String>) {
             ));
         }
     }
+
+    // These kinds are fed by emissions and nothing else: `kpi::fold` skips a
+    // non-event input and `kpi::fold_attr` returns at once for these kinds, so
+    // an attribute here accumulates nothing and `finish` publishes a confident
+    // zero for as long as the engine runs. Arity alone was satisfied, so
+    // nothing refused it. "A KPI that quietly reads zero is worse than no KPI"
+    // is this module's own rule; it needs validation to hold it up.
+    //
+    // Oee is the same defect one input along: only input 0 was checked, so an
+    // attribute in position 1 or 2 left `made` at zero, which `finish` cannot
+    // tell from a true zero -- it publishes 0.0 rather than None.
+    let event_only: &[usize] = match k.kind {
+        KpiKind::Count | KpiKind::Rate => &[0],
+        KpiKind::Ratio => &[0, 1],
+        KpiKind::Oee => &[1, 2],
+        KpiKind::TimeInState | KpiKind::CycleTime => &[],
+    };
+    for &at in event_only {
+        if let KpiInput::Attr { attr, .. } = &k.inputs[at] {
+            problems.push(format!(
+                "kpi {id}: input {at} of a {} kpi must be an event, not attribute {} — \
+                 an attribute there accumulates nothing and the kpi publishes zero for ever",
+                k.kind.as_str(),
+                attr.0
+            ));
+        }
+    }
+}
+
+/// Every UNS topic this model publishes: one per attribute (its retained state
+/// topic), one per distinct event name its rules emit, and one per KPI.
+///
+/// Used to refuse two models that would publish to the same topic. It is
+/// derived the same way the publisher derives its topics — an attribute's
+/// `path`, `<root>/events/<event>`, a KPI's `path` — so the two cannot drift
+/// apart without this function being wrong in the same direction.
+pub fn published_paths(model: &Model) -> Vec<String> {
+    let root = model.root.trim_end_matches('/');
+    let mut paths: Vec<String> = model.attributes.iter().map(|a| a.path.clone()).collect();
+    let mut events: Vec<&str> = model.rules.iter().map(|r| r.event.as_str()).collect();
+    events.sort_unstable();
+    events.dedup();
+    paths.extend(events.into_iter().map(|e| format!("{root}/events/{e}")));
+    paths.extend(model.kpis.iter().map(|k| k.path.clone()));
+    paths
 }
 
 fn check_subtree_path(

@@ -749,6 +749,13 @@ impl Router {
         self.models.len()
     }
 
+    /// The revisions this router is running, in load order. `model_count` says
+    /// how many there are; this says which, which is what a caller needs to
+    /// tell "the model I expected is running" from "something is running".
+    pub fn revisions(&self) -> Vec<&str> {
+        self.models.iter().map(|m| m.model.revision.as_str()).collect()
+    }
+
     pub fn metrics(&self) -> &Metrics {
         &self.metrics
     }

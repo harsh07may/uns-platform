@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use modelling::model::{
     validate, AttrId, AttrKind, Attribute, Kpi, KpiId, KpiInput, KpiKind, Model, Rule, RuleId,
-    RuleKind, ShiftCalendar, Transform,
+    RuleKind, ShiftCalendar, Transform, Value,
 };
 use modelling::schema::{ensure_schema, load_models, seed_from_json};
 use tokio_postgres::{Client, NoTls};
@@ -640,4 +640,171 @@ fn write_seed(m: &Model) -> PathBuf {
     )
     .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
     path
+}
+
+/// A `count`, `rate` or `ratio` KPI is fed by emissions and nothing else, and
+/// an `oee`'s produced and rejected inputs likewise. `kpi::fold` skips a
+/// non-event input and `kpi::fold_attr` returns at once for these kinds, so an
+/// attribute in one of those positions accumulates nothing and `finish`
+/// publishes a confident zero for as long as the engine runs. Arity alone was
+/// satisfied, so validation let it through — and in a config-driven engine a
+/// misconfiguration is the likeliest way it goes wrong in the field.
+///
+/// `oee` was the worse case: only input 0 was checked, so an attribute at 1 or
+/// 2 left `made` at zero, which `finish` cannot tell from a true zero. It
+/// published 0.0 rather than None: a plant reading 0% OEE with every machine
+/// running.
+#[test]
+fn a_kpi_fed_by_events_rejects_an_attribute_in_an_event_position() {
+    // (kind, how many inputs, which positions must be events)
+    let cases: [(KpiKind, usize, &[usize]); 4] = [
+        (KpiKind::Count, 1, &[0]),
+        (KpiKind::Rate, 1, &[0]),
+        (KpiKind::Ratio, 2, &[0, 1]),
+        (KpiKind::Oee, 3, &[1, 2]),
+    ];
+
+    for (kind, arity, event_positions) in cases {
+        for &at in event_positions {
+            // Every input an event except the one under test, which names an
+            // attribute. Input 0 of an oee is an attribute state by design, so
+            // it keeps its `equals`.
+            let inputs = (0..arity)
+                .map(|i| {
+                    // The input under test, and an oee's input 0, which is an
+                    // attribute state by design and keeps its `equals`.
+                    if i == at || (i == 0 && kind == KpiKind::Oee) {
+                        KpiInput::Attr {
+                            attr: AttrId(1),
+                            equals: Some(Value::Bool(true)),
+                        }
+                    } else {
+                        KpiInput::Event("e".to_string())
+                    }
+                })
+                .collect();
+
+            let m = model(
+                vec![attr(1, "pump", "running")],
+                vec![Rule {
+                    id: RuleId(7),
+                    attr: AttrId(1),
+                    kind: RuleKind::RisingEdge,
+                    event: "e".to_string(),
+                }],
+                vec![Kpi {
+                    id: KpiId(1),
+                    path: format!("{ROOT}/pump/kpi/k"),
+                    kind,
+                    inputs,
+                    unit: None,
+                    ideal_cycle_time_s: Some(10.0),
+                }],
+            );
+
+            let found = problems(&m);
+            assert!(
+                mentions(&found, "must be an event"),
+                "{kind:?} input {at}: an attribute there publishes zero for ever, \
+                 and validate accepted it: {found:?}"
+            );
+        }
+    }
+}
+
+/// The same kinds still accept the events they are meant to be fed by: the
+/// check above must not reject a correct model. Without this, making
+/// `check_kpi_inputs` reject every input of those kinds would pass.
+#[test]
+fn a_kpi_fed_by_events_accepts_events_in_those_positions() {
+    let cases: [(KpiKind, Vec<KpiInput>); 4] = [
+        (KpiKind::Count, vec![KpiInput::Event("e".into())]),
+        (KpiKind::Rate, vec![KpiInput::Event("e".into())]),
+        (
+            KpiKind::Ratio,
+            vec![KpiInput::Event("e".into()), KpiInput::Event("e".into())],
+        ),
+        (
+            KpiKind::Oee,
+            vec![
+                KpiInput::Attr {
+                    attr: AttrId(1),
+                    equals: Some(Value::Bool(true)),
+                },
+                KpiInput::Event("e".into()),
+                KpiInput::Event("e".into()),
+            ],
+        ),
+    ];
+
+    for (kind, inputs) in cases {
+        let m = model(
+            vec![attr(1, "pump", "running")],
+            vec![Rule {
+                id: RuleId(7),
+                attr: AttrId(1),
+                kind: RuleKind::RisingEdge,
+                event: "e".to_string(),
+            }],
+            vec![Kpi {
+                id: KpiId(1),
+                path: format!("{ROOT}/pump/kpi/k"),
+                kind,
+                inputs,
+                unit: None,
+                ideal_cycle_time_s: Some(10.0),
+            }],
+        );
+        assert_eq!(validate(&m), Ok(()), "{kind:?} with events must be accepted");
+    }
+}
+
+/// `published_paths` is what refuses two models that would publish to one
+/// topic, so it has to name every topic a model publishes. A path it omits is
+/// a collision the engine would not catch.
+#[test]
+fn published_paths_names_every_topic_a_model_publishes() {
+    let m = model(
+        vec![attr(1, "pump", "running")],
+        vec![
+            Rule {
+                id: RuleId(7),
+                attr: AttrId(1),
+                kind: RuleKind::RisingEdge,
+                event: "started".to_string(),
+            },
+            // Two rules, one event: the ordinary case, and the path must appear
+            // once, not twice.
+            Rule {
+                id: RuleId(8),
+                attr: AttrId(1),
+                kind: RuleKind::FallingEdge,
+                event: "started".to_string(),
+            },
+        ],
+        vec![Kpi {
+            id: KpiId(1),
+            path: format!("{ROOT}/pump/kpi/starts"),
+            kind: KpiKind::Count,
+            inputs: vec![KpiInput::Event("started".into())],
+            unit: None,
+            ideal_cycle_time_s: None,
+        }],
+    );
+
+    let mut got = modelling::model::published_paths(&m);
+    got.sort();
+    assert_eq!(
+        got,
+        vec![
+            format!("{ROOT}/pump/kpi/starts"),
+            format!("{ROOT}/events/started"),
+            format!("{ROOT}/pump/state/running"),
+        ]
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>(),
+        "a topic missing here is a collision the engine cannot refuse"
+    );
 }

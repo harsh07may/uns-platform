@@ -21,7 +21,7 @@ use crate::broker;
 
 use crate::checkpoint::{self, CheckpointError};
 use crate::metrics::{Id, Metrics};
-use crate::model::{validate, ModelError};
+use crate::model::{self, validate, ModelError};
 use crate::replay::{self, ReplayError};
 use crate::router::{Config, Router};
 use crate::schema;
@@ -88,9 +88,43 @@ pub async fn boot(
     // API will write these tables, and one bad row must not stop the others.
     let mut models = Vec::new();
     let mut rejected = 0;
+    // The topic each accepted model has claimed, and which revision claimed it.
+    let mut claimed: HashMap<String, String> = HashMap::new();
     for m in schema::load_models(client).await? {
         match validate(&m) {
-            Ok(()) => models.push(m),
+            Ok(()) => {
+                // `revision` is identity and version at once in the `models`
+                // table, and `seed_from_json` clears only the revision it
+                // writes. So bumping a revision does not replace a model: both
+                // rows load, both publish to the same topics, and each keeps
+                // its own `seq`. They then emit identical (topic, time, seq)
+                // triples, the historian's `samples_dedup` drops whichever
+                // lands second -- silently, and not reliably the same one --
+                // and the retained state topic flaps between two models'
+                // values. That breaks the rule that a published number may be
+                // revised but never silently, because `seq` stops being a
+                // per-topic ordinal the moment two writers share a topic.
+                //
+                // So refuse the collision. Models arrive ordered by revision,
+                // so the first to claim a topic keeps it and later ones are
+                // refused: deterministic, and never a guess about which
+                // revision was meant. A revision string cannot answer that --
+                // it is not ordered by age -- so guessing "the newest" would be
+                // wrong by construction. This is a refusal, not an upgrade
+                // path: removing the old row is the operator's job.
+                let paths = model::published_paths(&m);
+                if let Some((topic, holder)) = paths.iter().find_map(|p| claimed.get_key_value(p)) {
+                    rejected += 1;
+                    tracing::error!(revision = %m.revision, conflicts_with = %holder, topic = %topic,
+                        "two models publish to one topic and this one will not run; \
+                         if this is a new revision of the same model, remove the old row");
+                } else {
+                    for p in paths {
+                        claimed.insert(p, m.revision.clone());
+                    }
+                    models.push(m);
+                }
+            }
             Err(problems) => {
                 rejected += 1;
                 tracing::error!(revision = %m.revision, problems = ?problems,

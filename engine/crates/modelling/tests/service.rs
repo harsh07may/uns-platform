@@ -1674,7 +1674,16 @@ fn every_message_the_router_publishes_validates_against_the_envelope_schema() {
 // --- several models on one binary ----------------------------------------
 
 #[test]
-fn two_models_run_side_by_side_without_touching_each_other() {
+fn two_models_with_disjoint_roots_and_sources_stay_disjoint() {
+    // Named for the configuration it exercises, not the property it suggests.
+    // It was called `two_models_run_side_by_side_without_touching_each_other`,
+    // which reads as though model isolation were settled — and a reviewer
+    // scanning the suite crossed it off on that basis. Every assertion here is
+    // real, but the two models are given disjoint roots, gateways and sources,
+    // which is isolation in the configuration where isolation is easy. The one
+    // interference that actually happens in operation is two revisions of the
+    // SAME model, sharing every topic; that is
+    // `two_revisions_of_one_model_do_not_both_publish_to_its_topics` below.
     let mut other = model();
     other.revision = "m2".into();
     other.root = "other/area/line".into();
@@ -2589,5 +2598,190 @@ async fn boot_replays_each_source_from_its_own_watermark() {
     assert_eq!(
         value_on(&sealed, "site/area/line/kpi/slow_done"),
         Some(serde_json::json!(4))
+    );
+}
+
+/// Two revisions of one model must not both publish to the model's topics.
+///
+/// `revision` is identity and version at once in the `models` table, and
+/// `seed_from_json` clears only the revision it writes, so bumping a revision
+/// -- the ordinary way to edit a model -- left the old row resident. Both
+/// loaded, both published to the same topics, and each kept its own `seq`, so
+/// they emitted identical (topic, time, seq) triples: the historian's dedup
+/// dropped whichever landed second, silently and not reliably the same one,
+/// and the retained state topic flapped between two models' values. Observed
+/// before the fix, two revisions of this fixture:
+///
+/// ```text
+/// STATE topic=site/area/line/u1/state/produced retain=true seq=0 model="rev-1"
+/// STATE topic=site/area/line/u1/state/produced retain=true seq=0 model="rev-2"
+/// ```
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn two_revisions_of_one_model_do_not_both_publish_to_its_topics() {
+    let _turn = BOOT.lock().await;
+    let client = connect().await;
+    // `boot` loads every row in `models`, so revisions left behind by earlier
+    // e2e runs are loaded too: asserting an absolute model count here passed
+    // only on a clean database, which is this project's second way a test
+    // proved unable to fail. The table is cleared instead, and the assertions
+    // below name revisions rather than counting them. Whoever needs a model
+    // next seeds it (the e2e drills do, and restart the engine to pick it up).
+    client
+        .batch_execute("DELETE FROM models")
+        .await
+        .expect("clear the models table");
+
+    let stamp = unique();
+    let first = format!("test-collide-a-{stamp}");
+    let second = format!("test-collide-b-{stamp}");
+    let mut paths = Vec::new();
+    for revision in [&first, &second] {
+        let mut m = model();
+        m.revision = revision.to_string();
+        let path = std::env::temp_dir().join(format!("{revision}.json"));
+        std::fs::write(&path, serde_json::to_string(&m).unwrap()).unwrap();
+        paths.push(path);
+    }
+
+    let metrics = Arc::new(Metrics::new());
+    let booted = modelling::service::boot(
+        &client,
+        &paths,
+        Config::default(),
+        metrics.clone(),
+        64,
+    )
+    .await;
+    for revision in [&first, &second] {
+        let _ = client
+            .execute("DELETE FROM models WHERE revision = $1", &[&revision])
+            .await;
+    }
+    for path in &paths {
+        let _ = std::fs::remove_file(path);
+    }
+    let mut router = booted.expect("a topic collision is refused, not fatal");
+
+    // One of them runs, and it is the lower revision: models arrive ordered by
+    // revision and the first to claim a topic keeps it. Deterministic, and not
+    // a guess about which revision was meant -- a revision string is not
+    // ordered by age, so "the newest" cannot be inferred from it.
+    assert_eq!(
+        router.revisions(),
+        vec![first.as_str()],
+        "the second revision must not run beside the first"
+    );
+    assert_eq!(
+        metrics.snapshot().get("models_rejected"),
+        1.0,
+        "the refusal has to be counted, not merely logged"
+    );
+
+    // And the survivor publishes alone. Before the fix this returned two
+    // messages on one topic, each carrying its own model and its own seq.
+    let out = router.on_raw(
+        PRODUCED,
+        &raw(serde_json::json!(5), "Int64", at(1, 0, 0), 1),
+        at(1, 0, 1),
+    );
+    assert_eq!(
+        topics(&out),
+        vec!["site/area/line/u1/state/produced"],
+        "one topic, published once"
+    );
+    assert_eq!(
+        body(&out[0])["model"], first,
+        "the surviving revision is the one that publishes"
+    );
+}
+
+/// A stored model that fails validation is left out, and the valid ones still
+/// run. The behaviour is deliberate -- the control API writes these tables and
+/// one bad row must not stop the others -- and it was the single mutation, out
+/// of around forty-eight, that survived this crate's whole suite: making `boot`
+/// push a model whatever `validate` said broke no test. `models_rejected` is a
+/// published metric that nothing asserted on, so "never reported" and
+/// "reported correctly" read the same.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn an_invalid_stored_model_is_skipped_and_the_valid_one_still_runs() {
+    let _turn = BOOT.lock().await;
+    let client = connect().await;
+    modelling::schema::ensure_schema(&client)
+        .await
+        .expect("ensure the model tables");
+    // Cleared because `boot` loads every stored row and `models_rejected` is an
+    // absolute count, so a revision left behind by an earlier e2e run would
+    // make this pass or fail for reasons unrelated to the behaviour under test.
+    client
+        .batch_execute("DELETE FROM models")
+        .await
+        .expect("clear the models table");
+
+    let stamp = unique();
+    let good = format!("test-valid-{stamp}");
+    let bad = format!("test-invalid-{stamp}");
+
+    // Both are seeded valid, because `seed_from_json` validates and fails hard
+    // -- an operator's bad file is refused at the door, which is right. The
+    // skip under test is for a row that is already in the tables and invalid,
+    // which is what the control API will be able to write. So one row is
+    // corrupted in place afterwards: an empty root, which `check_root`
+    // rejects. Seeding it invalid could not reach this path at all.
+    for (revision, root) in [(&good, "site/area/line"), (&bad, "elsewhere/area/line")] {
+        let mut m = model();
+        m.revision = revision.to_string();
+        m.root = root.to_string();
+        for a in &mut m.attributes {
+            a.path = a.path.replacen("site/area/line", root, 1);
+        }
+        for k in &mut m.kpis {
+            k.path = k.path.replacen("site/area/line", root, 1);
+        }
+        let path = std::env::temp_dir().join(format!("{revision}.json"));
+        std::fs::write(&path, serde_json::to_string(&m).unwrap()).unwrap();
+        modelling::schema::seed_from_json(&client, &path)
+            .await
+            .unwrap_or_else(|e| panic!("seed {revision}: {e}"));
+        let _ = std::fs::remove_file(&path);
+    }
+    client
+        .execute("UPDATE models SET root = '' WHERE revision = $1", &[&bad])
+        .await
+        .expect("corrupt the stored row");
+
+    let metrics = Arc::new(Metrics::new());
+    let booted =
+        modelling::service::boot(&client, &[], Config::default(), metrics.clone(), 64).await;
+    for revision in [&good, &bad] {
+        let _ = client
+            .execute("DELETE FROM models WHERE revision = $1", &[&revision])
+            .await;
+    }
+    let mut router = booted.expect("one bad row must not stop the others");
+
+    assert_eq!(
+        router.revisions(),
+        vec![good.as_str()],
+        "only the valid model runs"
+    );
+    assert_eq!(
+        metrics.snapshot().get("models_rejected"),
+        1.0,
+        "the skip has to be counted"
+    );
+
+    // The valid model works, and the invalid one publishes nothing at all.
+    let out = router.on_raw(
+        PRODUCED,
+        &raw(serde_json::json!(5), "Int64", at(1, 0, 0), 1),
+        at(1, 0, 1),
+    );
+    assert_eq!(body(&out[0])["model"], good);
+    assert!(
+        !topics(&out).iter().any(|t| t.starts_with("elsewhere/")),
+        "the invalid model must publish nothing: {:?}",
+        topics(&out)
     );
 }
