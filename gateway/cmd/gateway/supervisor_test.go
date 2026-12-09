@@ -8,6 +8,7 @@ import (
 
 	"uns/gateway/internal/bootstrap"
 	"uns/gateway/internal/contracts"
+	"uns/gateway/internal/modbus"
 	"uns/gateway/internal/source"
 )
 
@@ -190,9 +191,10 @@ func TestDesiredConfigArrivingDuringInitIsNotDropped(t *testing.T) {
 	}
 }
 
-// modbusConfig names a protocol the contract allows and this binary has no
-// driver for. That window is real: a protocol lands in the schema, the
-// examples and the console before its driver is written.
+// modbusConfig is a valid Modbus source. Tests about dispatch narrow the
+// supervisor's registry rather than relying on a protocol being unimplemented:
+// that window closes the day its driver lands, and a test that depended on it
+// would then pass for the wrong reason or have to be deleted.
 func modbusConfig(revision int) *contracts.GatewayConfig {
 	return &contracts.GatewayConfig{
 		Revision:  revision,
@@ -201,7 +203,8 @@ func modbusConfig(revision int) *contracts.GatewayConfig {
 			SourceId: "press1",
 			Protocol: contracts.SourceProtocolModbusTcp,
 			ModbusTcp: &contracts.ModbusTcpSettings{
-				Host: "10.0.0.5",
+				Host: "10.0.0.5", Port: 502, UnitId: 1,
+				PollIntervalMs: 1000, TimeoutMs: 1000, MaxRegistersPerRead: 125,
 				Tags: []contracts.ModbusTag{{
 					Name: "cycle", Area: contracts.ModbusTagAreaCoil,
 					Address: 0, Type: contracts.ModbusTagTypeBool,
@@ -211,13 +214,26 @@ func modbusConfig(revision int) *contracts.GatewayConfig {
 	}
 }
 
+// withoutDriver returns a supervisor that cannot run one protocol, which is
+// the state of any gateway between a protocol landing in the contract and its
+// driver being written.
+func withoutDriver(t *testing.T, protocol string) *supervisor {
+	t.Helper()
+	s := newTestSupervisor(t)
+	if _, ok := s.drivers[protocol]; !ok {
+		t.Fatalf("the registry has no %q driver to remove; this test is testing nothing", protocol)
+	}
+	delete(s.drivers, protocol)
+	return s
+}
+
 // A configuration naming a protocol with no driver must be refused, not
 // half-applied. Skipping the source and starting the rest would have the
 // gateway report the revision applied while the device it was deployed for
 // went uncollected -- and nothing on the console would say so, because a
 // source that was never started reports no health at all.
 func TestAConfigurationNamingAProtocolWithNoDriverIsRefused(t *testing.T) {
-	s := newTestSupervisor(t)
+	s := withoutDriver(t, "modbus_tcp")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -253,7 +269,7 @@ func TestAConfigurationNamingAProtocolWithNoDriverIsRefused(t *testing.T) {
 // perfectly runnable, which is exactly why this is worth pinning: starting it
 // and skipping the other is the tempting, wrong behaviour.
 func TestAConfigurationIsRefusedWholeNotPerSource(t *testing.T) {
-	s := newTestSupervisor(t)
+	s := withoutDriver(t, "modbus_tcp")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -271,8 +287,48 @@ func TestAConfigurationIsRefusedWholeNotPerSource(t *testing.T) {
 	}
 }
 
-// The registry is what says a protocol can be collected from, and it is keyed
-// by the driver's own answer rather than by a string written beside it.
+// The registry and the schema's protocol enum are pinned together here.
+//
+// They are allowed to differ -- the enum says what a configuration may name,
+// the registry says what this binary can do, and a protocol lands in the
+// contract before its driver exists -- but the difference has to be a decision
+// rather than an oversight. A protocol added to the schema and forgotten here
+// fails this test instead of being refused at deploy time on a customer's
+// gateway.
+func TestEveryProtocolInTheContractIsEitherDrivenOrKnowinglyNot(t *testing.T) {
+	s := newTestSupervisor(t)
+
+	// Update this when a driver lands. I5 brings mqtt.
+	undriven := map[string]string{
+		"mqtt": "increment I5",
+	}
+
+	for _, p := range []contracts.SourceProtocol{
+		contracts.SourceProtocolOpcua,
+		contracts.SourceProtocolModbusTcp,
+		contracts.SourceProtocolMqtt,
+	} {
+		d, err := s.drivers.For(string(p))
+		if why, expected := undriven[string(p)]; expected {
+			if err == nil {
+				t.Errorf("%s is listed as undriven (%s) but a driver is registered; "+
+					"remove it from the list", p, why)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s is in the contract with no driver and is not listed as undriven: %v", p, err)
+			continue
+		}
+		if d.Protocol() != string(p) {
+			t.Errorf("the driver registered for %s answers %q", p, d.Protocol())
+		}
+	}
+}
+
+// The registry is keyed by the driver's own answer rather than by a string
+// written beside it, and each driver carries the gateway-wide settings that
+// apply to its protocol.
 func TestTheRegistryIsKeyedByTheDriversOwnProtocol(t *testing.T) {
 	s := newTestSupervisor(t)
 
@@ -293,5 +349,16 @@ func TestTheRegistryIsKeyedByTheDriversOwnProtocol(t *testing.T) {
 	if opcua.AllowInsecure != s.settings.AllowInsecure {
 		t.Errorf("driver AllowInsecure=%v, gateway setting=%v",
 			opcua.AllowInsecure, s.settings.AllowInsecure)
+	}
+
+	// Modbus TCP has no authentication or encryption to allow or refuse, so
+	// its driver holds no settings at all. A field appearing on it would mean
+	// the protocol had grown something this comment denies.
+	m, err := s.drivers.For("modbus_tcp")
+	if err != nil {
+		t.Fatalf("the modbus_tcp driver must be registered: %v", err)
+	}
+	if _, ok := m.(modbus.Driver); !ok {
+		t.Errorf("modbus_tcp is served by %T", m)
 	}
 }

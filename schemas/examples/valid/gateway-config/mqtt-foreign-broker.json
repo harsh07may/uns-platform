@@ -1,0 +1,19 @@
+{
+  "revision": 7,
+  "gateway_id": "gw_site_b",
+  "sources": [
+    {
+      "source_id": "weather_station",
+      "protocol": "mqtt",
+      "mqtt": {
+        "broker": "mqtts://sensors.site-b.example:8883",
+        "topic_filter": "site-b/weather/+/temperature",
+        "payload": "json_pointer",
+        "pointer": "/value",
+        "type": "Double",
+        "username": "uns_reader",
+        "password_env": "GW_SITE_B_PASSWORD"
+      }
+    }
+  ]
+}

@@ -360,7 +360,7 @@ the historian's lag visible on every screen that shows a value.
 collecting — without reading a schema or running a query. This is the increment
 that answers *show me*.
 
-### I4 — Modbus TCP driver
+### I4 — Modbus TCP driver — **built**
 
 Polling, register decoding per the tag's declared type and word order,
 reconnect with the same backoff as OPC UA.
@@ -373,6 +373,52 @@ enough to implement if none holds up.
 **Must fail when broken:** a `UInt32` spanning two registers decoded in the
 wrong word order; a coil read as a holding register; a poll interval not
 honoured; a disconnect not reported through `StateFunc`.
+
+#### What was built
+
+`gateway/internal/modbus/`, about 500 lines of protocol and 1,100 of test. The
+protocol is hand-written and no library was audited, which is the escape hatch
+above taken rather than the due diligence done — and the reason is the same
+reason the due diligence was asked for. Almost everything that goes wrong with
+Modbus returns a plausible wrong number rather than an error: a response
+matched to the wrong request, a byte count one register short, a word order
+guessed, a coil offset measured in bytes. Owning the framing is what makes
+those cases reachable from a test, and each of them now is. A library would
+have had to be read as closely as this was written to establish the same thing.
+
+Four decisions worth recording:
+
+**The address carried downstream is the tag's `name`, not its register
+number.** The schema already says the name appears in the raw topic, and this
+is why it has to: a model referring to `raw/gw/press1/tonnage` keeps working
+when a device's register map is rearranged, which happens. A model referring to
+register 100 does not.
+
+**A refused range is split once, permanently.** Merging tags into as few
+requests as the block size allows is what turns a hundred scattered tags into a
+handful of reads, and reading the gaps costs nothing on the wire. But a device
+with an unmapped hole inside a merged range refuses the whole request, and
+losing every tag in the block would lose the ones it would happily serve. So on
+an exception the block becomes its first tag's block and the rest are appended
+to the plan, in the same poll pass. The cost is one refused request, once.
+
+**An exception and a transport error mean opposite things.** An exception is
+the device answering and refusing: reconnecting cannot help, only the tags in
+that request are affected, and the source stays reported connected. A transport
+error means the device is gone. They are different Go types here for that
+reason.
+
+**A device that goes away publishes nothing.** Not the last value again, not
+the last value marked bad — nothing. The source is reported down through
+`StateFunc` and the modelling engine is what marks its tags stale. A gateway
+publishing a reading for a device it cannot reach is inventing data, and a
+wrong number that keeps arriving is worse than no number because every consumer
+downstream treats it as current. This is the one the design named and it has
+the longest test in the package.
+
+**Mutation tested:** 49 mutations across the framing, the decoder, the planner
+and the driver; all caught. Two found dead code of mine rather than a missing
+test — a branch in `single` that could not change its result, both removed.
 
 ### I5 — MQTT ingest driver
 

@@ -11,6 +11,7 @@ import (
 	"uns/gateway/internal/contracts"
 	"uns/gateway/internal/driver"
 	"uns/gateway/internal/health"
+	"uns/gateway/internal/modbus"
 	"uns/gateway/internal/source"
 )
 
@@ -47,6 +48,10 @@ func newSupervisor(
 	// as a source that reports nothing.
 	drivers := driver.Registry{}
 	drivers.Register(source.Driver{AllowInsecure: settings.AllowInsecure})
+	// Modbus TCP has no authentication and no encryption anywhere in the
+	// protocol, so AllowInsecure has nothing to say about it: gating it on
+	// that switch would refuse the only form the protocol has.
+	drivers.Register(modbus.Driver{})
 
 	return &supervisor{
 		settings: settings,

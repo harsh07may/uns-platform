@@ -1,0 +1,26 @@
+{
+  "revision": 4,
+  "gateway_id": "gw_press_shop",
+  "sources": [
+    {
+      "source_id": "press1",
+      "protocol": "modbus_tcp",
+      "modbus_tcp": {
+        "host": "10.20.0.41",
+        "port": 502,
+        "unit_id": 1,
+        "poll_interval_ms": 250,
+        "timeout_ms": 500,
+        "max_registers_per_read": 60,
+        "tags": [
+          { "name": "cycle_complete", "area": "coil", "address": 0, "type": "bool" },
+          { "name": "guard_closed", "area": "discrete_input", "address": 4, "type": "bool" },
+          { "name": "tonnage", "area": "holding_register", "address": 100, "type": "int32", "word_order": "big" },
+          { "name": "ram_position_um", "area": "input_register", "address": 12, "type": "uint32", "word_order": "little" },
+          { "name": "shots_total", "area": "holding_register", "address": 200, "type": "uint64", "word_order": "big" },
+          { "name": "oil_temp_c", "area": "input_register", "address": 30, "type": "float32", "word_order": "big" }
+        ]
+      }
+    }
+  ]
+}
