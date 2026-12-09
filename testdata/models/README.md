@@ -3,6 +3,14 @@
 Two seeded models. Postgres is the source of truth for configuration; these
 JSON files only seed it, through `modelling::schema::seed_from_json`.
 
+The shape both files have to take is published as `schemas/model.schema.json`,
+with worked examples under `schemas/examples/valid/model/` and one file per
+rejected mistake under `schemas/examples/invalid/model/`. The schema governs
+shape only; the rules that need the whole model in view — ids unique, every
+path under the root, a `raw_topic` naming its own gateway and source, a KPI's
+inputs in the right order — live in `modelling::model::validate`, and a file
+this schema accepts may still be refused there with a reason.
+
 They exist to prove the modelling engine's behaviour comes from configuration
 and not from code: both run on one binary with only configuration differing. If
 either one needs a code change the engine has grown a shape of its own, which

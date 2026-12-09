@@ -95,6 +95,48 @@ fn invalid_examples_fail() {
     }
 }
 
+/// Schemas with no generated Rust type, and so nothing for the round trip to
+/// go through. `model` is the only one, deliberately: it is configuration the
+/// engine reads with its own hand-written types, because typify renders a
+/// union as `Variant0 … VariantN` and cannot produce `BTreeMap<i64, String>`,
+/// `chrono_tz::Tz`, `Vec<NaiveTime>` or the newtype ids. Its examples are
+/// still swept by `valid_examples_pass` and `invalid_examples_fail` above —
+/// only the round trip skips it — and the schema is held against the types it
+/// describes by `modelling/tests/model_schema.rs`. The Makefile's
+/// `NOT_GENERATED` keeps the same schema out of codegen; keep the two in step.
+const NOT_GENERATED: [&str; 1] = ["model"];
+
+/// A stale exclusion is worse than none: it would name a schema that no longer
+/// exists while a real one went uncovered, and skipping a round trip is silent.
+/// So each entry has to name a schema that is really there, and really has an
+/// agreement test standing in for the round trip.
+#[test]
+fn each_schema_excluded_from_the_round_trip_exists_and_is_covered_elsewhere() {
+    for name in NOT_GENERATED {
+        let schema = schemas_dir().join(format!("{name}.schema.json"));
+        assert!(
+            schema.is_file(),
+            "NOT_GENERATED names {name:?}, but {schema:?} does not exist, so \
+             the exclusion skips nothing and may be hiding a schema that has \
+             no round trip"
+        );
+
+        let agreement =
+            schemas_dir().join(format!("../engine/crates/modelling/tests/{name}_schema.rs"));
+        let text = fs::read_to_string(&agreement).unwrap_or_else(|e| {
+            panic!(
+                "{name}.schema.json is excluded from the round trip, so \
+                 {agreement:?} is what covers it instead: {e}"
+            )
+        });
+        assert!(
+            text.contains(&format!("{name}.schema.json")),
+            "{agreement:?} exists but never reads {name}.schema.json, so \
+             nothing holds that schema against the types it describes"
+        );
+    }
+}
+
 /// Deserialise a fixture into its generated type and re-serialise it.
 fn round_trip(name: &str, raw: &str) -> Result<String, String> {
     fn rt<T: serde::de::DeserializeOwned + serde::Serialize>(raw: &str) -> Result<String, String> {
@@ -115,6 +157,9 @@ fn round_trip(name: &str, raw: &str) -> Result<String, String> {
 #[test]
 fn valid_examples_round_trip() {
     for name in schema_names() {
+        if NOT_GENERATED.contains(&name.as_str()) {
+            continue;
+        }
         let schema = load_schema(&name);
         for p in fixtures("valid", &name) {
             let raw = fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {p:?}: {e}"));

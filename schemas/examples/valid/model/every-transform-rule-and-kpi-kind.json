@@ -1,0 +1,152 @@
+{
+  "revision": "2026-12-09.1",
+  "root": "demo/site/area/line",
+  "attributes": [
+    {
+      "id": 0,
+      "path": "demo/site/area/line/press/state/running",
+      "raw_topic": "raw/gw1/plc1/ns=2;s=Press.Running",
+      "gateway": "gw1",
+      "source": "plc1",
+      "kind": "boolean",
+      "transform": { "kind": "none" }
+    },
+    {
+      "id": 1,
+      "path": "demo/site/area/line/press/state/pressure",
+      "raw_topic": "raw/gw1/plc1/ns=2;s=Press.Raw",
+      "gateway": "gw1",
+      "source": "plc1",
+      "kind": "integer",
+      "transform": { "kind": "scale", "spec": { "factor": 0.1, "offset": -40.0 } },
+      "unit": "bar"
+    },
+    {
+      "id": 2,
+      "path": "demo/site/area/line/press/state/temperature",
+      "raw_topic": "raw/gw1/plc1/ns=2;s=Press.Temp",
+      "gateway": "gw1",
+      "source": "plc1",
+      "kind": "real",
+      "transform": { "kind": "unit", "spec": { "from": "degC", "to": "degF" } },
+      "unit": "degF"
+    },
+    {
+      "id": 3,
+      "path": "demo/site/area/line/press/state/mode",
+      "raw_topic": "raw/gw1/plc1/ns=2;s=Press.Mode",
+      "gateway": "gw1",
+      "source": "plc1",
+      "kind": "integer",
+      "transform": {
+        "kind": "enum_to_text",
+        "spec": { "-1": "fault", "0": "off", "1": "hand", "2": "auto" }
+      }
+    },
+    {
+      "id": 4,
+      "path": "demo/site/area/line/press/state/guard",
+      "raw_topic": "raw/gw1/plc1/ns=2;s=Press.Status",
+      "gateway": "gw1",
+      "source": "plc1",
+      "kind": "integer",
+      "transform": {
+        "kind": "bit_to_state",
+        "spec": { "bit": 3, "on": "closed", "off": "open" }
+      }
+    },
+    {
+      "id": 5,
+      "path": "demo/site/area/line/press/state/parts",
+      "raw_topic": "raw/gw1/plc1/ns=2;s=Press.Count",
+      "gateway": "gw1",
+      "source": "plc1",
+      "kind": "integer"
+    },
+    {
+      "id": 6,
+      "path": "demo/site/area/line/press/state/rejects",
+      "raw_topic": "raw/gw1/plc1/ns=2;s=Press.Rejects",
+      "gateway": "gw1",
+      "source": "plc1",
+      "kind": "integer"
+    }
+  ],
+  "rules": [
+    { "id": 0, "attr": 0, "kind": { "kind": "rising_edge" }, "event": "started" },
+    { "id": 1, "attr": 0, "kind": { "kind": "falling_edge" }, "event": "stopped" },
+    {
+      "id": 2,
+      "attr": 1,
+      "kind": { "kind": "threshold", "spec": { "above": 95.0 } },
+      "event": "overpressure"
+    },
+    {
+      "id": 3,
+      "attr": 5,
+      "kind": { "kind": "counter_delta", "spec": { "max_step": 100 } },
+      "event": "part_made"
+    },
+    {
+      "id": 4,
+      "attr": 6,
+      "kind": { "kind": "counter_delta", "spec": { "max_step": 100 } },
+      "event": "part_rejected"
+    }
+  ],
+  "kpis": [
+    {
+      "id": 0,
+      "path": "demo/site/area/line/kpi/parts_made",
+      "kind": "count",
+      "inputs": [{ "kind": "event", "spec": "part_made" }],
+      "unit": "parts"
+    },
+    {
+      "id": 1,
+      "path": "demo/site/area/line/kpi/first_pass_yield",
+      "kind": "ratio",
+      "inputs": [
+        { "kind": "event", "spec": "part_rejected" },
+        { "kind": "event", "spec": "part_made" }
+      ]
+    },
+    {
+      "id": 2,
+      "path": "demo/site/area/line/kpi/parts_per_hour",
+      "kind": "rate",
+      "inputs": [{ "kind": "event", "spec": "part_made" }],
+      "unit": "parts/h"
+    },
+    {
+      "id": 3,
+      "path": "demo/site/area/line/kpi/running_seconds",
+      "kind": "time_in_state",
+      "inputs": [{ "kind": "attr", "spec": { "attr": 0, "equals": true } }],
+      "unit": "s"
+    },
+    {
+      "id": 4,
+      "path": "demo/site/area/line/kpi/cycle_time",
+      "kind": "cycle_time",
+      "inputs": [{ "kind": "event", "spec": "part_made" }],
+      "unit": "s"
+    },
+    {
+      "id": 5,
+      "path": "demo/site/area/line/kpi/overall_effectiveness",
+      "kind": "oee",
+      "inputs": [
+        { "kind": "attr", "spec": { "attr": 0, "equals": true } },
+        { "kind": "event", "spec": "part_made" },
+        { "kind": "event", "spec": "part_rejected" }
+      ],
+      "ideal_cycle_time_s": 12.0
+    }
+  ],
+  "shifts": {
+    "tz": "Europe/London",
+    "starts": ["06:00:00", "14:00:00", "22:00:00"]
+  },
+  "sealing_fallback_s": 120.0
+}

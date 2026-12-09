@@ -1,0 +1,20 @@
+{
+  "revision": "r1",
+  "root": "demo/site/area/line",
+  "attributes": [
+    {
+      "id": 0,
+      "path": "demo/site/area/line/press/state/running",
+      "raw_topic": "raw/gw1/plc1/ns=2;s=Press.Running",
+      "gateway": "gw1",
+      "source": "plc1",
+      "kind": "boolean"
+    }
+  ],
+  "shifts": {
+    "tz": "UTC",
+    "starts": [
+      "9:00:00"
+    ]
+  }
+}

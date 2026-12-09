@@ -120,6 +120,46 @@ func TestInvalidExamplesFail(t *testing.T) {
 	}
 }
 
+// notGenerated lists schemas with no generated Go type, and so nothing for the
+// round trip to decode into. "model" is the only one, deliberately: it
+// describes configuration the engine alone reads, with its own hand-written
+// Rust types, and the gateway never sees a model. It is excluded from codegen
+// by the Makefile's NOT_GENERATED, which is why it is also absent from
+// internal/contracts/schemas/. Its examples are still swept by
+// TestValidExamplesPass and TestInvalidExamplesFail below, and the schema is
+// held against the types it describes by the engine's
+// modelling/tests/model_schema.rs. Keep the three in step.
+var notGenerated = map[string]bool{"model": true}
+
+// A stale exclusion is worse than none: it would name a schema that no longer
+// exists while a real one went uncovered, and skipping a round trip is silent.
+// So each entry has to name a schema that is really there, and really has an
+// agreement test standing in for the round trip.
+func TestEachSchemaExcludedFromTheRoundTripExistsAndIsCoveredElsewhere(t *testing.T) {
+	for name := range notGenerated {
+		schema := filepath.Join(schemasDir, name+".schema.json")
+		if _, err := os.Stat(schema); err != nil {
+			t.Errorf("notGenerated names %q, but %s is not there (%v), so the "+
+				"exclusion skips nothing and may be hiding a schema that has "+
+				"no round trip", name, schema, err)
+			continue
+		}
+
+		agreement := filepath.Join(schemasDir, "..", "engine", "crates", "modelling",
+			"tests", name+"_schema.rs")
+		text, err := os.ReadFile(agreement)
+		if err != nil {
+			t.Errorf("%s.schema.json is excluded from the round trip, so %s is "+
+				"what covers it instead: %v", name, agreement, err)
+			continue
+		}
+		if !strings.Contains(string(text), name+".schema.json") {
+			t.Errorf("%s exists but never reads %s.schema.json, so nothing "+
+				"holds that schema against the types it describes", agreement, name)
+		}
+	}
+}
+
 // decoders maps each schema to the supported way of decoding it into its
 // generated type. Envelopes go through the exact-number decoders so that
 // integral tag values above 2^53 survive the trip; see value.go.
@@ -137,6 +177,9 @@ func decoders() map[string]func([]byte) (any, error) {
 func TestValidExamplesRoundTrip(t *testing.T) {
 	dec := decoders()
 	for _, name := range schemaNames(t) {
+		if notGenerated[name] {
+			continue
+		}
 		d, ok := dec[name]
 		if !ok {
 			t.Fatalf("no decoder registered for schema %q", name)

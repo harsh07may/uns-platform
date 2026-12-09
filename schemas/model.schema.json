@@ -1,0 +1,360 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "model.schema.json",
+  "title": "Model",
+  "description": "One production line, described as configuration: which raw tag becomes which address in the UNS tree, what turns a value change into an event, and what to calculate over a shift. This is the shape of a model file, which is the import format for the `models` tables -- Postgres is the source of truth, not this file. Shape only: the rules that need to see the whole model (ids are unique, every path sits under the root, a raw_topic names the attribute's own gateway and source, a KPI's inputs are the right kinds in the right order) are enforced by the engine's `validate`, which no JSON Schema can express. A document this schema accepts may still be refused by `validate`, and the error will say why.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["revision", "root", "attributes"],
+  "properties": {
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Identity and version at once: the primary key in the `models` table, and the lineage stamped on every value this model publishes. Giving an edited model a new revision does not replace the old one -- the old row stays and both would publish to the same topics, which the engine refuses at boot."
+    },
+    "root": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^/](.*[^/])?$",
+      "description": "The model's subtree of the UNS, with no leading or trailing slash, e.g. demo/lab/assembly/line1. Every path this model publishes sits under it."
+    },
+    "attributes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/attribute" },
+      "description": "One entry per raw tag this model reads."
+    },
+    "rules": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/rule" },
+      "default": [],
+      "description": "What turns a value change into an event. Several rules may emit one event name."
+    },
+    "kpis": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/kpi" },
+      "default": [],
+      "description": "What to calculate, once per window."
+    },
+    "shifts": { "$ref": "#/$defs/shiftCalendar" },
+    "sealing_fallback_s": {
+      "type": ["number", "null"],
+      "exclusiveMinimum": 0,
+      "maximum": 86400,
+      "description": "How long after a window's event-time end this model closes it when no source is contributing. Omitted, or null, takes the engine's default of 60 seconds -- null because the engine serializes an absent option explicitly rather than dropping the key. Closing is not sealing: a closed window keeps its accumulator and late data reopens it, until the engine's 26-hour lateness horizon."
+    }
+  },
+
+  "$defs": {
+    "id": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295,
+      "description": "An identifier unique within its kind in this model. Referenced by rules and KPIs, and stored, so it is not free to renumber."
+    },
+
+    "plantId": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$",
+      "description": "A gateway or source id. The pattern is the same one gateway-config.schema.json enforces, and must stay the same: a model naming an id no gateway could be configured with describes a feed that cannot exist, and the engine would run it and wait for readings for ever."
+    },
+
+    "attribute": {
+      "title": "Attribute",
+      "description": "One raw tag, and the address it becomes in the tree.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "path", "raw_topic", "gateway", "source", "kind"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The retained UNS topic this attribute publishes, <root>/<asset>/state/<name>."
+        },
+        "raw_topic": {
+          "type": "string",
+          "pattern": "^raw/",
+          "description": "The raw topic it is derived from, raw/<gateway>/<source>/<node-id>. The gateway and source in it must be this attribute's own, which `validate` checks: they are what staleness is marked against, so a mismatch would mark the wrong attributes stale."
+        },
+        "gateway": { "$ref": "#/$defs/plantId" },
+        "source": { "$ref": "#/$defs/plantId" },
+        "kind": {
+          "enum": ["boolean", "integer", "real", "text"],
+          "description": "The type the *source* reports, before any transform -- so an integer status word read through enum_to_text is `integer` here and publishes text. Stored rows record no type, so this is what decides how one is read back on a replay, and reading a boolean wrongly is silent."
+        },
+        "transform": { "$ref": "#/$defs/transform" },
+        "unit": {
+          "type": ["string", "null"],
+          "description": "The unit of the published value, after the transform. Carried on every message so a consumer never has to assume one."
+        }
+      }
+    },
+
+    "transform": {
+      "title": "Transform",
+      "description": "What a raw value is put through before it becomes a modelled one. Omitted means none.",
+      "default": { "kind": "none" },
+      "oneOf": [
+        {
+          "title": "none",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "const": "none" } },
+          "description": "Carry the raw value through unchanged."
+        },
+        {
+          "title": "scale",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "spec"],
+          "properties": {
+            "kind": { "const": "scale" },
+            "spec": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["factor", "offset"],
+              "properties": {
+                "factor": { "type": "number" },
+                "offset": { "type": "number" }
+              }
+            }
+          },
+          "description": "value * factor + offset. Numeric attributes only."
+        },
+        {
+          "title": "unit",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "spec"],
+          "properties": {
+            "kind": { "const": "unit" },
+            "spec": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["from", "to"],
+              "properties": {
+                "from": { "type": "string", "minLength": 1 },
+                "to": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "description": "A declared unit conversion, named at both ends so the model records what was converted and not only the arithmetic. The conversions the engine knows are a fixed list; a pair outside it is an error, never a passthrough."
+        },
+        {
+          "title": "enum_to_text",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "spec"],
+          "properties": {
+            "kind": { "const": "enum_to_text" },
+            "spec": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": { "pattern": "^-?[0-9]+$" },
+              "additionalProperties": { "type": "string" },
+              "description": "Code to the state name it means. Keys are integers written as JSON object keys. Integral attributes only; an unmapped code is an error, not a silent passthrough."
+            }
+          }
+        },
+        {
+          "title": "bit_to_state",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "spec"],
+          "properties": {
+            "kind": { "const": "bit_to_state" },
+            "spec": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["bit", "on", "off"],
+              "properties": {
+                "bit": { "type": "integer", "minimum": 0, "maximum": 63 },
+                "on": { "type": "string" },
+                "off": { "type": "string" }
+              }
+            }
+          },
+          "description": "One bit of a status word as a named state. Integral attributes only."
+        }
+      ]
+    },
+
+    "rule": {
+      "title": "Rule",
+      "description": "What turns a value change on one attribute into a named event.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "attr", "kind", "event"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "attr": { "$ref": "#/$defs/id" },
+        "kind": { "$ref": "#/$defs/ruleKind" },
+        "event": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The event name this rule emits, published at <root>/events/<event>. Several rules may emit one name -- three chute counters feeding one part_sorted is the ordinary case."
+        }
+      }
+    },
+
+    "ruleKind": {
+      "oneOf": [
+        {
+          "title": "rising_edge",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "const": "rising_edge" } },
+          "description": "False to true. Boolean attributes only."
+        },
+        {
+          "title": "falling_edge",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "const": "falling_edge" } },
+          "description": "True to false. Boolean attributes only."
+        },
+        {
+          "title": "threshold",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "spec"],
+          "properties": {
+            "kind": { "const": "threshold" },
+            "spec": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["above"],
+              "properties": { "above": { "type": "number" } }
+            }
+          },
+          "description": "Crossing `above` upwards -- on the crossing, not on every sample beyond it. Numeric attributes only."
+        },
+        {
+          "title": "counter_delta",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "spec"],
+          "properties": {
+            "kind": { "const": "counter_delta" },
+            "spec": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["max_step"],
+              "properties": {
+                "max_step": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "description": "A step larger than this, or a step backwards, is treated as a counter reset rather than a count: a restarted PLC whose counter returns to zero must not add a shift's worth of parts."
+                }
+              }
+            }
+          },
+          "description": "The increment of a monotonic counter. Integral attributes only."
+        }
+      ]
+    },
+
+    "kpi": {
+      "title": "KPI",
+      "description": "One number, calculated once per window.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "path", "kind", "inputs"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The retained UNS topic this KPI publishes, <root>/kpi/<name>."
+        },
+        "kind": {
+          "enum": ["count", "ratio", "rate", "time_in_state", "cycle_time", "oee"],
+          "description": "Six parameterised kinds rather than an expression language. Each kind fixes what its inputs are and in what order, which `validate` enforces: count takes one event; ratio two events, numerator then denominator; rate one event, counted per hour of window; time_in_state one attribute input with `equals` set; cycle_time one event, whose successive intervals are summarised; oee three, in order the attribute input whose `equals` marks available time, the event counting units produced, and the event counting units rejected."
+        },
+        "inputs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/kpiInput" }
+        },
+        "unit": { "type": ["string", "null"] },
+        "ideal_cycle_time_s": {
+          "type": ["number", "null"],
+          "exclusiveMinimum": 0,
+          "description": "Required by oee and defaulted by nothing. The ideal cycle time is a number to be measured on the plant; defaulting it would make every OEE a fabrication, so the engine refuses an oee KPI without one."
+        }
+      }
+    },
+
+    "kpiInput": {
+      "description": "What a KPI folds over: events a rule emitted, or an attribute's value.",
+      "oneOf": [
+        {
+          "title": "event",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "spec"],
+          "properties": {
+            "kind": { "const": "event" },
+            "spec": {
+              "type": "string",
+              "minLength": 1,
+              "description": "An event name some rule in this model emits."
+            }
+          }
+        },
+        {
+          "title": "attr",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "spec"],
+          "properties": {
+            "kind": { "const": "attr" },
+            "spec": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["attr"],
+              "properties": {
+                "attr": { "$ref": "#/$defs/id" },
+                "equals": {
+                  "type": ["boolean", "integer", "number", "string", "null"],
+                  "description": "The value the attribute must hold to contribute. Absent means any value. Written as the literal it is -- true, 3, 1.5, \"auto\" -- and read back as the type the literal implies."
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+
+    "shiftCalendar": {
+      "title": "ShiftCalendar",
+      "description": "The time blocks KPIs are calculated over. Windows are keyed on the shift and its local date, which leaves daylight saving to the timezone database.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tz"],
+      "default": { "tz": "UTC", "starts": [] },
+      "properties": {
+        "tz": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An IANA timezone name, e.g. Europe/London. Checked against the timezone database when the model is parsed."
+        },
+        "starts": {
+          "type": "array",
+          "maxItems": 256,
+          "default": [],
+          "items": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$",
+            "description": "A local time of day, HH:MM:SS."
+          },
+          "description": "The local times at which shifts start. Empty is the default single 24-hour shift from 00:00, so a model works with nobody authoring a calendar. At most 256, because a window is numbered within its local date by a single byte and the 257th would land on top of the first."
+        }
+      }
+    }
+  }
+}

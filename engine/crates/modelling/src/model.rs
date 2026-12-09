@@ -19,6 +19,24 @@
 //!
 //! Evaluation lives elsewhere — transforms, rules, windows and KPIs each have
 //! their own module, and each imports these types rather than restating them.
+//!
+//! # The schema beside these types
+//!
+//! `schemas/model.schema.json` publishes the shape of a model file, for a UI,
+//! a CLI or anything else outside the engine that authors one. Unlike the wire
+//! contracts, these types are **not** generated from it: `cargo typify` renders
+//! a union as `Variant0(i64) … VariantN` and cannot produce
+//! `BTreeMap<i64, String>`, [`Tz`], `Vec<NaiveTime>`, the newtype ids or the
+//! `Default` on [`Transform::None`], so generating them would cost the engine
+//! its API and its parse errors. The two are held together instead by
+//! `tests/model_schema.rs`, which fails if a variant exists on one side and not
+//! the other — including at compile time, for a variant added here.
+//!
+//! The schema governs shape only. [`validate`] enforces what no JSON Schema
+//! can: that ids are unique, that every path sits under the root, that a
+//! `raw_topic` names the attribute's own gateway and source, and that a KPI's
+//! inputs are the right kinds in the right order. A file the schema accepts may
+//! still be refused here, and the error says why.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

@@ -180,6 +180,15 @@ Both are files, both are JSON, and they are not the same kind of thing at all.
 A rough analogy: the **schema** is the grammar of the language; the **model**
 is the sentence you write about your particular factory.
 
+One file blurs the line, so it is worth naming: `schemas/model.schema.json` is
+a schema **for a model** — the grammar for writing that sentence. It says a
+model must have a revision, that an attribute needs an address and a machine
+signal, that a shift start looks like `06:00:00`. It exists so that a tool
+someone builds later — a web page for editing a line, say — can check a model
+before handing it over, and can tell the person what is wrong while they are
+still typing. It is not one of the six message schemas, and nothing is
+generated from it.
+
 | Term | What it means |
 | --- | --- |
 | **Attribute** | One line of the model: *this machine signal* → *this human-readable address*, with any unit conversion. |

@@ -17,7 +17,7 @@ every term means, without assuming any of the vocabulary this file uses.
 
 | Path | What it is |
 | --- | --- |
-| `schemas/` | The message contracts. Edited by hand; everything else is generated from them. |
+| `schemas/` | The contracts. Edited by hand. The six message schemas generate the Go and Rust types; `model.schema.json` does not, and says why. |
 | `gateway/` | Go. Reads OPC UA, buffers to disk, publishes to MQTT. |
 | `engine/crates/historian/` | Rust. Subscribes to the tree, writes to TimescaleDB. |
 | `engine/crates/modelling/` | Rust. The modelling engine: raw tags in, the ISA-95 tree of states, events and KPIs out. |
