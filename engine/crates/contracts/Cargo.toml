@@ -6,11 +6,13 @@ license.workspace = true
 
 [dependencies]
 serde = { workspace = true }
-serde_json = { workspace = true }
 chrono = { workspace = true }
 regress = { workspace = true }
 
 [dev-dependencies]
-jsonschema = "0.30.0"
+# serde_json is used only by the tests: the generated types derive
+# serde but name no serde_json type.
+serde_json = { workspace = true }
+jsonschema = { workspace = true }
+url = { workspace = true }
 num-bigint = "0.4.6"
-url = "2.5.4"
