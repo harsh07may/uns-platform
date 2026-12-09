@@ -37,9 +37,21 @@ CREATE TABLE IF NOT EXISTS models (
     seeded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     -- NULL takes the engine's default. Added after the table first shipped, so
     -- the ALTER below is what an existing database gets.
-    sealing_fallback_s DOUBLE PRECISION
+    sealing_fallback_s DOUBLE PRECISION,
+    -- The lifecycle. A row that existed before these columns is `active`,
+    -- which is what every row meant when `state` did not exist.
+    state       TEXT NOT NULL DEFAULT 'active'
+                CHECK (state IN ('draft', 'active', 'retired')),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    activated_at TIMESTAMPTZ,
+    created_by  TEXT
 );
 ALTER TABLE models ADD COLUMN IF NOT EXISTS sealing_fallback_s DOUBLE PRECISION;
+ALTER TABLE models ADD COLUMN IF NOT EXISTS state TEXT NOT NULL DEFAULT 'active'
+    CHECK (state IN ('draft', 'active', 'retired'));
+ALTER TABLE models ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE models ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ;
+ALTER TABLE models ADD COLUMN IF NOT EXISTS created_by TEXT;
 
 CREATE TABLE IF NOT EXISTS model_shifts (
     model_revision TEXT PRIMARY KEY REFERENCES models (revision) ON DELETE CASCADE,
@@ -105,12 +117,69 @@ fn lost_a_create_race(e: &tokio_postgres::Error) -> bool {
     )
 }
 
+/// One active revision per root, which is the lifecycle's whole point.
+///
+/// `root` is the line's identity: a revision that changes its root changes
+/// every topic it publishes, so it *is* a different line. There is deliberately
+/// no separate `line` column -- `model.schema.json` is
+/// `additionalProperties: false`, so one could not come from the document, and
+/// it would duplicate `root` under another name.
+///
+/// This index turns the engine's boot-time refusal of a topic collision into a
+/// guarantee: the collision can no longer be written.
+const ONE_ACTIVE_PER_ROOT: &str = "CREATE UNIQUE INDEX IF NOT EXISTS models_one_active_per_root
+         ON models (root) WHERE state = 'active'";
+
+/// Retires every active revision but one per root, keeping the lowest by
+/// revision string.
+///
+/// A database written before `state` existed can hold two models on one root.
+/// The engine already refuses to run the second -- `boot` rejects the topic
+/// collision and keeps the first by revision order -- so this changes which
+/// row is *recorded* as active, never which model runs. Without it the index
+/// below could never be created on such a database, and the engine would fail
+/// to boot for good.
+const RETIRE_DUPLICATE_ACTIVES: &str = "
+UPDATE models SET state = 'retired'
+ WHERE state = 'active'
+   AND revision NOT IN (
+       SELECT DISTINCT ON (root) revision
+         FROM models WHERE state = 'active'
+        ORDER BY root, revision)";
+
 /// Creates the engine's tables if they are not there. Safe at every boot, and
 /// safe when two processes boot at once.
 pub async fn ensure_schema(client: &Client) -> Result<(), ModelError> {
     let mut attempts = 0usize;
     loop {
         match client.batch_execute(DDL).await {
+            Ok(()) => break,
+            Err(e) => {
+                attempts += 1;
+                if attempts > CREATE_RETRIES || !lost_a_create_race(&e) {
+                    return Err(e.into());
+                }
+            }
+        }
+    }
+
+    // Before the index, not after: the index cannot be created while a root
+    // holds two active revisions, and a database from before the lifecycle
+    // existed may.
+    let retired = client.execute(RETIRE_DUPLICATE_ACTIVES, &[]).await?;
+    if retired > 0 {
+        tracing::warn!(
+            retired,
+            "two or more revisions of one line were recorded active; the lowest \
+             revision of each line stays active and the rest are now retired. \
+             The engine was already running only the first of each -- this \
+             records what it was already doing."
+        );
+    }
+
+    attempts = 0;
+    loop {
+        match client.batch_execute(ONE_ACTIVE_PER_ROOT).await {
             Ok(()) => return Ok(()),
             Err(e) => {
                 attempts += 1;
@@ -122,13 +191,65 @@ pub async fn ensure_schema(client: &Client) -> Result<(), ModelError> {
     }
 }
 
-/// Reads a model from JSON, validates it, and stores it as the given revision,
-/// replacing that revision if it is already there. Returns the revision.
+/// What seeding a file did.
+///
+/// Seeding is idempotent, and has to be: compose runs the engine with
+/// `--seed-dir` on *every* boot, and a seed that re-activated a fixture would
+/// violate `models_one_active_per_root` the moment an operator activated their
+/// own revision of that line -- making the engine crash-loop under
+/// `restart: unless-stopped`, with the stored configuration unreachable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seeded {
+    /// The revision was already stored. Nothing was written, in any state: a
+    /// revision's meaning must not change, or every stored sample carrying it
+    /// becomes unattributable.
+    AlreadyStored,
+    /// Written as a draft, because this line already has an active revision
+    /// that someone chose. Worth saying out loud at boot, because it reads
+    /// like a failed seed otherwise: the fixture for this line will never take
+    /// effect again until it is activated.
+    Draft,
+    /// Written and active: this line had no active revision.
+    Active,
+}
+
+impl Seeded {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Seeded::AlreadyStored => "already stored",
+            Seeded::Draft => "stored as a draft",
+            Seeded::Active => "stored and active",
+        }
+    }
+}
+
+/// The revision a seed file holds, and what seeding it did.
+#[derive(Debug, Clone)]
+pub struct Seed {
+    pub revision: String,
+    pub outcome: Seeded,
+}
+
+/// How many times a lost race for a root's active slot is retried.
+///
+/// Two engines booting at once can both find no active revision for a root;
+/// the loser violates `models_one_active_per_root`. One retry is enough: the
+/// second pass finds the winner's row and writes a draft instead.
+const ACTIVE_RETRIES: usize = 2;
+
+fn lost_the_active_slot(e: &ModelError) -> bool {
+    let ModelError::Database(e) = e else {
+        return false;
+    };
+    e.code() == Some(&SqlState::UNIQUE_VIOLATION)
+}
+
+/// Reads a model from JSON, validates it, and stores it if the revision is new.
 ///
 /// Validation runs before anything is written, so a model with three problems
 /// reports all three rather than failing on whichever constraint the database
 /// reached first.
-pub async fn seed_from_json(client: &Client, path: &Path) -> Result<String, ModelError> {
+pub async fn seed_from_json(client: &Client, path: &Path) -> Result<Seed, ModelError> {
     let json = std::fs::read_to_string(path).map_err(|source| ModelError::Io {
         path: path.display().to_string(),
         source,
@@ -139,15 +260,35 @@ pub async fn seed_from_json(client: &Client, path: &Path) -> Result<String, Mode
         problems,
     })?;
 
+    let mut attempts = 0usize;
+    loop {
+        match seed_once(client, &model).await {
+            Ok(outcome) => {
+                return Ok(Seed {
+                    revision: model.revision,
+                    outcome,
+                })
+            }
+            Err(e) => {
+                attempts += 1;
+                if attempts >= ACTIVE_RETRIES || !lost_the_active_slot(&e) {
+                    return Err(e);
+                }
+            }
+        }
+    }
+}
+
+async fn seed_once(client: &Client, model: &Model) -> Result<Seeded, ModelError> {
     // One transaction: a half-written revision would load as a model with
     // attributes and no rules, which looks like a working model that never
     // fires. `&Client` rather than `&mut Client` is the interface the rest of
     // the engine holds, so the transaction is driven by statement.
     client.batch_execute("BEGIN").await?;
-    match write(client, &model).await {
-        Ok(()) => {
+    match seed_within(client, model).await {
+        Ok(outcome) => {
             client.batch_execute("COMMIT").await?;
-            Ok(model.revision)
+            Ok(outcome)
         }
         Err(e) => {
             let _ = client.batch_execute("ROLLBACK").await;
@@ -156,16 +297,44 @@ pub async fn seed_from_json(client: &Client, path: &Path) -> Result<String, Mode
     }
 }
 
-async fn write(client: &Client, m: &Model) -> Result<(), ModelError> {
-    // Replace rather than merge: the children cascade, so a revision reseeded
-    // after an attribute was removed does not keep the removed one.
+async fn seed_within(client: &Client, m: &Model) -> Result<Seeded, ModelError> {
+    let stored = client
+        .query_opt(
+            "SELECT state FROM models WHERE revision = $1",
+            &[&m.revision],
+        )
+        .await?;
+    if stored.is_some() {
+        return Ok(Seeded::AlreadyStored);
+    }
+
+    let taken = client
+        .query_opt(
+            "SELECT revision FROM models WHERE root = $1 AND state = 'active'",
+            &[&m.root],
+        )
+        .await?
+        .is_some();
+    let state = if taken { "draft" } else { "active" };
+
+    write(client, m, state).await?;
+    Ok(if taken { Seeded::Draft } else { Seeded::Active })
+}
+
+async fn write(client: &Client, m: &Model, state: &str) -> Result<(), ModelError> {
+    // Replace rather than merge: the children cascade, so a revision rewritten
+    // after an attribute was removed does not keep the removed one. Nothing in
+    // the system rewrites a revision today -- seeding skips one that exists and
+    // the control API refuses one -- but the delete keeps that a property of
+    // this function rather than of its callers.
     client
         .execute("DELETE FROM models WHERE revision = $1", &[&m.revision])
         .await?;
     client
         .execute(
-            "INSERT INTO models (revision, root, sealing_fallback_s) VALUES ($1, $2, $3)",
-            &[&m.revision, &m.root, &m.sealing_fallback_s],
+            "INSERT INTO models (revision, root, sealing_fallback_s, state, activated_at)
+             VALUES ($1, $2, $3, $4, CASE WHEN $4 = 'active' THEN now() END)",
+            &[&m.revision, &m.root, &m.sealing_fallback_s, &state],
         )
         .await?;
     client
@@ -232,16 +401,22 @@ async fn write(client: &Client, m: &Model) -> Result<(), ModelError> {
     Ok(())
 }
 
-/// Every stored model, each with its attributes, rules and KPIs. Ordered by id
-/// within a model, so a seeded model and a loaded one compare equal.
+/// Every **active** model, each with its attributes, rules and KPIs. Ordered by
+/// id within a model, so a seeded model and a loaded one compare equal.
+///
+/// Drafts and retired revisions are stored, readable through the control API,
+/// and not run. That is the whole lifecycle: a model takes effect when it is
+/// activated and the engine next starts, not when it is written.
 pub async fn load_models(client: &Client) -> Result<Vec<Model>, ModelError> {
     // One snapshot across all four tables. The reads below are separate
-    // statements, and a re-seed landing between two of them — exactly what the
-    // control API does, and what `seed_from_json`'s own transaction exists to
-    // make atomic — would otherwise return a torn model: one revision's
-    // attributes with the previous revision's rules. That loads as a working
-    // model whose rules never fire. Repeatable read gives every statement the
-    // snapshot the first one took; read only, because nothing here writes.
+    // statements, and a write landing between two of them would otherwise
+    // return a torn model: one revision's attributes with another revision's
+    // rules. That loads as a working model whose rules never fire. The write
+    // that moves under this reader is activation — retiring the revision a
+    // line is running and activating another, one transaction in the control
+    // API — which this filter makes visible as attributes and rules from two
+    // different revisions. Repeatable read gives every statement the snapshot
+    // the first one took; read only, because nothing here writes.
     client
         .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .await?;
@@ -260,7 +435,9 @@ pub async fn load_models(client: &Client) -> Result<Vec<Model>, ModelError> {
 async fn read_models(client: &Client) -> Result<Vec<Model>, ModelError> {
     let rows = client
         .query(
-            "SELECT revision, root, sealing_fallback_s FROM models ORDER BY revision",
+            "SELECT revision, root, sealing_fallback_s FROM models
+              WHERE state = 'active'
+              ORDER BY revision",
             &[],
         )
         .await?;

@@ -177,6 +177,21 @@ e2e-stack:
 # or a historian failure -- hid every result after it, which is the same way a
 # cargo runner stopping at its first failing binary hid the tests behind it.
 # One shell, one status, so a regression in one suite cannot conceal another.
+# Every suite runs even when an earlier one fails, and the target fails if any
+# of them did. The recipe is one shell command, so it carries no comments: a
+# comment line in the middle ends the continuation, and `status` set in one
+# shell is not the `status` the next one reads -- which is how this target used
+# to report success while a suite was failing.
+#
+# Three suites must not run in parallel with themselves:
+#   - gateway's, via `go test -p 1`: they share the stack.
+#   - modelling's: they share the `models` table, and one drops the partial
+#     unique index to recreate a pre-lifecycle database while another attaches
+#     a trigger that refuses inserts.
+#   - control's: they share the samples and topics tables and clear everything
+#     under demo/ and _meta/ between them, so in parallel one test deletes the
+#     rows another just inserted and the failure reads as a foreign key
+#     violation in unrelated code.
 test-integration:
 	cd engine && cargo build --release -p opcua-testserver
 	$(COMPOSE) stop historian
@@ -184,8 +199,8 @@ test-integration:
 	(cd gateway && go test -p 1 -tags integration -count=1 -timeout 20m ./...) || status=1; \
 	$(COMPOSE) start historian; \
 	(cd engine && cargo test --no-fail-fast -p historian --test store -- --ignored) || status=1; \
-	(cd engine && cargo test --no-fail-fast -p modelling -- --ignored) || status=1; \
-	(cd engine && cargo test --no-fail-fast -p control -- --ignored) || status=1; \
+	(cd engine && cargo test --no-fail-fast -p modelling -- --ignored --test-threads=1) || status=1; \
+	(cd engine && cargo test --no-fail-fast -p control -- --ignored --test-threads=1) || status=1; \
 	if [ $$status -ne 0 ]; then echo "test-integration: at least one suite failed"; fi; \
 	exit $$status
 

@@ -2,8 +2,12 @@
 //!
 //! The database tests are `#[ignore]`d, because CI's Rust job has no stack and
 //! a plain `cargo test` has to pass without one. Run them with
-//! `cargo test -p modelling --test model -- --ignored`, once `make stack-up`
-//! has brought the database up.
+//! `cargo test -p modelling --test model -- --ignored --test-threads=1`, once
+//! `make stack-up` has brought the database up. Single-threaded because they
+//! share the `models` table: one drops the partial unique index to recreate a
+//! database that predates the lifecycle, and another attaches a trigger that
+//! refuses inserts, so in parallel they break each other rather than what they
+//! are testing.
 
 use std::path::{Path, PathBuf};
 
@@ -11,7 +15,7 @@ use modelling::model::{
     validate, AttrId, AttrKind, Attribute, Kpi, KpiId, KpiInput, KpiKind, Model, Rule, RuleId,
     RuleKind, ShiftCalendar, Transform, Value,
 };
-use modelling::schema::{ensure_schema, load_models, seed_from_json};
+use modelling::schema::{ensure_schema, load_models, seed_from_json, Seeded};
 use tokio_postgres::{Client, NoTls};
 
 const DATABASE_URL: &str = "postgres://uns:uns@localhost:5432/uns";
@@ -542,23 +546,27 @@ async fn seeding_then_loading_round_trips_a_model() {
     ensure_schema(&client).await.expect("ensure_schema");
 
     for (i, name) in ["rig.json", "water-treatment.json"].iter().enumerate() {
-        // The fixture's own revision, replaced with one unique to this run so
-        // parallel tests and repeat runs do not collide.
-        let mut expected = load_fixture(name);
+        // The fixture's own revision and root, replaced with ones unique to
+        // this run so parallel tests and repeat runs do not collide -- a root
+        // especially, since only one revision of a root may be active.
         let revision = revision(&format!("roundtrip-{i}"));
+        let mut expected = with_root(&load_fixture(name), &root(&format!("roundtrip-{i}")));
         expected.revision = revision.clone();
-        let path = std::env::temp_dir().join(format!("{revision}.json"));
-        std::fs::write(
-            &path,
-            serde_json::to_vec_pretty(&expected).expect("re-encode"),
-        )
-        .expect("write the seed file");
+        let path = write_seed(&expected);
         cleanup(&client, &revision).await;
 
         let seeded = seed_from_json(&client, &path)
             .await
             .unwrap_or_else(|e| panic!("seed {name}: {e}"));
-        assert_eq!(seeded, revision, "seeding reports the revision it stored");
+        assert_eq!(
+            seeded.revision, revision,
+            "seeding reports the revision it stored"
+        );
+        assert_eq!(
+            seeded.outcome,
+            Seeded::Active,
+            "the first revision of a line is the one that runs"
+        );
 
         let loaded = load_models(&client).await.expect("load the models");
         let mine = loaded
@@ -567,11 +575,13 @@ async fn seeding_then_loading_round_trips_a_model() {
             .unwrap_or_else(|| panic!("the seeded revision must load back: {revision}"));
         assert_eq!(mine, &expected, "{name} loads back as the model seeded");
 
-        // Seeding the same revision again replaces it rather than duplicating
-        // it, because Plan 3's control API will write these same tables.
-        seed_from_json(&client, &path)
+        // Seeding the same revision again writes nothing. Compose seeds on
+        // every boot, and a revision whose meaning could change would make
+        // every stored sample carrying it unattributable.
+        let again = seed_from_json(&client, &path)
             .await
             .unwrap_or_else(|e| panic!("re-seed {name}: {e}"));
+        assert_eq!(again.outcome, Seeded::AlreadyStored);
         let loaded = load_models(&client).await.expect("reload the models");
         assert_eq!(
             loaded.iter().filter(|m| m.revision == revision).count(),
@@ -584,52 +594,529 @@ async fn seeding_then_loading_round_trips_a_model() {
     }
 }
 
-/// `load_models` reads four tables in four statements. A re-seed landing
-/// between two of them -- which is what Plan 3's control API will be doing,
-/// and what `seed_from_json`'s own transaction exists to make atomic on the
-/// writing side -- would hand back a torn model: one revision's attributes
-/// with the other's rules. That loads without complaint and never fires,
-/// because its rules reference attributes the evaluator does not have.
-///
-/// Two shapes of one revision are seeded alternately, differing in every
-/// attribute id, so any load that mixes them is visible as a rule or KPI
-/// pointing at an attribute the same load did not read.
+/// The lifecycle: a line has at most one active revision, and only that one
+/// runs. A draft is stored, readable and not run.
 #[tokio::test]
 #[ignore = "needs the compose database: make stack-up"]
-async fn load_models_does_not_tear_a_model_being_reseeded() {
+async fn a_second_revision_of_a_line_is_seeded_as_a_draft_and_does_not_run() {
+    let client = connect().await;
+    ensure_schema(&client).await.expect("ensure_schema");
+
+    let line = root("second-revision");
+    let mut first = with_root(&load_fixture("rig.json"), &line);
+    first.revision = revision("lifecycle-first");
+    let mut second = first.clone();
+    second.revision = revision("lifecycle-second");
+
+    let first_path = write_seed(&first);
+    let second_path = write_seed(&second);
+
+    let a = seed_from_json(&client, &first_path)
+        .await
+        .expect("seed first");
+    assert_eq!(a.outcome, Seeded::Active);
+    let b = seed_from_json(&client, &second_path)
+        .await
+        .expect("seed second");
+    assert_eq!(
+        b.outcome,
+        Seeded::Draft,
+        "a line that already has an active revision takes a draft, not a second active"
+    );
+
+    let loaded = load_models(&client).await.expect("load");
+    let on_this_line: Vec<&str> = loaded
+        .iter()
+        .filter(|m| m.root == line)
+        .map(|m| m.revision.as_str())
+        .collect();
+    assert_eq!(
+        on_this_line,
+        vec![first.revision.as_str()],
+        "the engine runs the active revision and nothing else"
+    );
+
+    // And the draft really is stored, not dropped: the control API reads it.
+    let stored: i64 = client
+        .query_one(
+            "SELECT count(*) FROM models WHERE revision = $1 AND state = 'draft'",
+            &[&second.revision],
+        )
+        .await
+        .expect("count")
+        .get(0);
+    assert_eq!(stored, 1, "the draft was not stored");
+
+    // `activated_at` is when a revision took the line, so a draft has none.
+    // The console shows it, and "activated" on something that never ran is a
+    // lie no amount of UI can correct.
+    for (revision, activated) in [(&first.revision, true), (&second.revision, false)] {
+        let at: Option<std::time::SystemTime> = client
+            .query_one(
+                "SELECT activated_at FROM models WHERE revision = $1",
+                &[revision],
+            )
+            .await
+            .expect("read activated_at")
+            .get(0);
+        assert_eq!(
+            at.is_some(),
+            activated,
+            "{revision}: activated_at is {}, but this revision {} active",
+            if at.is_some() { "set" } else { "null" },
+            if activated { "is" } else { "is not" }
+        );
+    }
+
+    cleanup(&client, &first.revision).await;
+    cleanup(&client, &second.revision).await;
+}
+
+/// The guarantee the partial unique index exists for. Two active revisions on
+/// one root publish to the same topics, each with its own `seq`, and the
+/// historian's dedup index drops whichever lands second -- silently, and not
+/// reliably the same one.
+#[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
+async fn one_line_cannot_have_two_active_revisions() {
+    let client = connect().await;
+    ensure_schema(&client).await.expect("ensure_schema");
+
+    let line = root("two-actives");
+    let mut first = with_root(&load_fixture("rig.json"), &line);
+    first.revision = revision("collide-first");
+    let mut second = first.clone();
+    second.revision = revision("collide-second");
+
+    seed_from_json(&client, &write_seed(&first))
+        .await
+        .expect("seed first");
+    seed_from_json(&client, &write_seed(&second))
+        .await
+        .expect("seed second");
+
+    let err = client
+        .execute(
+            "UPDATE models SET state = 'active' WHERE revision = $1",
+            &[&second.revision],
+        )
+        .await
+        .expect_err("a second active revision of one line must not be writable");
+    assert_eq!(
+        err.code(),
+        Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION),
+        "refused for the wrong reason: {err}"
+    );
+
+    cleanup(&client, &first.revision).await;
+    cleanup(&client, &second.revision).await;
+}
+
+/// Two engines booting at once, both seeding a different revision of the same
+/// line: both find the line unclaimed, and the loser hits
+/// `models_one_active_per_root`. A seed failure is fatal under compose's
+/// `restart: unless-stopped`, so the loser has to retry and settle for a draft
+/// rather than crash the engine that drew the short straw.
+///
+/// The race is forced rather than hoped for. An uncommitted active row is
+/// invisible to the seeder's `SELECT` but owns the index entry, so the seeder
+/// necessarily reads an unclaimed line and then blocks on its own `INSERT`.
+/// The test waits for it to be blocked -- which is the proof the first pass
+/// really did lose -- before committing the row it is blocked on.
+#[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
+async fn a_seed_that_loses_the_race_for_a_line_retries_as_a_draft() {
+    let mut blocker = connect().await;
+    let seeder = connect().await;
+    let watcher = connect().await;
+    ensure_schema(&blocker).await.expect("ensure_schema");
+
+    let line = root("race");
+    let winner = revision("race-winner");
+    let mut loser = with_root(&load_fixture("rig.json"), &line);
+    loser.revision = revision("race-loser");
+    let path = write_seed(&loser);
+
+    let tx = blocker.transaction().await.expect("begin");
+    tx.execute(
+        "INSERT INTO models (revision, root, state, activated_at)
+         VALUES ($1, $2, 'active', now())",
+        &[&winner, &line],
+    )
+    .await
+    .expect("claim the line without committing");
+
+    let seeding = tokio::spawn(async move {
+        let seed = seed_from_json(&seeder, &path).await;
+        (seeder, path, seed)
+    });
+
+    // Wait for the seeder to be blocked on the uncommitted row's index entry.
+    let blocked = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut waiting = false;
+    while !waiting && std::time::Instant::now() < blocked {
+        waiting = watcher
+            .query_one(
+                "SELECT count(*) > 0 FROM pg_stat_activity
+                  WHERE datname = current_database()
+                    AND wait_event_type = 'Lock'
+                    AND query LIKE '%INSERT INTO models %'",
+                &[],
+            )
+            .await
+            .expect("read pg_stat_activity")
+            .get(0);
+        if !waiting {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+    assert!(
+        waiting,
+        "the seeder never blocked on the claimed line, so this run never raced"
+    );
+
+    tx.commit().await.expect("commit the winning claim");
+
+    let (seeder, path, seed) = seeding.await.expect("the seeding task");
+    let seed =
+        seed.unwrap_or_else(|e| panic!("the engine that lost the race must not fail to boot: {e}"));
+    assert_eq!(
+        seed.outcome,
+        Seeded::Draft,
+        "the loser must settle for a draft, not take the line back"
+    );
+
+    let active: String = seeder
+        .query_one(
+            "SELECT revision FROM models WHERE root = $1 AND state = 'active'",
+            &[&line],
+        )
+        .await
+        .expect("one active revision")
+        .get(0);
+    assert_eq!(active, winner, "the line changed hands under the winner");
+
+    cleanup(&seeder, &winner).await;
+    cleanup(&seeder, &loser.revision).await;
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Only a lost race for a line is retried. Every other failure is the seed
+/// file's own problem and gets one attempt: retrying a model the database has
+/// already refused on its merits just does the same work twice and reports the
+/// second refusal instead of the first.
+///
+/// A trigger on `models` refuses the insert with a chosen SQLSTATE and counts
+/// the attempts in a sequence, which `nextval` advances outside the
+/// transaction the refusal rolls back.
+#[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
+async fn a_failure_that_is_not_a_lost_race_is_not_retried() {
+    // `ACTIVE_RETRIES` is private; this is the bound it sets.
+    const ATTEMPTS_WHEN_RETRIED: i64 = 2;
+
+    let client = connect().await;
+    let admin = connect().await;
+    ensure_schema(&client).await.expect("ensure_schema");
+
+    let mut m = with_root(&load_fixture("rig.json"), &root("not-a-race"));
+    m.revision = revision("not-a-race");
+    let path = write_seed(&m);
+
+    let refuse_with = |code: &str| {
+        format!(
+            "CREATE OR REPLACE FUNCTION test_refuse_models_insert() RETURNS trigger
+             LANGUAGE plpgsql AS $fn$
+             BEGIN
+               PERFORM nextval('test_seed_attempts');
+               RAISE EXCEPTION 'refused by the test' USING ERRCODE = '{code}';
+             END $fn$"
+        )
+    };
+
+    admin
+        .batch_execute(
+            "CREATE SEQUENCE IF NOT EXISTS test_seed_attempts;
+             ALTER SEQUENCE test_seed_attempts RESTART",
+        )
+        .await
+        .expect("create the attempt counter");
+    admin
+        .batch_execute(&refuse_with("check_violation"))
+        .await
+        .expect("create the refusing trigger function");
+    admin
+        .batch_execute(
+            "CREATE TRIGGER test_refuse_models_insert BEFORE INSERT ON models
+             FOR EACH ROW EXECUTE FUNCTION test_refuse_models_insert()",
+        )
+        .await
+        .expect("attach the trigger");
+
+    let plain = seed_from_json(&client, &path).await;
+    let plain_attempts = attempts(&admin).await;
+
+    admin
+        .batch_execute(&refuse_with("unique_violation"))
+        .await
+        .expect("refuse with a lost-race code instead");
+    admin
+        .batch_execute("ALTER SEQUENCE test_seed_attempts RESTART")
+        .await
+        .expect("reset the counter");
+
+    let raced = seed_from_json(&client, &path).await;
+    let raced_attempts = attempts(&admin).await;
+
+    // Drop the trigger before asserting: a failed assertion panics, and every
+    // later test writes to this table.
+    let _ = admin
+        .batch_execute(
+            "DROP TRIGGER IF EXISTS test_refuse_models_insert ON models;
+             DROP FUNCTION IF EXISTS test_refuse_models_insert();
+             DROP SEQUENCE IF EXISTS test_seed_attempts",
+        )
+        .await;
+    cleanup(&client, &m.revision).await;
+    let _ = std::fs::remove_file(&path);
+
+    let e = plain.expect_err("the trigger refused the insert");
+    assert!(
+        matches!(e, modelling::model::ModelError::Database(_)),
+        "the refusal must reach the caller as itself, not as {e}"
+    );
+    assert_eq!(
+        plain_attempts, 1,
+        "a refusal that is not a lost race must be attempted once, not {plain_attempts} times"
+    );
+    raced.expect_err("the trigger refused this one too");
+    assert_eq!(
+        raced_attempts, ATTEMPTS_WHEN_RETRIED,
+        "a lost race must be retried and then give up, not attempted {raced_attempts} times"
+    );
+}
+
+/// How many inserts into `models` the refusing trigger has counted.
+async fn attempts(client: &Client) -> i64 {
+    let row = client
+        .query_one("SELECT last_value, is_called FROM test_seed_attempts", &[])
+        .await
+        .expect("read the attempt counter");
+    let called: bool = row.get("is_called");
+    if called {
+        row.get("last_value")
+    } else {
+        0
+    }
+}
+
+/// The crash loop this design exists to prevent.
+///
+/// Compose runs the engine with `--seed-dir` on every boot and a seed failure
+/// is fatal under `restart: unless-stopped`. So: activate your own revision of
+/// a line, restart the engine to adopt it -- which *is* the activation
+/// procedure -- and a seed that re-activated the fixture would violate the
+/// index and the engine would never come back.
+#[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
+async fn seeding_a_fixture_again_does_not_fight_an_operators_activation() {
+    let client = connect().await;
+    ensure_schema(&client).await.expect("ensure_schema");
+
+    let line = root("operator-wins");
+    let mut fixture = with_root(&load_fixture("rig.json"), &line);
+    fixture.revision = revision("fixture");
+    let fixture_path = write_seed(&fixture);
+    seed_from_json(&client, &fixture_path)
+        .await
+        .expect("seed the fixture");
+
+    // The operator writes their own revision and activates it, which is one
+    // transaction retiring the old and activating the new.
+    let mut theirs = fixture.clone();
+    theirs.revision = revision("operators");
+    seed_from_json(&client, &write_seed(&theirs))
+        .await
+        .expect("store the operator's revision");
+    client
+        .batch_execute(&format!(
+            "BEGIN;
+             UPDATE models SET state = 'retired' WHERE revision = '{}';
+             UPDATE models SET state = 'active', activated_at = now() WHERE revision = '{}';
+             COMMIT;",
+            fixture.revision, theirs.revision
+        ))
+        .await
+        .expect("activate the operator's revision");
+
+    // The restart. This must not fail, and must not take the line back.
+    let again = seed_from_json(&client, &fixture_path)
+        .await
+        .expect("re-seeding the fixture after an activation must not fail");
+    assert_eq!(again.outcome, Seeded::AlreadyStored);
+
+    let active: String = client
+        .query_one(
+            "SELECT revision FROM models WHERE root = $1 AND state = 'active'",
+            &[&line],
+        )
+        .await
+        .expect("one active revision")
+        .get(0);
+    assert_eq!(
+        active, theirs.revision,
+        "the fixture took the line back from the operator"
+    );
+
+    cleanup(&client, &fixture.revision).await;
+    cleanup(&client, &theirs.revision).await;
+}
+
+/// A database written before `state` existed can hold two models on one root:
+/// the engine refused to run the second but stored it. `ensure_schema` has to
+/// resolve that, or the index can never be created and the engine never boots.
+#[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
+async fn ensure_schema_resolves_a_line_that_was_already_doubly_active() {
+    let client = connect().await;
+    ensure_schema(&client).await.expect("ensure_schema");
+
+    let line = root("already-double");
+    let mut first = with_root(&load_fixture("rig.json"), &line);
+    first.revision = format!("aaa-{}", stamp());
+    let mut second = first.clone();
+    second.revision = format!("zzz-{}", stamp());
+
+    seed_from_json(&client, &write_seed(&first))
+        .await
+        .expect("seed first");
+    seed_from_json(&client, &write_seed(&second))
+        .await
+        .expect("seed second");
+
+    // The state a pre-lifecycle database is in: the index does not exist yet
+    // and both rows are active.
+    client
+        .batch_execute("DROP INDEX IF EXISTS models_one_active_per_root")
+        .await
+        .expect("drop the index");
+    client
+        .execute(
+            "UPDATE models SET state = 'active' WHERE revision = $1",
+            &[&second.revision],
+        )
+        .await
+        .expect("make the second one active too");
+
+    ensure_schema(&client)
+        .await
+        .expect("boot against a database that predates the lifecycle");
+
+    let active: Vec<String> = client
+        .query(
+            "SELECT revision FROM models WHERE root = $1 AND state = 'active'",
+            &[&line],
+        )
+        .await
+        .expect("read")
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    assert_eq!(
+        active,
+        vec![first.revision.clone()],
+        "the engine already ran the first revision by revision order; the \
+         migration must record that, not pick the other one"
+    );
+
+    cleanup(&client, &first.revision).await;
+    cleanup(&client, &second.revision).await;
+}
+
+/// `load_models` reads four tables in four statements, so a write landing
+/// between two of them could hand back a torn model: one revision's
+/// attributes with another revision's rules. That loads without complaint and
+/// then never fires, because its rules reference attributes the evaluator does
+/// not have.
+///
+/// The write that moves under a reader is activation -- retiring the revision
+/// running on a line and activating another -- which is one transaction in the
+/// control API and two `UPDATE`s here. Re-seeding is no longer that write,
+/// because `seed_from_json` leaves a revision that is already stored alone, so
+/// activation churn is the live hazard and the one the reader's
+/// `REPEATABLE READ, READ ONLY` snapshot has to cover.
+///
+/// The two revisions differ in every attribute id, so a load that mixes them
+/// is visible twice over: as two active revisions of one line, and as a rule
+/// or KPI pointing at an attribute the same load did not read.
+#[tokio::test]
+#[ignore = "needs the compose database: make stack-up"]
+async fn load_models_does_not_tear_a_model_being_activated() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
     const LOADS: usize = 400;
 
     let reader = connect().await;
-    let writer = connect().await;
+    let mut writer = connect().await;
     ensure_schema(&reader).await.expect("ensure_schema");
 
-    let revision = revision("torn");
-    let mut first = load_fixture("rig.json");
-    first.revision = revision.clone();
-    let second = with_attr_ids_shifted(&first, 100);
+    let line = root("torn");
+    let mut first = with_root(&load_fixture("rig.json"), &line);
+    first.revision = revision("torn-a");
+    let mut second = with_attr_ids_shifted(&first, 100);
+    second.revision = revision("torn-b");
     let seeds = [write_seed(&first), write_seed(&second)];
 
-    cleanup(&reader, &revision).await;
-    seed_from_json(&writer, &seeds[0])
+    let a = seed_from_json(&writer, &seeds[0])
         .await
-        .unwrap_or_else(|e| panic!("seed the first shape: {e}"));
+        .unwrap_or_else(|e| panic!("seed the line's first revision: {e}"));
+    let b = seed_from_json(&writer, &seeds[1])
+        .await
+        .unwrap_or_else(|e| panic!("seed the line's second revision: {e}"));
+    assert_eq!(a.outcome, Seeded::Active, "the line's first revision runs");
+    assert_eq!(
+        b.outcome,
+        Seeded::Draft,
+        "the second waits for someone to activate it"
+    );
 
+    let revisions = [first.revision.clone(), second.revision.clone()];
     let stop = Arc::new(AtomicBool::new(false));
-    let reseeding = {
+    let activating = {
         let stop = Arc::clone(&stop);
-        let seeds = seeds.clone();
+        let revisions = revisions.clone();
         tokio::spawn(async move {
             let mut n = 0usize;
             while !stop.load(Ordering::Relaxed) {
-                if let Err(e) = seed_from_json(&writer, &seeds[n % 2]).await {
-                    return Err(format!("reseed {n}: {e}"));
-                }
+                let going = &revisions[n % 2];
+                let coming = &revisions[(n + 1) % 2];
+                let tx = writer
+                    .transaction()
+                    .await
+                    .map_err(|e| format!("activation {n}: begin: {e}"))?;
+                // Retire before activating: the partial unique index is
+                // checked statement by statement, not at commit, so the other
+                // order collides with the revision still holding the line.
+                tx.execute(
+                    "UPDATE models SET state = 'retired' WHERE revision = $1",
+                    &[going],
+                )
+                .await
+                .map_err(|e| format!("activation {n}: retire {going}: {e}"))?;
+                tx.execute(
+                    "UPDATE models SET state = 'active', activated_at = now() \
+                       WHERE revision = $1",
+                    &[coming],
+                )
+                .await
+                .map_err(|e| format!("activation {n}: activate {coming}: {e}"))?;
+                tx.commit()
+                    .await
+                    .map_err(|e| format!("activation {n}: commit: {e}"))?;
                 n += 1;
             }
-            Ok(n)
+            Ok::<usize, String>(n)
         })
     };
 
@@ -639,10 +1126,17 @@ async fn load_models_does_not_tear_a_model_being_reseeded() {
     while loads < LOADS && std::time::Instant::now() < deadline && torn.is_none() {
         let models = load_models(&reader).await.expect("load the models");
         loads += 1;
-        let Some(m) = models.iter().find(|m| m.revision == revision) else {
-            // Each re-seed is one transaction, so the revision is never absent.
+        let mine: Vec<&Model> = models
+            .iter()
+            .filter(|m| revisions.contains(&m.revision))
+            .collect();
+        // Exactly one, always: a line has one active revision, and each
+        // activation is one transaction.
+        let [m] = mine.as_slice() else {
             torn = Some(format!(
-                "load {loads} did not see revision {revision} at all"
+                "load {loads} read {} active revisions of {line}, not one: {:?}",
+                mine.len(),
+                mine.iter().map(|m| &m.revision).collect::<Vec<_>>()
             ));
             break;
         };
@@ -650,9 +1144,9 @@ async fn load_models_does_not_tear_a_model_being_reseeded() {
         for r in &m.rules {
             if m.attribute(r.attr).is_none() {
                 torn = Some(format!(
-                    "load {loads}: rule {} references attribute {}, \
+                    "load {loads}: revision {} has rule {} referencing attribute {}, \
                      but this load read attributes {read:?}",
-                    r.id.0, r.attr.0
+                    m.revision, r.id.0, r.attr.0
                 ));
                 break;
             }
@@ -662,9 +1156,9 @@ async fn load_models_does_not_tear_a_model_being_reseeded() {
                 if let KpiInput::Attr { attr, .. } = input {
                     if m.attribute(*attr).is_none() {
                         torn = Some(format!(
-                            "load {loads}: kpi {} references attribute {}, \
+                            "load {loads}: revision {} has kpi {} referencing attribute {}, \
                              but this load read attributes {read:?}",
-                            k.id.0, attr.0
+                            m.revision, k.id.0, attr.0
                         ));
                     }
                 }
@@ -673,19 +1167,22 @@ async fn load_models_does_not_tear_a_model_being_reseeded() {
     }
 
     stop.store(true, Ordering::Relaxed);
-    let reseeds = reseeding.await.expect("the reseeding task");
-    cleanup(&reader, &revision).await;
+    let activations = activating.await.expect("the activating task");
+    for r in &revisions {
+        cleanup(&reader, r).await;
+    }
     for path in &seeds {
         let _ = std::fs::remove_file(path);
     }
 
-    let reseeds = reseeds.unwrap_or_else(|e| panic!("the writer must keep succeeding: {e}"));
+    let activations =
+        activations.unwrap_or_else(|e| panic!("the activating side must keep succeeding: {e}"));
     assert!(torn.is_none(), "{}", torn.unwrap_or_default());
     // Both sides have to have run, or the test proved nothing.
     assert_eq!(loads, LOADS, "every load must have been attempted in time");
     assert!(
-        reseeds > 1,
-        "the model must have been reseeded under the reader, not {reseeds} times"
+        activations > 1,
+        "the line must have been reactivated under the reader, not {activations} times"
     );
 }
 
@@ -707,6 +1204,35 @@ fn with_attr_ids_shifted(m: &Model, by: u32) -> Model {
         }
     }
     m
+}
+
+/// The same model on a line of its own.
+///
+/// `root` is the line's identity and only one revision of a line may be
+/// active, so two tests seeding the same fixture concurrently would fight over
+/// that slot and the loser would be stored as a draft it never asked for.
+/// Every test that seeds gives itself a root nothing else uses.
+fn with_root(m: &Model, root: &str) -> Model {
+    let mut m = m.clone();
+    let old = m.root.clone();
+    let rewrite = |path: &mut String| {
+        if let Some(rest) = path.strip_prefix(&old) {
+            *path = format!("{root}{rest}");
+        }
+    };
+    for a in &mut m.attributes {
+        rewrite(&mut a.path);
+    }
+    for k in &mut m.kpis {
+        rewrite(&mut k.path);
+    }
+    m.root = root.to_string();
+    m
+}
+
+/// A root unique to one test and one run.
+fn root(name: &str) -> String {
+    format!("demo/test/{name}/{}", stamp())
 }
 
 /// A model written out as JSON, for `seed_from_json` to read back.

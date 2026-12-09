@@ -80,8 +80,17 @@ pub async fn boot(
     checkpoint::ensure_schema(client).await?;
 
     for path in seeds {
-        let revision = schema::seed_from_json(client, path).await?;
-        tracing::info!(revision, path = %path.display(), "seeded model");
+        let seed = schema::seed_from_json(client, path).await?;
+        // Said at info, and said plainly, because "stored as a draft" reads
+        // like a failed seed otherwise. Once an operator has activated their
+        // own revision of a line, the fixture for that line is seeded as a
+        // draft and never takes effect again.
+        tracing::info!(
+            revision = %seed.revision,
+            outcome = seed.outcome.as_str(),
+            path = %path.display(),
+            "seeded model"
+        );
     }
 
     // A stored model that fails validation is left out, not fatal: the control

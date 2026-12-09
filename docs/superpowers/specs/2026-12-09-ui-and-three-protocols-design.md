@@ -535,6 +535,79 @@ It validates against `gateway-config.schema.json`, which is why it comes after
 I1 — building the write path twice is the one piece of rework genuinely worth
 avoiding.
 
+#### I6.1 — Model lifecycle and idempotent seeding — **built**
+
+The write path needs somewhere to write. `models` gained `state`
+(`draft`/`active`/`retired`), `created_at`, `activated_at` and `created_by`,
+and `load_models` now returns only the active revisions — so storing a model
+and running it became two different things, which is the whole of the draft
+lifecycle.
+
+**One active revision per line is a database guarantee, not a check.** A
+partial unique index, `models_one_active_per_root ON models (root) WHERE state
+= 'active'`, makes the collision unwritable. `root` is the line's identity: a
+revision that changes its root changes every topic it publishes, so it *is* a
+different line, and there is deliberately no second `line` column —
+`model.schema.json` is `additionalProperties: false`, so one could not come
+from the document and would only duplicate `root` under another name. The
+engine's boot-time refusal of a topic collision stays where it is; the index
+means it can no longer be reached by writing.
+
+**Seeding is idempotent in the strong sense: it never takes a line back.**
+Compose runs the engine with `--seed-dir` on *every* boot, and activating your
+own revision of a line is done by writing it and restarting the engine to adopt
+it. A seed that re-activated its fixture would violate the index on that very
+restart, and a seed failure is fatal under `restart: unless-stopped` — so the
+engine would crash-loop with the stored configuration unreachable. Instead
+`seed_from_json` returns what it did: `AlreadyStored` (the revision exists, and
+nothing is rewritten in any state, because a revision's meaning must not change
+or every stored sample carrying it becomes unattributable), `Draft` (the line
+already has an active revision someone chose) or `Active` (the line was
+unclaimed). The engine logs the outcome at boot, because a fixture stored as a
+draft reads like a failed seed otherwise.
+
+**A database that predates `state` is migrated, not refused.** Such a database
+can hold two models on one root — the engine stored the second and refused to
+run it — and the index could never be created over that, so the engine would
+never boot again. `ensure_schema` retires all but the lowest revision per root
+*before* creating the index, which records what the engine was already doing
+rather than changing which model runs, and warns when it fires.
+
+**Two engines booting at once can both find a line unclaimed**, and the loser
+hits the index. It retries once and settles for a draft rather than failing the
+boot. Only a unique violation is retried: every other refusal is the seed
+file's own problem and gets one attempt.
+
+**The tests that could not fail, made able to.** Postgres is in the dev
+container, so this increment's tests actually run rather than sitting
+`#[ignore]`d. Thirteen mutations of the lifecycle were applied and all thirteen
+caught, which took three new tests:
+
+- The racing seeds are forced, not hoped for: an uncommitted active row is
+  invisible to the seeder's `SELECT` but owns the index entry, so the seeder
+  *must* read an unclaimed line and then block on its own `INSERT`. The test
+  waits for it to be blocked — the proof the first pass really did lose —
+  before committing the row it is blocked on.
+- "Only a lost race is retried" is counted, not assumed: a trigger refuses the
+  insert with a chosen SQLSTATE and counts attempts in a sequence, which
+  `nextval` advances outside the transaction the refusal rolls back.
+- The torn-read test was rewritten. Its old scenario — a revision's rows
+  replaced under a reader — is no longer reachable by any path, since seeding
+  skips an existing revision and the control API will refuse one. What *is*
+  reachable is activation churn, so the test now flips which of two revisions
+  holds a line while loading, and a load that mixes them is visible twice over:
+  as two active revisions of one line, and as a rule pointing at an attribute
+  the same load did not read.
+
+`activated_at` is asserted null on a draft, because "activated" on something
+that never ran is a lie no amount of UI can correct.
+
+One find in passing: `make test-integration` was reporting success while
+suites failed. Its recipe is one shell command built with backslash
+continuations, and a comment line in the middle of it ends the continuation —
+so `status=1` was being set in one shell and read in another. The comments now
+sit above the target.
+
 ### I7 — Onboarding UI, with discovery
 
 The workflow the rest exists to serve: point the platform at a device, see what
