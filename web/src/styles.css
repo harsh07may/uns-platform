@@ -439,3 +439,259 @@ body {
   .cell-tag { max-width: none; white-space: normal; overflow-wrap: anywhere; }
   .schedule td, .schedule thead th { padding: 0 9px; }
 }
+
+/* --- a tag's stored history --------------------------------------------- */
+
+/* Categorical slots for enumerated states.
+   Deliberately not --normal/--warn/--fault: those are IEC 60073 signal
+   colours and mean one thing each. A state like `filling` is an identity,
+   not a status, and painting the fourth state of a tag in fault red would
+   tell a controls engineer something untrue at a glance.
+   Both modes validated against this console's own surfaces with the six
+   checks (lightness band, chroma floor, CVD separation, normal-vision
+   floor, contrast). Light mode warns below 3:1 contrast, which obligates
+   visible labels — every band segment carries its state's name, every
+   state is in the legend, and the table view lists them all. */
+:root {
+  --slot-0: #257de0;
+  --slot-1: #f47230;
+  --slot-2: #00b894;
+  --slot-3: #f2a600;
+  --slot-4: #ee7fac;
+  --trace: #1b4f8f;
+}
+
+:root:not([data-theme="light"]) {
+  @media (prefers-color-scheme: dark) {
+    --slot-0: #338ced;
+    --slot-1: #e76624;
+    --slot-2: #00a888;
+    --slot-3: #d28e05;
+    --slot-4: #e24d8b;
+    --trace: #6ba3e8;
+  }
+}
+
+:root[data-theme="dark"] {
+  --slot-0: #338ced;
+  --slot-1: #e76624;
+  --slot-2: #00a888;
+  --slot-3: #d28e05;
+  --slot-4: #e24d8b;
+  --trace: #6ba3e8;
+}
+
+.schedule tbody tr {
+  cursor: pointer;
+}
+
+.schedule tbody tr:hover {
+  background: var(--panel);
+}
+
+.schedule tbody tr.picked {
+  background: var(--panel);
+  /* The marker is a rule down the left edge rather than a fill, so the row's
+     own quality colours stay readable. */
+  box-shadow: inset 3px 0 0 var(--info);
+}
+
+.schedule tbody tr:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: -2px;
+}
+
+.detail {
+  margin: 18px 0 8px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+}
+
+.detail__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule-faint);
+}
+
+.detail__path {
+  font-family: var(--mono);
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+
+.detail__lineage {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.detail__lineage code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.detail__controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.windows {
+  display: flex;
+  border: 1px solid var(--rule);
+}
+
+.windows__btn {
+  appearance: none;
+  border: 0;
+  border-right: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.windows__btn:last-child { border-right: 0; }
+.windows__btn:hover { color: var(--ink); }
+
+.windows__btn.is-on {
+  background: var(--panel-deep);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.detail__close {
+  appearance: none;
+  border: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  line-height: 1;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.detail__close:hover { color: var(--ink); }
+
+.detail__clipped {
+  margin: 0;
+  padding: 8px 14px;
+  font-size: 12px;
+  color: var(--warn);
+  border-bottom: 1px solid var(--rule-faint);
+}
+
+.trend { padding: 10px 14px 14px; }
+
+.trend__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.trend__invented { color: var(--warn); }
+
+.trend__toggle {
+  appearance: none;
+  border: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+
+.trend__toggle:hover { color: var(--ink); }
+
+.trace {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.trace__grid {
+  stroke: var(--rule-faint);
+  stroke-width: 1;
+}
+
+.trace__axis {
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+
+.trace__tick {
+  fill: var(--ink-soft);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.trace__line {
+  fill: none;
+  stroke: var(--trace);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.trace__head {
+  fill: var(--trace);
+  /* A surface ring, so the head reads as separate from the line it ends. */
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+
+.trace__value {
+  fill: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.trace__flag {
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+
+.trace__flag--stale { fill: var(--warn); }
+.trace__flag--bad { fill: var(--fault); }
+
+.band { fill: var(--slot-0); }
+.band--slot0 { fill: var(--slot-0); }
+.band--slot1 { fill: var(--slot-1); }
+.band--slot2 { fill: var(--slot-2); }
+.band--slot3 { fill: var(--slot-3); }
+.band--slot4 { fill: var(--slot-4); }
+
+/* A run the service could not vouch for keeps its state's hue — the state is
+   still what it is — and is hatched, so quality is not carried by colour. */
+.band--stale, .band--bad {
+  opacity: 0.5;
+  stroke: var(--ink-soft);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.band__label {
+  fill: #ffffff;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.trend__table-wrap {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--rule-faint);
+}
+
+.trend__table { margin: 0; }

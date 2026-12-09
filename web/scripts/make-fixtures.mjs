@@ -139,6 +139,21 @@ const gateways = [...byGateway.entries()].map(([gateway_id, sources], i) => {
   };
 });
 
+// The states an attribute can take, from the model's own transform spec. Only
+// the offline fixture uses this: it lets the history panel invent a band that
+// moves between the states the model actually declares, rather than one flat
+// segment of whatever value happens to be current. It is not part of the read
+// API's shape -- when /v1/history answers, real stored states replace it.
+function exampleStatesOf(model) {
+  const out = {};
+  for (const a of model.attributes) {
+    const t = a.transform?.kind;
+    if (t === "enum_to_text") out[a.path] = [...new Set(Object.values(a.transform.spec))];
+    else if (t === "bit_to_state") out[a.path] = [a.transform.spec.off, a.transform.spec.on];
+  }
+  return out;
+}
+
 const out = {
   site: "plant-1",
   gateways,
@@ -151,6 +166,7 @@ const out = {
     events: [...new Set(model.rules.map((r) => r.event))],
   })),
   freshness: { historian_lag_s: 0.42 },
+  example_states: Object.assign({}, ...models.map(({ model }) => exampleStatesOf(model))),
 };
 
 writeFileSync(
@@ -165,5 +181,7 @@ export const rawFixture = ${JSON.stringify(out, null, 2)} as const;
 `,
 );
 console.log(
-  `fixture: ${out.gateways.length} gateways, ${allSources.length} sources, ${out.readings.length} readings, ${out.models.length} models`,
+  `fixture: ${out.gateways.length} gateways, ${allSources.length} sources, ` +
+    `${out.readings.length} readings, ${out.models.length} models, ` +
+    `${Object.keys(out.example_states).length} enumerated tags`,
 );

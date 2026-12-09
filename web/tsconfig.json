@@ -12,6 +12,9 @@
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,
+    // The test files import `./x.ts` by name because node runs them straight
+    // from source with --experimental-strip-types; nothing here is emitted.
+    "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true
   },
   "include": ["src"]

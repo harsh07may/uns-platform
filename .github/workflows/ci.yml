@@ -77,6 +77,8 @@ jobs:
         run: npm ci --prefix web
       - name: Type-check and build
         run: npm run --prefix web build
+      - name: Test
+        run: npm test --prefix web
 
   # The drills need the whole stack, which takes minutes to build and run, so
   # they are a job of their own rather than part of the unit suites.

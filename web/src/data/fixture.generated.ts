@@ -379,5 +379,22 @@ export const rawFixture = {
   ],
   "freshness": {
     "historian_lag_s": 0.42
+  },
+  "example_states": {
+    "demo/lab/assembly/line1/handling_arm/state/mode": [
+      "stopped",
+      "manual",
+      "auto",
+      "fault"
+    ],
+    "demo/lab/assembly/line1/rack/state/fill_state": [
+      "filling",
+      "full"
+    ],
+    "demo/plant/water/treatment1/transfer_pump/state/mode": [
+      "off",
+      "hand",
+      "auto"
+    ]
   }
 } as const;

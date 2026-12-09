@@ -351,14 +351,58 @@ so every real source rendered with a blank address. Tests built on invented
 shapes could not have caught either one, and `tests/rules.rs` now reads the
 documents in `schemas/examples/valid/` directly.
 
-### I3 — Read-only UI
+### I3 — Read-only UI — **built**
 
-One page per concern: gateways, a source and its tags, the tree. Freshness and
-the historian's lag visible on every screen that shows a value.
+`web/`. One page: the panel strip (sources, historian lag, when the page last
+got an answer), the namespace tree, the tag schedule for the selected node, the
+history panel for a selected tag, and the sources the data is collected from.
+Freshness and the historian's lag are on the strip above every value, and the
+origin banner says, in so many words, when what is on screen came from the
+bundled fixture rather than a plant.
 
 **Acceptance:** bring up the compose stack, open a browser, and see the demo rig
 collecting — without reading a schema or running a query. This is the increment
 that answers *show me*.
+
+**The history panel is what finished it.** `GET /v1/history` was served by I2
+and read by nothing, so the storage leg of the product — the whole reason the
+historian exists — was invisible. Clicking a row opens the tag's window (5 min,
+1 hour, 6 hours, 24 hours) under the schedule it was opened from.
+
+**Two forms, because two kinds of data.** A measurement is a line; a state is a
+band of segments. Drawing `running` as a line between 0 and 1 invites the reader
+to see a slope where there is only a switch, and the moment a state changed is
+the thing they came to find. Both carry a *Show table* view, which is the
+accessible rendering and also the one that answers "what exactly was the value
+at 16:41".
+
+**State colours are not the console's signal colours.** Those are IEC 60073 —
+green normal, amber warning, red fault — and `filling` is not a status, it is an
+identity. A fault red standing for "the fourth state this tag happens to have"
+tells a controls engineer something untrue at a glance. The band uses a separate
+five-slot categorical palette, validated in both themes against this console's
+own surfaces; light mode falls below 3:1 contrast, which obligates visible
+labels, so every segment wide enough carries its state's name, the legend names
+all of them, and the table carries every one.
+
+**`Point.quality` is the word, not the stored code.** `GET /v1/history` was
+serving the raw 0/1/2 while `/v1/overview` served `good`/`stale`/`bad`. That
+would have had the console re-implement `Quality::from_code`, and a console
+whose idea of "stale" drifted from the service's would put a green lamp on a
+value the service had already given up on.
+
+**The fixture's invented history uses the model's own state names.** The states
+a band moves between come from the model's `enum_to_text` and `bit_to_state`
+specs, lifted by `scripts/make-fixtures.mjs`. Inventing them would put words on
+the screen that no model declares. With none declared the band holds the one
+state showing now.
+
+**The console now has tests.** `src/components/trend-shape.ts` and
+`src/data/invent.ts` hold the panel's arithmetic with no React and no DOM;
+`npm test` runs them on node's own runner with `--experimental-strip-types`, so
+no test framework was added. 32 tests, 25 mutations, all caught — including the
+one that printed `fillin` inside a segment too narrow for `filling`, which is
+why a segment is labelled only when it can hold the whole word.
 
 ### I4 — Modbus TCP driver — **built**
 

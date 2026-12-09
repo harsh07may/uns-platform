@@ -5,6 +5,7 @@ import { Namespace } from "./components/Namespace";
 import { PanelStrip } from "./components/PanelStrip";
 import { Schedule } from "./components/Schedule";
 import { Sources } from "./components/Sources";
+import { TagDetail } from "./components/TagDetail";
 
 export default function App() {
   const snapshot = useOverview();
@@ -14,6 +15,12 @@ export default function App() {
   // load instead of an explanation of how to find data.
   const firstModelRoot = snapshot.models[0]?.root ?? "";
   const [selected, setSelected] = useState(firstModelRoot);
+
+  // Which tag's history is open. Held as a path rather than as the reading
+  // itself, so the panel follows the live value on every poll instead of
+  // freezing on whatever the row said when it was clicked.
+  const [openTag, setOpenTag] = useState<string | null>(null);
+  const open = snapshot.readings.find((r) => r.path === openTag) ?? null;
 
   const node = nodeAt(tree, selected);
   const readings = useMemo(() => leavesUnder(tree, selected), [tree, selected]);
@@ -95,7 +102,15 @@ export default function App() {
             </div>
           </div>
 
-          <Schedule readings={readings} root={node?.path ?? selected} />
+          <Schedule
+            readings={readings}
+            root={node?.path ?? selected}
+            selected={openTag}
+            onSelect={(path) => setOpenTag((cur) => (cur === path ? null : path))}
+          />
+
+          {open ? <TagDetail reading={open} onClose={() => setOpenTag(null)} /> : null}
+
           <Sources gateways={snapshot.gateways} />
         </main>
       </div>

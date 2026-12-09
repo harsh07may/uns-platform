@@ -11,6 +11,8 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use tokio_postgres::Client;
 
+use crate::api::Quality;
+
 /// One model, as the console lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelRow {
@@ -191,7 +193,13 @@ pub async fn stored_health(
 pub struct Point {
     pub ts: String,
     pub value: Value,
-    pub quality: i16,
+    /// The same word the overview serves, not the stored code.
+    ///
+    /// The mapping from 0/1/2 lives in `Quality::from_code` and nowhere else.
+    /// Serving the code here would have the console re-implement it, and a
+    /// console whose idea of "stale" drifted from the service's would show a
+    /// green lamp on a value the service had already given up on.
+    pub quality: Quality,
     pub seq: Option<i64>,
 }
 
@@ -227,7 +235,7 @@ pub async fn history(
             Point {
                 ts: r.get::<_, DateTime<Utc>>("time").to_rfc3339(),
                 value: value_from_columns(r.get("num"), r.get("num_i64"), r.get("txt")),
-                quality: r.get("quality"),
+                quality: Quality::from_code(r.get("quality")),
                 seq: if seq < 0 { None } else { Some(seq) },
             }
         })
@@ -281,6 +289,26 @@ mod tests {
         assert_eq!(
             value_from_columns(None, None, Some("running".into())),
             json!("running")
+        );
+    }
+
+    /// The console reads `quality` and renders a lamp from it. Serving the
+    /// stored 0/1/2 here would make the console re-implement the mapping, and
+    /// a console whose idea of "stale" drifted from the service's would put a
+    /// green lamp on a value the service had already given up on.
+    #[test]
+    fn a_history_point_carries_the_quality_word_rather_than_the_stored_code() {
+        let point = Point {
+            ts: "2026-12-09T17:00:00+00:00".into(),
+            value: json!(4957.5),
+            quality: Quality::Stale,
+            seq: Some(16),
+        };
+        let wire = serde_json::to_value(&point).unwrap();
+        assert_eq!(wire["quality"], json!("stale"));
+        assert!(
+            !wire["quality"].is_number(),
+            "a code on the wire is the console's problem to decode, twice"
         );
     }
 
