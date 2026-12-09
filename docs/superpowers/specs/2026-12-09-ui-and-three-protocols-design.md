@@ -608,6 +608,51 @@ continuations, and a comment line in the middle of it ends the continuation —
 so `status=1` was being set in one shell and read in another. The comments now
 sit above the target.
 
+#### I6.2 — The raw topic encoding, in Rust — **built**
+
+`engine/crates/topic`: `raw_topic`, `encode_node_id`, `decode_node_id`. The
+control API has to compute an attribute's `raw_topic` from the
+`(gateway, source, node_id)` a person picked in a form, and `router.rs` matches
+`raw_topic` byte for byte — so an attribute escaped differently from the
+gateway receives nothing, for ever, silently. Neither shipped fixture contains
+a character that escapes, which is why §7 names this as one of the two places
+an unfailable test is easiest to write by accident.
+
+**The gateway owns the encoding, and the parity test is generated from it.**
+`gateway/topic/vectorgen` writes `testdata/topic-vectors.json` from
+`topic.EncodeNodeID` itself: the whole of ASCII twice over — alone, to pin
+which bytes escape, and inside an identifier, to pin that position does not
+matter — plus S7 ids carrying `/ + # %`, already-escaped text whose own `%`
+must escape, multi-byte runes, a tab, DEL and NUL. A hand-written vector file
+could agree with a wrong implementation; one derived from the publisher cannot.
+
+Three guards, each proved able to fail:
+
+- **Divergence** — `engine/crates/topic/tests/parity.rs` checks every vector,
+  so changing the Rust encoder fails there. Sixteen mutations applied, all
+  sixteen caught, including the one actually written by mistake first time:
+  pushing each byte onto a `String` as a `char`, which re-encodes every
+  multi-byte rune and turns `Außen` into mojibake while passing all 256 ASCII
+  vectors.
+- **A stale file** — `gateway/topic`'s own test holds the committed vectors to
+  the Go encoder, so changing Go without `make gen` fails in Go, naming the
+  command. (`topic` is now the third gateway package whose tests read outside
+  its own tree, so `make test-go` re-runs it uncached with the other two.)
+- **A vacuous pass** — the Rust test refuses a file holding fewer than 256
+  encode vectors, because a path that resolved to nothing would otherwise be
+  green.
+
+`decode_node_id` differs from Go in one way, deliberately: Go's returns a
+string that may hold arbitrary bytes and Rust's cannot, so a level decoding to
+non-UTF-8 is refused rather than mangled. It is unreachable from anything
+`encode_node_id` produced — only an escape can introduce a byte the input did
+not have.
+
+The anti-goal scan caught the first draft of the vectors using the rig's
+`Conveyor.Speed`, which is exactly what it is for. The scan now also walks the
+new crate, since its own comment says a new crate is where the demo line's
+vocabulary leaks in.
+
 ### I7 — Onboarding UI, with discovery
 
 The workflow the rest exists to serve: point the platform at a device, see what

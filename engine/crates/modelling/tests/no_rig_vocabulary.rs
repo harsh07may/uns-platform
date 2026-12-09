@@ -109,6 +109,7 @@ fn no_source_file_mentions_the_rig() {
         here.join("src"),
         here.join("..").join("control").join("src"),
         here.join("..").join("historian").join("src"),
+        here.join("..").join("topic").join("src"),
         root.join("gateway"),
     ];
 

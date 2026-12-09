@@ -20,7 +20,8 @@ RUST_CONTRACTS_DIR := engine/crates/contracts/src
 # go-jsonschema is pinned by the tool directive in gateway/go.mod.
 CARGO_TYPIFY_VERSION := 0.4.3
 
-.PHONY: tools gen gen-go gen-rust gen-ts test test-go test-rust test-web fmt \
+.PHONY: tools gen gen-go gen-rust gen-ts gen-topic-vectors \
+	test test-go test-rust test-web fmt \
 	certs testserver-image gateway-image historian-image modelling-image control-image \
 	stack-up stack-down \
 	e2e e2e-stack e2e-modelling \
@@ -29,7 +30,7 @@ CARGO_TYPIFY_VERSION := 0.4.3
 tools:
 	cargo install cargo-typify --version $(CARGO_TYPIFY_VERSION) --locked
 
-gen: gen-go gen-rust gen-ts
+gen: gen-go gen-rust gen-ts gen-topic-vectors
 
 # One Go file for the whole package; type names come from each schema's title.
 gen-go: $(WIRE_SCHEMAS)
@@ -90,6 +91,16 @@ gen-ts: $(WIRE_SCHEMAS)
 	else \
 		echo "  skipping gen-ts: web/node_modules missing (run: npm ci --prefix web)"; \
 	fi
+
+# The raw topic encoding is a contract held in two languages, and the gateway
+# owns it: it publishes the topics. These vectors are generated from the Go
+# implementation and committed, engine/crates/topic is held to them, and
+# gateway/topic's own test holds the file to the encoder -- so a divergence
+# fails in Rust, a stale file fails in Go, and CI's drift check fails on a
+# change that was not regenerated.
+gen-topic-vectors: gateway/topic/topic.go gateway/topic/vectorgen/main.go
+	@echo "  vectorgen -> testdata/topic-vectors.json"
+	@cd gateway && go run ./topic/vectorgen > ../testdata/topic-vectors.json
 
 COMPOSE := docker compose -f deploy/docker-compose.yml
 
@@ -210,11 +221,12 @@ test-go:
 	cd gateway && go vet ./... && go test ./...
 	# Go's test cache keys on a package's own files, so a test that reads
 	# anything outside its tree can pass from cache after that thing changed.
-	# These two do: internal/contracts reads ../../../schemas and
-	# internal/publish reads ../../../deploy/certs/out. Adding model.schema.json
-	# found this the hard way -- `make test` went green while an uncached run
-	# failed. Re-run exactly those, uncached.
-	cd gateway && go test -count=1 ./internal/contracts/ ./internal/publish/
+	# These three do: internal/contracts reads ../../../schemas,
+	# internal/publish reads ../../../deploy/certs/out, and topic reads
+	# ../../testdata/topic-vectors.json. Adding model.schema.json found this
+	# the hard way -- `make test` went green while an uncached run failed.
+	# Re-run exactly those, uncached.
+	cd gateway && go test -count=1 ./internal/contracts/ ./internal/publish/ ./topic/
 	# The e2e module compiles only under its build tag, so vet it explicitly;
 	# running it needs the stack and is the `e2e` target's job.
 	cd e2e && go vet -tags e2e ./...
