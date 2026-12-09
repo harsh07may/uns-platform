@@ -1,0 +1,354 @@
+# Design — the UI, and three protocols
+
+**Status:** awaiting approval. Nothing here is built.
+
+## Intent
+
+From `CLAUDE.md`: a layer offering **connectivity, contextualisation and
+storage** of industrial data, in the shape of MaestroHub or Litmus, where a
+person can **onboard a device, get data from it, store it, and see all of it in
+a clean UI.**
+
+This document covers the two halves that are missing: the UI, and enough
+connectivity to be credible. When it is done, the four verbs in that sentence
+are all true through a browser, for three protocols.
+
+## Goals
+
+1. **See it.** Every gateway and whether it is online; its configuration
+   revision and what it reports running; every source and the tags it collects;
+   the contextualised tree with current values, units and quality; and how far
+   behind the historian is.
+2. **Onboard through the UI.** Choose a protocol, enter connection details,
+   discover or enter tags, give them tree addresses and units, activate — with
+   no text editor and no `psql`.
+3. **Three protocols.** OPC UA (built), **Modbus TCP**, **MQTT ingest**.
+
+## Non-goals
+
+- **No KPI UI.** `CLAUDE.md` is explicit; the engine's KPI code stays dormant.
+- No multi-site fleet management. One site, one console.
+- No egress to Databricks, Snowflake or webhooks.
+- No user accounts or roles. A single bearer token, as the control API design
+  already decided.
+- No Siemens S7. It is the connector customers name and it is the next one to
+  cost, but its Go library landscape has no production evidence and it needs an
+  evaluation spike of its own. Deliberately out of this programme.
+- No Modbus register probing. See *Discovery* below.
+
+## Anti-goals
+
+Things that would make this a failure even if every test passed:
+
+- **A UI that needs the schemas open beside it.** If onboarding a device means
+  knowing what `security_policy` or `word_order` mean before you can fill the
+  form, we have shipped a JSON editor with rounded corners.
+- **A seam with one real driver and two toys.** Modbus and MQTT ingest must be
+  usable, not demos that prove an interface compiles.
+- **Silent data loss between validation and use.** See the constraint below;
+  this already nearly happened and it is the sharpest risk in the programme.
+- **Building the UI twice.** The reason the contract comes first.
+- **A second configuration surface.** Retained MQTT stays authoritative for
+  gateway config and Postgres for model config. The UI must not become a third
+  place where truth lives.
+
+## Constraints
+
+### The code generators cannot express a discriminated union
+
+Tested, not assumed. Three shapes for a protocol-tagged source were generated
+through `go-jsonschema` (the Go side) and `cargo typify` (the Rust side):
+
+| Schema shape | What `go-jsonschema` produced |
+| --- | --- |
+| `oneOf` branches with `const` discriminator | **Every branch silently dropped.** `Source` had only `source_id` and `protocol`. No `endpoint`, no `host`, no `topic_filter`, and no branch types at all — 91 lines of nothing. |
+| Flat properties + `allOf` / `if` / `then` | **`type Source interface{}`.** It gives up entirely. |
+| **Nested per-protocol settings objects** | **Clean.** `Protocol` as a typed enum, three optional pointers, and every nested type fully generated — including `ModbusTag` with its own enums for area, type and word order. |
+
+The first shape is dangerous rather than merely unusable. The runtime validator
+(`santhosh-tekuri/jsonschema`) honours `oneOf` correctly, so it **accepts** a
+valid Modbus source — and the generated type then discards every field that
+makes it one. Demonstrated: the validator accepted
+`{"source_id":"meter_1","protocol":"modbus_tcp","host":"10.0.0.9","unit_id":1,"poll_interval_ms":1000}`
+and the generated type kept `{"protocol":"modbus_tcp","source_id":"meter_1"}`.
+A gateway would validate a config and then collect nothing, with no error
+anywhere.
+
+`cargo typify` handles the nested shape cleanly too, and additionally derives
+newtypes for the patterned strings (`SourceSourceId`, `OpcuaSettingsEndpoint`).
+
+**So: nested per-protocol settings objects, and the "exactly one settings block,
+matching `protocol`" rule is enforced in hand-written validation.** That split
+is already this repository's documented convention — `model.schema.json`
+governs shape while `modelling::model::validate` governs the rules that need
+the whole document in view — so this adds no new idea, only a second instance.
+
+### The seam is nearly in place already
+
+Of the gateway's ten packages, **exactly two name an OPC UA type**:
+`internal/source` (`source.go`, 520 lines) and `internal/raw`. `buffer`,
+`publish`, `health`, `config`, `bootstrap`, `topic`, `mqtt` and `cmd/gateway`
+are already protocol-agnostic, because everything downstream of `Sample` is.
+
+Two leaks:
+
+1. **`Sample.Status` is a `ua.StatusCode`** and `internal/raw/raw.go` reads it
+   (`isGood`, plus a type switch that discards a status code appearing as a
+   value). Becomes a neutral quality that each driver maps into.
+2. **`raw-envelope.schema.json`'s `type` is described as "the OPC UA built-in
+   data type"** — but its *enum values* are reusable unchanged. Modbus
+   registers (`UInt16`/`Int16`/`UInt32`/`Float`) and S7 types
+   (`Bool`/`Byte`/`Word`/`DWord`/`Int`/`DInt`/`Real`) both map onto
+   `Boolean`, `SByte`…`Int64`, `Byte`…`UInt64`, `Float`, `Double`, `String`,
+   `DateTime` without adding a member. **A description and ownership change,
+   not a vocabulary change** — far cheaper than it looks, though it still
+   regenerates both languages and `historian/src/decode.rs` and modelling's
+   `AttrKind` read the field.
+
+### Postgres does not hold gateway configuration
+
+`historian/src/decode.rs::classify` returns `TopicKind::Ignore` for anything
+under `config/`. Health and metrics are stored; configuration is not. So the
+read API **cannot** be Postgres-only: which sources and tags a gateway collects
+lives only in the retained `config/<gw>/desired` and `config/<gw>/reported`
+messages. This is a constraint discovered by reading, and it decides the read
+API's shape.
+
+### What the two new protocols force us to confront
+
+OPC UA hid both of these:
+
+- **Modbus has no data types.** A register is sixteen bits and the *client*
+  decides whether two of them are a float, a signed integer, or byte-swapped.
+  So a Modbus tag carries its own `type` and `word_order` — a per-tag type
+  declaration the contract has never needed.
+- **Modbus has no subscriptions**, so the gateway polls. `poll_interval_ms`
+  means something categorically different from `sampling_interval_ms`: the
+  latter asks a server how often to sample and the publishing interval is
+  separate; the former *is* the sample rate and the gateway owns it.
+- **MQTT ingest is pushed to us**, so there is no polling and no connect
+  handshake per source — only a broker subscription. And it **must not
+  subscribe to its own output**: a `topic_filter` of `#` or anything matching
+  `raw/` would feed the gateway's publications back into itself. This is a
+  validation rule, not a warning.
+
+Between them the three protocols cover subscribe, poll and push. A seam that
+handles all three is a seam rather than an abstraction with one implementation
+wearing a hat.
+
+### Standing agreements
+
+- Postgres is the source of truth for model configuration; retained MQTT for
+  gateway configuration.
+- `schemas/` holds the contracts. The six message schemas generate both
+  languages; `model.schema.json` does not and says why.
+- **Mutation testing is the acceptance criterion**: a test that cannot fail is
+  not a test. Every increment below states what must fail when broken.
+
+## Approaches
+
+### Sequencing — three considered, one chosen
+
+An onboarding UI for three protocols needs per-protocol forms, so
+`gateway-config.schema.json` has to grow a `protocol` discriminator either way.
+Whatever is built before that lands gets reworked. That fact drove the choice.
+
+| Approach | Trade-off |
+| --- | --- |
+| **UI first, accept the rework** | Fastest to something on screen. The page and its API then change when the seam lands — small, but it touches generated types in both languages. |
+| **Drivers first, UI last** | Strongest connectivity soonest, zero UI rework. Weeks before there is anything to look at, which is the gap this programme exists to close. |
+| **Contract, UI, then drivers** ← **chosen** | The schema work alone — no drivers — is days. The UI is then built once against the final shape, and drivers land behind an API that already knows they are coming. Visibility arrives in the second increment instead of the first, and the rework is zero. |
+
+Chosen in conversation. It also front-loads the riskiest unknown — whether the
+contract *can* be expressed — which is exactly where the generator defect was
+found.
+
+### The driver interface — my call
+
+```go
+// A Driver collects from one source and streams samples until ctx is done.
+type Driver interface {
+    Run(ctx context.Context, src contracts.Source, out chan<- Sample, state StateFunc) error
+}
+
+// A Browser is a Driver that can enumerate what a source offers. Optional:
+// Modbus cannot, and a UI must degrade to manual entry rather than pretend.
+type Browser interface {
+    Browse(ctx context.Context, src contracts.Source, path string) ([]Node, error)
+}
+```
+
+`Run`'s signature is today's `source.Run` minus `allowInsecure` (which moves
+into the OPC UA driver's own construction). One required method, so it is
+nearly a function type; the interface earns its keep only because `Browser` is
+a second, *optional* capability, and Go's idiom for "some implementations can
+also do X" is exactly this. The supervisor dispatches on `src.Protocol`.
+
+Considered and rejected: a single `Driver` with `Browse` required, which would
+force Modbus to return a "not supported" error that the UI must then
+special-case anyway — the same branch, moved somewhere it reads worse.
+
+### The read API's inputs — my call, forced by the constraint above
+
+| What the UI shows | Where it comes from |
+| --- | --- |
+| Gateways, and the sources and tags each collects | Retained `config/+/desired` and `config/+/reported` over MQTT |
+| Gateway online / offline, per-source connectivity | Postgres, `topics.kind = 'meta'` |
+| The tree: paths, current values, units, quality | Postgres, `topics.kind = 'uns'`, newest row per topic |
+| History behind any value | Postgres |
+| Historian lag | Postgres, age of the newest `_meta/<gw>/health` row when stored |
+
+So: one axum service with an MQTT subscription (retained config only, which
+arrives on subscribe and needs no polling) and a Postgres pool.
+
+**The honesty rule:** the tree's values come from the historian, so they are
+*newest stored*, not *now*. Every value the UI shows carries its age, and the
+historian lag is on screen. I considered reading retained UNS topics over MQTT
+for true live values and rejected it for v1: it doubles the state the API
+holds, and a visible age is more useful than an invisible millisecond. If
+latency turns out to matter, an MQTT path or server-sent events is an additive
+change behind the same endpoints.
+
+### The UI stack — my call, and the one most likely to be overridden
+
+**Server-rendered templates plus htmx. No Node, no build step.**
+
+There is no JavaScript anywhere in this repository today — no `web/`, no
+`package.json`. Adding a React or Svelte toolchain means adding Node to CI, a
+lockfile, and a bundle step to a product that currently ships as two static
+binaries and some schemas.
+
+htmx covers what this UI actually does: poll a fragment for live values, post a
+form, swap a panel, drive a wizard. A configuration-and-monitoring console is
+squarely within it.
+
+The trade-off, stated plainly: if the UI later wants to be a rich client — a
+draggable tree, a live-updating canvas, offline editing — this is a rewrite, not
+an extension. I think that is the right bet for a console whose job is to show
+state and submit forms, and the wrong bet if you picture something closer to
+Node-RED's canvas. **Say so now if you picture the canvas**, because this is
+cheap to change today and expensive in three increments.
+
+## The increments
+
+Each is independently shippable and leaves the suite green.
+
+### I1 — The protocol contract. No drivers.
+
+- `gateway-config.schema.json`: `protocol` enum plus nested `opcua`,
+  `modbus_tcp` and `mqtt` settings objects, each `additionalProperties: false`.
+  Modbus tags carry `area`, `address`, `type`, `word_order`; MQTT carries
+  `topic_filter` and `payload`.
+- Hand-written `contracts.ValidateSource`: exactly one settings block, matching
+  `protocol`; and an MQTT `topic_filter` that cannot match `raw/`, `_meta/` or
+  `config/`.
+- `raw-envelope.schema.json`: the `type` field's description becomes the
+  platform's own type vocabulary, with the per-protocol mappings named.
+- Neutral `Quality` on `Sample`; `internal/raw` reads it; the OPC UA driver maps
+  `ua.StatusCode` into it, keeping today's rule that Uncertain and Bad both
+  become `bad`.
+- `Driver` and `Browser` interfaces; OPC UA moved behind `Driver`; the
+  supervisor dispatches on protocol.
+- Regenerate Go and Rust; migrate `deploy/rig-gateway-config.json` and the e2e
+  fixtures to the new shape.
+
+**Must fail when broken:** a source with two settings blocks; a source whose
+block does not match its `protocol`; an MQTT filter matching `raw/#`; and —
+promoted from the trial that found the generator defect — a Modbus config that
+round-trips through the generated types **losing a field**. That last one is the
+regression test for the whole constraint.
+
+**Acceptance:** all 24 existing drills pass unchanged, with the OPC UA source
+expressed in the new shape.
+
+### I2 — Read API
+
+Endpoints over the inputs table above. Bearer token. No writes.
+
+**Must fail when broken:** a tree value served without its age; a gateway
+reported online whose health row is older than the staleness horizon; a source
+in `reported` but not `desired`, or the reverse, not surfaced as a mismatch.
+
+### I3 — Read-only UI
+
+One page per concern: gateways, a source and its tags, the tree. Freshness and
+the historian's lag visible on every screen that shows a value.
+
+**Acceptance:** bring up the compose stack, open a browser, and see the demo rig
+collecting — without reading a schema or running a query. This is the increment
+that answers *show me*.
+
+### I4 — Modbus TCP driver
+
+Polling, register decoding per the tag's declared type and word order,
+reconnect with the same backoff as OPC UA.
+
+**Library due diligence is a task, not an assumption.** Maintenance status could
+not be established from search for any Go Modbus library, so commit history and
+open issues need reading directly before one is chosen. The protocol is simple
+enough to implement if none holds up.
+
+**Must fail when broken:** a `UInt32` spanning two registers decoded in the
+wrong word order; a coil read as a holding register; a poll interval not
+honoured; a disconnect not reported through `StateFunc`.
+
+### I5 — MQTT ingest driver
+
+A source whose protocol is `mqtt` subscribes to a topic filter and maps each
+message onto a tag.
+
+Nearly free — we already run a broker and an MQTT client — and strategically out
+of proportion to its cost: it onboards any device or third-party gateway that
+already publishes MQTT (Kepware, HiveMQ Edge, a competitor's edge node, a
+vendor's IoT module). A prospect can feed us without ripping anything out,
+which makes it a wedge rather than a driver.
+
+**Must fail when broken:** a filter that would match the gateway's own output
+accepted; a JSON payload whose declared type disagrees with its value
+published as good quality.
+
+### I6 — Control API
+
+Already designed: `docs/superpowers/specs/2026-12-09-control-api-design.md`,
+revised to the smaller shape. Draft/active model lifecycle, validated writes,
+the gateway config write path, reachability warnings, a restart to adopt.
+
+It validates against `gateway-config.schema.json`, which is why it comes after
+I1 — building the write path twice is the one piece of rework genuinely worth
+avoiding.
+
+### I7 — Onboarding UI, with discovery
+
+The workflow the rest exists to serve: point the platform at a device, see what
+it offers, pick tags, give them addresses and units, activate.
+
+**Discovery degrades per protocol, and the UI says which it is doing:**
+
+| Protocol | Discovery |
+| --- | --- |
+| OPC UA | Address-space browse, via `Browser`. Typing node ids by hand is the step that makes onboarding feel like programming. |
+| MQTT ingest | Subscribe to the filter and list the topics actually seen, with a sample payload each. Discovery by observation. |
+| Modbus TCP | **None.** Manual entry of area, address and type. Probing a register range blind reads arbitrary memory on a live PLC; it is not worth the risk for a worse answer than the device's own manual. The form says so rather than offering a scan that might disturb equipment. |
+
+**This is the increment at which the intent's four verbs — onboard, collect,
+store, see — are all true through a UI.**
+
+## What is left to the builder
+
+- Endpoint paths, payload shapes and pagination for the read API.
+- Template structure, page layout and htmx swap granularity.
+- Which Go Modbus library, after the due diligence in I4 — or the decision to
+  write it.
+- How `Node` is shaped for `Browser`, which only has to serve OPC UA at first
+  but should not make MQTT's observed-topics case awkward.
+- Whether I4 and I5 swap order. I5 is cheaper and I4 proves more of the seam;
+  either first is defensible.
+
+## Recorded elsewhere, not forgotten
+
+`docs/roadmap.md`'s *Later* section still holds the items this programme does
+not touch: standards-based models (OPC Companion Specs, CESMII, AAS — probably
+the most commercially load-bearing thing on the list and not costed),
+warehouse egress, EtherNet/IP, OPC UA server certificate trust (ADR 0003),
+fleet management, and the two recorded defects in the KPI layer (ADR 0004 and
+the unbounded `WindowAccum.events` accumulator). None blocks anything above.

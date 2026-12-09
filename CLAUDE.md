@@ -78,6 +78,15 @@ with zero KPIs.
   `testdata/models/` only seed it.
 - `schemas/` holds the contracts. The six message schemas generate Go and Rust
   types; `model.schema.json` does not, and says why in its own description.
+- **A generated schema may not use `oneOf` or `if`/`then` to discriminate a
+  union.** `go-jsonschema` silently drops every `oneOf` branch and emits
+  `interface{}` for `allOf`/`if`/`then`, while the runtime validator honours
+  both — so a document validates and is then stripped of the fields the branch
+  carried, with no error anywhere. Use nested per-variant objects with a
+  sibling discriminator, and enforce "exactly one, matching the
+  discriminator" in hand-written validation, as `modelling::model::validate`
+  does for the model schema. The evidence is in
+  `docs/superpowers/specs/2026-12-09-ui-and-three-protocols-design.md`.
 - Mutation testing is the acceptance criterion: a test that cannot fail is not
   a test. `docs/handoff-2026-12-09.md` lists the specific ways tests in this
   repo have proved unable to fail.

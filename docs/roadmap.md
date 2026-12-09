@@ -39,6 +39,35 @@ Two things are wrong with that against the intent:
    MaestroHub ships 90+ rising to 142, Litmus 250+. We ship one. Parking that
    while deepening contextualisation had the priorities inverted.
 
+## Superseded by a design, 9 December
+
+The order below was written before the programme was costed. It is now
+**superseded by `docs/superpowers/specs/2026-12-09-ui-and-three-protocols-design.md`**,
+which covers the UI and three protocols as one sequenced programme (I1–I7) and
+settles three things this section left open:
+
+1. **The sequence is contract first, then the UI, then the drivers.** An
+   onboarding UI for three protocols needs per-protocol forms, so
+   `gateway-config.schema.json` has to grow a `protocol` discriminator either
+   way — and anything built before that lands gets reworked. The R1/R2 swap
+   note below is resolved by doing neither first: the schema work alone, with
+   no drivers, is days.
+2. **The third protocol is MQTT ingest, not Siemens S7.** S7 is out of the
+   programme: it is the connector customers name, but its Go library landscape
+   has no production evidence and it needs an evaluation spike of its own.
+   OPC UA subscribes, Modbus polls, MQTT is pushed to us — between them the
+   three cover the whole spread a seam has to abstract.
+3. **A discriminated union cannot be expressed in these contracts.** Tested:
+   `go-jsonschema` silently drops every `oneOf` branch, and emits
+   `type Source interface{}` for `allOf`/`if`/`then`. The runtime validator
+   honours `oneOf` correctly, so a valid Modbus source validates and is then
+   stripped of every field that makes it one. Nested per-protocol settings
+   objects are the only shape both generators handle. The design has the
+   evidence.
+
+The sections below are kept because the connector analysis, the seam audit and
+the *Later* list are still accurate and still referenced.
+
 ## The order
 
 ### R1 — Read API and a read-only UI
