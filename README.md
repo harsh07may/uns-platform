@@ -1,12 +1,17 @@
 # UNS platform
 
 OPC UA tags off a PLC, into MQTT as a unified namespace, into TimescaleDB as
-history. This repository holds Plan 1: the contracts, the gateway, the
+history. This repository holds Plan 1 — the contracts, the gateway, the
 historian, the stack they run in, and the failure drills that say whether any
-of it survives contact with a bad day.
+of it survives contact with a bad day — and Plan 2, the modelling engine.
 
-What is here now collects, publishes and stores. The UNS tree, transforms,
-KPIs, the control API and the web UI are later plans.
+What is here now collects, publishes, stores, and turns raw tags into the UNS
+tree of states, events and KPIs. The control API and the web UI are later
+plans, so a model is still authored as JSON and seeded rather than edited in a
+UI.
+
+New to the project? `docs/what-this-is.md` explains what it does and what
+every term means, without assuming any of the vocabulary this file uses.
 
 ## Layout
 
