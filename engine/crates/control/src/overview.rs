@@ -96,14 +96,22 @@ fn revision(doc: Option<&Value>) -> Option<i64> {
 
 /// Why desired and reported disagree, in words, or empty if they agree.
 ///
-/// Revision alone is not enough. A gateway can report the revision it was
-/// given and still not be collecting a source in it -- that is what a partial
-/// apply looks like -- and a console that compared only the numbers would show
-/// a matched configuration over a source that is not running.
+/// Built on what `config-reported.schema.json` actually carries, which is
+/// `revision`, `status` and an optional `error` -- and **not** a source list.
+/// An earlier version of this function compared the two source sets, which
+/// the design asked for. Against the real contract that comparison is always
+/// "reported has none", so every healthy gateway was flagged as collecting
+/// nothing. Running it against the live broker is what caught it; the unit
+/// tests had invented a `reported` document with sources in it and so agreed
+/// with the bug.
+///
+/// `status` is the signal that matters, and it is the one a revision
+/// comparison misses entirely: a gateway that *rejected* revision 5 reports
+/// revision 5, so the numbers agree while the gateway runs something else.
 pub fn mismatch_detail(desired: Option<&Value>, reported: Option<&Value>) -> Vec<String> {
     let mut out = Vec::new();
 
-    match (desired, reported) {
+    let (desired, reported) = match (desired, reported) {
         (Some(_), None) => {
             out.push("The gateway has not reported back on any configuration.".into());
             return out;
@@ -115,42 +123,83 @@ pub fn mismatch_detail(desired: Option<&Value>, reported: Option<&Value>) -> Vec
             return out;
         }
         (None, None) => return out,
-        (Some(_), Some(_)) => {}
+        (Some(d), Some(r)) => (d, r),
+    };
+
+    let (dr, rr) = (revision(Some(desired)), revision(Some(reported)));
+    let status = reported.get("status").and_then(Value::as_str);
+    let error = reported.get("error").and_then(Value::as_str);
+
+    match status {
+        // The gateway refused the revision outright, so it is running whatever
+        // it had before -- which this service cannot name, because only the
+        // refused revision is on the broker.
+        Some("rejected") => out.push(match (rr, error) {
+            (Some(r), Some(e)) => format!("Revision {r} was rejected: {e}"),
+            (Some(r), None) => format!("Revision {r} was rejected."),
+            (None, Some(e)) => format!("The configuration was rejected: {e}"),
+            (None, None) => "The configuration was rejected.".into(),
+        }),
+        // Valid but could not be applied. Same consequence, different cause,
+        // and the error usually names the source that would not come up.
+        Some("failed") => out.push(match (rr, error) {
+            (Some(r), Some(e)) => format!("Revision {r} could not be applied: {e}"),
+            (Some(r), None) => format!("Revision {r} could not be applied."),
+            (None, Some(e)) => format!("The configuration could not be applied: {e}"),
+            (None, None) => "The configuration could not be applied.".into(),
+        }),
+        Some("applied") => {
+            if dr != rr {
+                out.push(match (dr, rr) {
+                    (Some(d), Some(r)) => format!("Running revision {r}; revision {d} is waiting."),
+                    (Some(d), None) => {
+                        format!("Revision {d} is waiting; the gateway reports no revision.")
+                    }
+                    (None, Some(r)) => format!("Running revision {r}; no revision was asked for."),
+                    (None, None) => unreachable!("equal Nones do not differ"),
+                });
+            }
+        }
+        // A status this build does not know, or none at all. Saying so is
+        // better than assuming it means "applied": the whole point of this
+        // field is that a gateway can be running something other than what it
+        // was given.
+        other => out.push(match other {
+            Some(s) => format!("The gateway reports a status this console does not know: {s:?}."),
+            None => "The gateway reported back without a status.".into(),
+        }),
     }
 
-    let (dr, rr) = (revision(desired), revision(reported));
-    if dr != rr {
-        out.push(match (dr, rr) {
-            (Some(d), Some(r)) => format!("Running revision {r}; revision {d} is waiting."),
-            (Some(d), None) => format!("Revision {d} is waiting; the gateway reports no revision."),
-            (None, Some(r)) => format!("Running revision {r}; no revision was asked for."),
-            (None, None) => unreachable!("equal Nones do not differ"),
-        });
+    // Per-source comparison, for when `reported` grows a source list. It does
+    // not have one today -- see the schema -- so this is inert rather than
+    // removed: the day I1 adds it, a partial apply becomes visible here with
+    // no further change, and until then it cannot raise a false alarm.
+    if reported.get("sources").is_some() {
+        let (ds, rs) = (source_ids(Some(desired)), source_ids(Some(reported)));
+        let missing: Vec<&String> = ds.difference(&rs).collect();
+        let extra: Vec<&String> = rs.difference(&ds).collect();
+        if !missing.is_empty() {
+            out.push(format!(
+                "Not collecting: {}.",
+                missing
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if !extra.is_empty() {
+            out.push(format!(
+                "Collecting unasked: {}.",
+                extra
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
     }
 
-    let (ds, rs) = (source_ids(desired), source_ids(reported));
-    let missing: Vec<&String> = ds.difference(&rs).collect();
-    let extra: Vec<&String> = rs.difference(&ds).collect();
-    if !missing.is_empty() {
-        out.push(format!(
-            "Not collecting: {}.",
-            missing
-                .iter()
-                .map(|s| s.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-    if !extra.is_empty() {
-        out.push(format!(
-            "Collecting unasked: {}.",
-            extra
-                .iter()
-                .map(|s| s.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
     out
 }
 
@@ -158,8 +207,19 @@ pub fn mismatch_detail(desired: Option<&Value>, reported: Option<&Value>) -> Vec
 /// somewhere different, and an unknown protocol gets its settings object
 /// rendered rather than nothing.
 fn address_of(source: &Value) -> String {
+    // `gateway-config.schema.json` puts `endpoint` on the source itself. The
+    // `settings` nesting below is the shape I1 introduces for the protocol
+    // variants; looking only there returned an empty address for every real
+    // source, which the live broker showed and the unit tests did not, because
+    // they had invented the nested shape.
+    const KEYS: [&str; 5] = ["endpoint", "host", "broker", "url", "address"];
+    for key in KEYS {
+        if let Some(v) = source.get(key).and_then(Value::as_str) {
+            return v.to_string();
+        }
+    }
     let settings = source.get("settings");
-    for key in ["endpoint", "host", "broker", "url", "address"] {
+    for key in KEYS {
         if let Some(v) = settings.and_then(|s| s.get(key)).and_then(Value::as_str) {
             return v.to_string();
         }
@@ -167,7 +227,7 @@ fn address_of(source: &Value) -> String {
     // Nested per-variant objects: settings.opcua.endpoint and the like.
     if let Some(obj) = settings.and_then(Value::as_object) {
         for (_, inner) in obj {
-            for key in ["endpoint", "host", "broker", "url", "address"] {
+            for key in KEYS {
                 if let Some(v) = inner.get(key).and_then(Value::as_str) {
                     return v.to_string();
                 }

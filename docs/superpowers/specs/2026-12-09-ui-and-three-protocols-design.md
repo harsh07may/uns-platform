@@ -280,8 +280,34 @@ could not publish a configuration change if it were asked to. The write grant
 arrives with I6, with the audit that justifies it.
 
 **Must fail when broken:** a tree value served without its age; a gateway
-reported online whose health row is older than the staleness horizon; a source
-in `reported` but not `desired`, or the reverse, not surfaced as a mismatch.
+reported online whose health row is older than the staleness horizon; a
+gateway running something other than its desired configuration not surfaced as
+a mismatch.
+
+**Second correction, also from running it.** The third rule originally read "a
+source in `reported` but not `desired`, or the reverse". `config-reported.schema.json`
+carries no source list at all — only `revision`, `status` and an optional
+`error` — so that comparison is always "reported has none", and the first
+implementation flagged every healthy gateway as collecting nothing. The unit
+tests agreed with the bug, because their fixtures had invented a `reported`
+document with sources in it; the live broker showed it in one request.
+
+The rule is now built on `status`, which is the signal a revision comparison
+cannot see: a gateway that *rejected* revision 5 reports revision 5, so the
+numbers agree while it runs something else. The per-source comparison is kept
+but inert, behind a check for a `sources` field, so the day I1 adds one a
+partial apply becomes visible with no further change.
+
+**If per-source mismatch is wanted sooner**, `config-reported` has to carry the
+sources it actually brought up. That is a gateway change as well as a schema
+change, so it belongs with I1, not here.
+
+The same request exposed a second bug of the same kind: `address_of` read the
+endpoint only from a nested `settings` object, which is the shape I1 will
+introduce. `gateway-config.schema.json` puts `endpoint` on the source itself,
+so every real source rendered with a blank address. Tests built on invented
+shapes could not have caught either one, and `tests/rules.rs` now reads the
+documents in `schemas/examples/valid/` directly.
 
 ### I3 — Read-only UI
 

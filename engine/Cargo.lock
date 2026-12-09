@@ -636,6 +636,7 @@ dependencies = [
  "axum",
  "chrono",
  "clap",
+ "modelling",
  "rumqttc",
  "serde",
  "serde_json",

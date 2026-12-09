@@ -406,6 +406,20 @@ body {
 
 .notice b { font-weight: 600; }
 
+/* A gateway's own error is often a validator's bullet list, with real
+   newlines in it. Flattened into a paragraph it reads as a wall; the most
+   useful sentence on the page deserves to keep its shape. */
+.notice__detail {
+  display: block;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.85;
+  overflow-wrap: anywhere;
+}
+
 .empty {
   padding: 40px 20px;
   color: var(--ink-soft);

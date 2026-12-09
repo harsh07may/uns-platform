@@ -36,16 +36,38 @@ fn health(status: &str, age: Duration, sources: Value) -> Value {
     })
 }
 
+/// A desired configuration shaped as `gateway-config.schema.json` really
+/// shapes one: `endpoint` on the source itself, tags as plain node-id
+/// strings. Not as the I1 design will shape it -- inventing that shape here is
+/// how the first version of these tests agreed with two bugs at once.
 fn desired(revision: i64, source_ids: &[&str]) -> Value {
     json!({
         "revision": revision,
+        "gateway_id": "gw_lab_1",
         "sources": source_ids.iter().map(|id| json!({
             "source_id": id,
-            "protocol": "opcua",
-            "settings": {"endpoint": "opc.tcp://rig:4840"},
-            "tags": [{"node_id": "ns=2;s=A"}, {"node_id": "ns=2;s=B"}],
+            "endpoint": "opc.tcp://testserver:4840",
+            "security_policy": "None",
+            "security_mode": "None",
+            "tags": ["ns=2;s=A", "ns=2;s=B"],
         })).collect::<Vec<_>>(),
     })
+}
+
+/// A gateway's answer, shaped as `config-reported.schema.json` really shapes
+/// one: `revision`, `status`, `ts`, and an optional `error`. **No source
+/// list** -- which is the whole reason the source-set comparison could not be
+/// the mismatch rule.
+fn reported(revision: i64, status: &str, error: Option<&str>) -> Value {
+    let mut doc = json!({
+        "revision": revision,
+        "status": status,
+        "ts": "2026-12-09T11:59:00Z",
+    });
+    if let Some(e) = error {
+        doc["error"] = json!(e);
+    }
+    doc
 }
 
 struct Fixture {
@@ -65,7 +87,7 @@ impl Fixture {
         );
         cache.apply(
             "config/gw_lab_1/reported",
-            desired(7, &["rig_plc"]).to_string().as_bytes(),
+            reported(7, "applied", None).to_string().as_bytes(),
         );
         cache.apply(
             "_meta/gw_lab_1/health",
@@ -276,17 +298,18 @@ fn health_without_a_timestamp_is_never_believed() {
 // Rule 3: desired and reported disagreeing is surfaced.
 // ---------------------------------------------------------------------------
 
-/// The revision case: the gateway has not adopted what it was given.
+/// The revision case: the gateway has applied an older revision than the one
+/// waiting for it.
 #[test]
 fn a_revision_disagreement_is_a_mismatch() {
     let mut f = Fixture::new();
     f.cache.apply(
         "config/gw_lab_1/reported",
-        desired(6, &["rig_plc"]).to_string().as_bytes(),
+        reported(6, "applied", None).to_string().as_bytes(),
     );
 
     let gw = &f.assemble().gateways[0];
-    assert!(gw.config_mismatch, "revision 6 running against 7 desired");
+    assert!(gw.config_mismatch, "revision 6 applied against 7 desired");
     assert!(
         gw.mismatch_detail
             .iter()
@@ -296,58 +319,84 @@ fn a_revision_disagreement_is_a_mismatch() {
     );
 }
 
-/// The case a revision comparison alone misses, and the reason `mismatch`
-/// is not just `desired_revision != reported_revision`: a gateway can report
-/// the right revision and still not be collecting a source in it. That is what
-/// a partial apply looks like, and a console comparing only numbers would show
-/// a green tick over a source that is not running.
+/// The case a revision comparison alone cannot see, and the reason `status`
+/// is read at all: a gateway that **rejected** a revision reports that same
+/// revision number. The numbers agree perfectly while the gateway runs
+/// something else entirely.
 #[test]
-fn a_source_in_desired_but_not_reported_is_a_mismatch_at_the_same_revision() {
+fn a_rejected_revision_is_a_mismatch_though_the_numbers_agree() {
     let mut f = Fixture::new();
     f.cache.apply(
-        "config/gw_lab_1/desired",
-        desired(7, &["rig_plc", "oven_plc"]).to_string().as_bytes(),
-    );
-    // Same revision. Only the source list differs.
-    f.cache.apply(
         "config/gw_lab_1/reported",
-        desired(7, &["rig_plc"]).to_string().as_bytes(),
+        reported(
+            7,
+            "rejected",
+            Some("gateway_id \"gw2\" does not match this gateway"),
+        )
+        .to_string()
+        .as_bytes(),
     );
 
     let gw = &f.assemble().gateways[0];
-    assert_eq!(gw.desired_revision, gw.reported_revision);
-    assert!(
-        gw.config_mismatch,
-        "the revisions agree and oven_plc is not being collected, and nothing \
-         was flagged; a revision-only comparison shows this gateway as fine"
+    assert_eq!(
+        gw.desired_revision, gw.reported_revision,
+        "the premise: a rejection reports the revision it rejected"
     );
     assert!(
-        gw.mismatch_detail.iter().any(|d| d.contains("oven_plc")),
-        "the mismatch did not name the source that is missing: {:?}",
+        gw.config_mismatch,
+        "revision 7 was rejected and the gateway is running something else; a \
+         revision-only comparison shows this gateway as fine"
+    );
+    assert!(
+        gw.mismatch_detail.iter().any(|d| d.contains("rejected")),
+        "the rejection was not explained: {:?}",
         gw.mismatch_detail
     );
 }
 
-/// And the reverse: collecting something nobody asked for.
+/// Same shape, different cause: valid, but the gateway could not bring it up.
+/// The error names the source that would not come, which is the most useful
+/// sentence on the page, so it has to survive into the detail.
 #[test]
-fn a_source_in_reported_but_not_desired_is_a_mismatch() {
+fn a_failed_apply_is_a_mismatch_and_keeps_the_gateways_own_reason() {
     let mut f = Fixture::new();
     f.cache.apply(
         "config/gw_lab_1/reported",
-        desired(7, &["rig_plc", "ghost_plc"]).to_string().as_bytes(),
+        reported(7, "failed", Some("source plc1: endpoint unreachable"))
+            .to_string()
+            .as_bytes(),
     );
 
     let gw = &f.assemble().gateways[0];
+    assert!(gw.config_mismatch);
     assert!(
-        gw.config_mismatch,
-        "a gateway collecting ghost_plc, which is in no desired configuration, \
-         was reported as matching"
-    );
-    assert!(
-        gw.mismatch_detail.iter().any(|d| d.contains("ghost_plc")),
-        "the extra source was not named: {:?}",
+        gw.mismatch_detail
+            .iter()
+            .any(|d| d.contains("endpoint unreachable")),
+        "the gateway said why and the console dropped it: {:?}",
         gw.mismatch_detail
     );
+}
+
+/// A status this build has never seen must not be read as agreement. The
+/// entire purpose of the field is that a gateway can be running something
+/// other than what it was handed.
+#[test]
+fn an_unknown_or_missing_status_is_a_mismatch() {
+    for doc in [
+        json!({"revision": 7, "status": "halfway", "ts": "2026-12-09T11:59:00Z"}),
+        json!({"revision": 7, "ts": "2026-12-09T11:59:00Z"}),
+    ] {
+        let mut f = Fixture::new();
+        f.cache
+            .apply("config/gw_lab_1/reported", doc.to_string().as_bytes());
+        let gw = &f.assemble().gateways[0];
+        assert!(
+            gw.config_mismatch,
+            "{doc} was read as agreement; an unrecognised status must not be \
+             assumed to mean applied"
+        );
+    }
 }
 
 /// A gateway that never reported back is not "matching by default".
@@ -364,25 +413,105 @@ fn a_gateway_that_has_never_reported_is_a_mismatch() {
     );
 }
 
-/// The negative case. Without it every assertion above is satisfied by a
-/// function that returns true unconditionally.
+/// The negative case, and the regression that matters most here.
+///
+/// `config-reported` carries no source list. An earlier `mismatch_detail`
+/// compared the two source sets anyway, so against every real gateway the
+/// desired sources were all "missing" and every healthy gateway on the page
+/// carried a red notice saying it was collecting nothing. Without this test
+/// every other assertion in this section is satisfied by a function that
+/// returns a mismatch unconditionally.
 #[test]
 fn a_gateway_in_agreement_is_not_flagged() {
     let f = Fixture::new();
     let gw = &f.assemble().gateways[0];
     assert!(
         !gw.config_mismatch,
-        "identical desired and reported were flagged as a mismatch: {:?}",
+        "an applied configuration at the desired revision was flagged: {:?}",
         gw.mismatch_detail
     );
     assert!(gw.mismatch_detail.is_empty());
     assert_eq!(
         mismatch_detail(
             Some(&desired(7, &["rig_plc"])),
-            Some(&desired(7, &["rig_plc"]))
+            Some(&reported(7, "applied", None))
         ),
-        Vec::<String>::new()
+        Vec::<String>::new(),
+        "the real pair of documents, as the schemas define them, must agree"
     );
+}
+
+/// The real documents from `schemas/examples/valid/`, so this cannot drift
+/// from the contract the gateway actually publishes. Reading them here is
+/// what turns "I believe the shape is X" into "the shape is X".
+#[test]
+fn the_schemas_own_examples_are_read_the_way_the_console_needs() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../schemas/examples/valid");
+    let read = |p: &str| -> Value {
+        let path = dir.join(p);
+        serde_json::from_str(
+            &std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", path.display())),
+        )
+        .expect("valid JSON")
+    };
+
+    let cfg = read("gateway-config/minimal.json");
+    assert!(
+        cfg["sources"][0].get("settings").is_none(),
+        "the real source has no `settings` object; if this ever fails, the \
+         contract moved and address_of should follow it"
+    );
+
+    // The examples are independent documents, not a matched pair: the config
+    // is revision 1 and the applied report is revision 3. What is being
+    // checked here is the *shape*, so the revision is aligned first and the
+    // rest of the document left exactly as the schema's example has it.
+    let mut applied = read("config-reported/applied.json");
+    applied["revision"] = cfg["revision"].clone();
+    assert_eq!(
+        mismatch_detail(Some(&cfg), Some(&applied)),
+        Vec::<String>::new(),
+        "the schemas' own applied example, at the desired revision, was read \
+         as a mismatch"
+    );
+    // And unaligned it is a mismatch, which is the other half of the claim.
+    assert!(
+        !mismatch_detail(Some(&cfg), Some(&read("config-reported/applied.json"))).is_empty(),
+        "revision 3 applied against revision 1 desired is a disagreement"
+    );
+
+    // Rejected and failed: both mismatches, both keeping the gateway's reason.
+    for (example, want) in [
+        ("config-reported/rejected-with-error.json", "does not match"),
+        (
+            "config-reported/failed-with-error.json",
+            "endpoint unreachable",
+        ),
+    ] {
+        let detail = mismatch_detail(Some(&cfg), Some(&read(example)));
+        assert!(!detail.is_empty(), "{example} was read as agreement");
+        assert!(
+            detail.iter().any(|d| d.contains(want)),
+            "{example}: the gateway's own reason was dropped: {detail:?}"
+        );
+    }
+}
+
+/// `gateway-config.schema.json` puts `endpoint` on the source itself. Reading
+/// it only from a nested `settings` object returned an empty address for every
+/// real source — invisible in unit tests that had invented the nested shape,
+/// and obvious the moment the service ran against the broker.
+#[test]
+fn a_sources_address_is_read_from_the_shape_the_schema_defines() {
+    let f = Fixture::new();
+    let s = &f.assemble().gateways[0].sources[0];
+    assert_eq!(
+        s.address, "opc.tcp://testserver:4840",
+        "the endpoint is on the source itself in the real contract"
+    );
+    assert_eq!(s.tag_count, 2);
 }
 
 // ---------------------------------------------------------------------------

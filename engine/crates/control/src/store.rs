@@ -152,6 +152,14 @@ pub async fn newest_values(
 }
 
 /// Newest stored health row per service, for the historian-lag measurement.
+///
+/// Two layers keep metrics topics out, and they mask each other: the `LIKE`
+/// narrows at the database, and the `strip_prefix`/`strip_suffix` pair below
+/// is what actually decides. Loosening either one alone changes nothing
+/// observable, which `tests/postgres.rs` records -- so read the `LIKE` as an
+/// index-friendly narrowing, not as the guard. The escaped `\_` matters only
+/// in that it makes the pattern mean what it reads as: unescaped, `_` is a
+/// single-character wildcard.
 pub async fn stored_health(
     client: &Client,
 ) -> Result<BTreeMap<String, DateTime<Utc>>, tokio_postgres::Error> {

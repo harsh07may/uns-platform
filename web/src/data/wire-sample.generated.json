@@ -20,7 +20,7 @@
       "reported_revision": 6,
       "config_mismatch": true,
       "mismatch_detail": [
-        "Running revision 6; revision 7 is waiting."
+        "The gateway reported back without a status."
       ],
       "sources": [
         {

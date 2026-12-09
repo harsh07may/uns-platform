@@ -48,8 +48,13 @@ export default function App() {
                 used to claim every mismatch was an unadopted revision, which
                 is wrong for the case that matters most: a gateway reporting
                 the right revision while not collecting a source in it. */}
-            <b>{g.gateway_id}</b> does not match its configuration.{" "}
-            {g.mismatch_detail.join(" ")} The gateway keeps collecting on what it last applied.
+            <b>{g.gateway_id}</b> does not match its configuration. The gateway keeps
+            collecting on what it last applied.
+            {g.mismatch_detail.map((d, i) => (
+              <span className="notice__detail" key={i}>
+                {d}
+              </span>
+            ))}
           </span>
         </p>
       ))}
