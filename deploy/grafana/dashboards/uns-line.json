@@ -26,7 +26,7 @@
         "refresh": 1,
         "includeAll": false,
         "multi": false,
-        "query": "SELECT DISTINCT regexp_replace(topic, '/(kpi|[a-z_0-9]+/state)/.*$', '') AS __text, regexp_replace(topic, '/(kpi|[a-z_0-9]+/state)/.*$', '') AS __value FROM topics WHERE kind = 'uns' ORDER BY 1",
+        "query": "SELECT DISTINCT regexp_replace(topic, '/(kpi|events|[a-z_0-9]+/state)/.*$', '') AS __text, regexp_replace(topic, '/(kpi|events|[a-z_0-9]+/state)/.*$', '') AS __value FROM topics WHERE kind = 'uns' ORDER BY 1",
         "sort": 1
       }
     ]
@@ -62,7 +62,16 @@
       "fieldConfig": {
         "defaults": {
           "custom": {},
-          "unit": "parts"
+          "unit": "parts",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -96,7 +105,16 @@
       "fieldConfig": {
         "defaults": {
           "custom": {},
-          "unit": "parts"
+          "unit": "parts",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -130,7 +148,16 @@
       "fieldConfig": {
         "defaults": {
           "custom": {},
-          "unit": "cycles"
+          "unit": "cycles",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -164,7 +191,16 @@
       "fieldConfig": {
         "defaults": {
           "custom": {},
-          "unit": "parts/h"
+          "unit": "parts/h",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -198,7 +234,16 @@
       "fieldConfig": {
         "defaults": {
           "custom": {},
-          "unit": "s"
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -299,7 +344,16 @@
       "fieldConfig": {
         "defaults": {
           "custom": {},
-          "unit": "parts/h"
+          "unit": "parts/h",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -333,7 +387,16 @@
       "fieldConfig": {
         "defaults": {
           "custom": {},
-          "unit": "percentunit"
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -367,7 +430,16 @@
       "fieldConfig": {
         "defaults": {
           "custom": {},
-          "unit": "s"
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -413,7 +485,24 @@
       },
       "fieldConfig": {
         "defaults": {
-          "custom": {}
+          "custom": {},
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "stopped",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "running",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -447,7 +536,16 @@
       "fieldConfig": {
         "defaults": {
           "custom": {},
-          "unit": "velocityms"
+          "unit": "suffix:mm/s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -481,7 +579,16 @@
       "fieldConfig": {
         "defaults": {
           "custom": {},
-          "unit": "pressurebar"
+          "unit": "pressurebar",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -515,7 +622,16 @@
       "fieldConfig": {
         "defaults": {
           "custom": {},
-          "unit": "parts"
+          "unit": "parts",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -570,7 +686,16 @@
       "fieldConfig": {
         "defaults": {
           "custom": {},
-          "unit": "none"
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -636,7 +761,7 @@
     },
     {
       "id": 20,
-      "title": "Revised KPIs (seq > 0)",
+      "title": "Corrected KPI windows",
       "type": "table",
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -663,10 +788,10 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT DISTINCT ON (t.topic, s.time) t.topic AS \"kpi topic\", s.time AS \"window end\",\n       s.seq AS \"revision\", s.num AS \"value\"\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic LIKE '$root/kpi/%' AND s.seq > 0 AND $__timeFilter(s.time)\nORDER BY t.topic, s.time DESC, s.seq DESC\nLIMIT 50"
+          "rawSql": "SELECT t.topic AS \"kpi topic\", s.time AS \"window end\",\n       count(*) - 1 AS \"corrections\",\n       (array_agg(s.num ORDER BY s.seq))[1] AS \"first published\",\n       (array_agg(s.num ORDER BY s.seq DESC))[1] AS \"value now\"\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic LIKE '$root/kpi/%' AND $__timeFilter(s.time)\nGROUP BY 1, 2 HAVING count(*) > 1\nORDER BY 2 DESC\nLIMIT 50"
         }
       ],
-      "description": "A number that was corrected after late data arrived. seq > 0 means this window was recomputed and republished."
+      "description": "Windows that were recomputed after late data arrived. A correction leaves a second row for the same window end under a higher seq, so more than one row per (topic, window end) is the test -- not seq > 0, which almost every row satisfies because seq counts every revision the topic has ever published."
     }
   ]
 }

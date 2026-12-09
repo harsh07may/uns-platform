@@ -438,12 +438,15 @@ fn check_attributes(model: &Model, problems: &mut Vec<String>) {
             problems,
         );
 
-        if a.gateway.is_empty() {
-            problems.push(format!("attribute {id}: gateway must not be empty"));
-        }
-        if a.source.is_empty() {
-            problems.push(format!("attribute {id}: source must not be empty"));
-        }
+        // A gateway cannot be configured to collect for an id the gateway
+        // config schema will not accept, so a model naming one can never be
+        // fed: the engine would run it and wait for readings for ever. Both
+        // shipped fixtures did exactly this -- `gw-lab-1` and `gw-water-1`,
+        // rejected by `^[a-z0-9_]+$` in gateway-config.schema.json -- and
+        // nothing caught it, because validation here never compared the two
+        // contracts. Keep this pattern in step with that schema's.
+        check_id(&a.gateway, id, "gateway", problems);
+        check_id(&a.source, id, "source", problems);
         // The gateway and source fields are what health marks stale; a
         // raw_topic naming different ones would mark the wrong attributes.
         let expected = format!("raw/{}/{}/", a.gateway, a.source);
@@ -737,6 +740,24 @@ pub fn published_paths(model: &Model) -> Vec<String> {
     paths.extend(events.into_iter().map(|e| format!("{root}/events/{e}")));
     paths.extend(model.kpis.iter().map(|k| k.path.clone()));
     paths
+}
+
+/// A gateway or source id, held to the same pattern as the gateway config
+/// schema's `^[a-z0-9_]+$`. A model may only name ids a gateway could actually
+/// be configured with; anything else describes a feed that cannot exist.
+fn check_id(value: &str, attr_id: u32, what: &str, problems: &mut Vec<String>) {
+    if value.is_empty() {
+        problems.push(format!("attribute {attr_id}: {what} must not be empty"));
+    } else if !value
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
+        problems.push(format!(
+            "attribute {attr_id}: {what} {value:?} is not a name a gateway can be configured \
+             with -- lowercase letters, digits and underscores only, as the gateway config \
+             schema requires -- so no gateway could ever feed this attribute"
+        ));
+    }
 }
 
 fn check_subtree_path(

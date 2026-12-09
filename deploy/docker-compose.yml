@@ -244,7 +244,146 @@ services:
       retries: 45
       start_period: 5s
 
+  # --- the demo line -------------------------------------------------------
+  #
+  # A second OPC UA server and a second gateway, feeding the rig model that
+  # ships in testdata/models. Without these the rig model loads and runs but
+  # never receives a reading, and every panel on the Grafana dashboard is
+  # empty: the model describes a real rig that is not in this stack.
+  #
+  # They are deliberately separate from `testserver` and `gateway`, which the
+  # e2e suite drives and reconfigures as it likes. A drill that cuts the link
+  # or rewrites a configuration must not disturb the demo, and the demo must
+  # not add load to a throughput measurement.
+  testserver-rig:
+    build:
+      context: ..
+      dockerfile: deploy/testserver.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "4841:4840"
+      - "9107:9103"
+    volumes:
+      - ../testdata/scenarios:/scenarios:ro
+    command:
+      - "--scenario"
+      - "/scenarios/rig.json"
+      - "--port"
+      - "4840"
+      - "--stats-port"
+      - "9103"
+      - "--pki-dir"
+      - "/var/lib/opcua-testserver/pki"
+      - "--host"
+      - "testserver-rig"
+    healthcheck:
+      # The same real connect to the OPC UA port as `testserver`, so that
+      # `make stack-up` waits for a server that is listening rather than one
+      # that has merely started.
+      test:
+        - CMD-SHELL
+        - bash -c 'exec 3<>/dev/tcp/127.0.0.1/4840'
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  gateway-lab:
+    build:
+      context: ..
+      dockerfile: deploy/gateway.Dockerfile
+    restart: unless-stopped
+    environment:
+      GW_ID: gw_lab_1
+      GW_MQTT_URL: mqtts://mosquitto:8883
+      GW_CA: /certs/ca.crt
+      GW_CERT: /certs/gw_lab_1.crt
+      GW_KEY: /certs/gw_lab_1.key
+      GW_DATA_DIR: /var/lib/uns-gateway
+      GW_METRICS_ADDR: ":9106"
+      GW_ALLOW_INSECURE: "1"
+    ports:
+      - "9106:9106"
+    volumes:
+      - ./certs/out:/certs:ro
+      - gateway-lab-data:/var/lib/uns-gateway
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      testserver-rig:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9106/healthz >/dev/null"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+      start_period: 5s
+
+  # The rig gateway collects nothing until it is told what to collect. The
+  # desired configuration is retained, so this runs once and every later start
+  # of the gateway is handed it by the broker. The tag list is generated from
+  # the rig model's own raw topics, so the two cannot drift apart.
+  rig-config:
+    image: eclipse-mosquitto:2.0.20
+    restart: "no"
+    volumes:
+      - ./certs/out:/certs:ro
+      - ./rig-gateway-config.json:/config.json:ro
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    command:
+      - sh
+      - -c
+      - |
+        mosquitto_pub -h mosquitto -p 8883 \
+          --cafile /certs/ca.crt --cert /certs/tester.crt --key /certs/tester.key \
+          -q 1 -r -t config/gw_lab_1/desired -f /config.json \
+          && echo "rig gateway configuration published"
+
+  # History, read straight from TimescaleDB. The UNS tree on MQTT is the
+  # product's interface for live data; this is its interface for the past.
+  # Grafana holds no state worth keeping here -- the datasource and the
+  # dashboards are provisioned from files on every start -- so its database
+  # lives in an anonymous volume and a wiped stack loses nothing.
+  grafana:
+    image: grafana/grafana:11.3.1
+    restart: unless-stopped
+    environment:
+      # A development credential, like every other one in this stack.
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      # Anyone who can reach the port can read the dashboards: this is a dev
+      # stack on a laptop, and a login prompt in front of a demo is friction
+      # with no security value here. Editing still needs the admin login.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_DEFAULT_THEME: light
+      # Off by default: it phones home, and a dev stack should not.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      timescale:
+        condition: service_healthy
+    healthcheck:
+      # /api/health reports the database behind Grafana, not just the port.
+      test:
+        - CMD-SHELL
+        - |
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/3000 &&
+          printf "GET /api/health HTTP/1.0\r\n\r\n" >&3 &&
+          head -1 <&3 | grep -q " 200 "'
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
 volumes:
   mosquitto-data:
+  gateway-lab-data:
   timescale-data:
   gateway-data:

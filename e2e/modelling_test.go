@@ -59,6 +59,10 @@ type fixtureFile struct {
 	KPIs []struct {
 		Path string `json:"path"`
 	} `json:"kpis"`
+	Shifts struct {
+		TZ     string   `json:"tz"`
+		Starts []string `json:"starts"`
+	} `json:"shifts"`
 }
 
 func readFixture(t *testing.T, name string) fixtureFile {
@@ -88,9 +92,7 @@ type kpiWant struct {
 // treeCase is one model's whole expectation: what goes in, and every topic
 // that must come out, with the value it must carry.
 type treeCase struct {
-	file    string
 	rawBase string // raw/<gw>/<source>/
-	tz      string
 	steps   []rawStep
 	closing rawStep // a reading stamped now, which carries the watermark past the window
 	states  map[string]stateWant
@@ -98,18 +100,54 @@ type treeCase struct {
 	kpis    map[string]kpiWant
 }
 
-// windowOf is yesterday, 00:00 to 00:00, in the model's own timezone: the
-// window the default 24-hour shift puts everything the test publishes in.
-func windowOf(t *testing.T, tz string) (start, end time.Time) {
+// testBaseHour is the local hour of yesterday that every reading in the
+// anti-goal test is stamped in. It is a constant because windowOf has to pick
+// the same window the readings will fall in.
+const testBaseHour = 10
+
+// windowOf is the KPI window yesterday's readings fall in, worked out from the
+// model's *own* shift calendar in the model's own timezone. An empty calendar
+// is the default single 24-hour shift from midnight; a calendar with starts
+// divides the local day at those local times.
+//
+// It reads the calendar rather than assuming a day because the rig fixture
+// authors ten-minute shifts, so that the demo dashboard has a KPI to draw
+// within minutes of the stack coming up. A helper that returned a day would
+// make every rate this test checks 144 times too small, and the failure would
+// look like an engine bug.
+func windowOf(t *testing.T, fx fixtureFile) (start, end time.Time) {
 	t.Helper()
-	loc, err := time.LoadLocation(tz)
+	loc, err := time.LoadLocation(fx.Shifts.TZ)
 	if err != nil {
-		t.Fatalf("timezone %s: %v", tz, err)
+		t.Fatalf("timezone %s: %v", fx.Shifts.TZ, err)
 	}
 	y, m, d := time.Now().In(loc).Date()
-	end = time.Date(y, m, d, 0, 0, 0, 0, loc)
-	start = time.Date(y, m, d-1, 0, 0, 0, 0, loc)
-	return start, end
+	midnight := time.Date(y, m, d-1, 0, 0, 0, 0, loc)
+	if len(fx.Shifts.Starts) == 0 {
+		return midnight, midnight.AddDate(0, 0, 1)
+	}
+
+	// Every start, in order, plus the first start of the next day so that the
+	// last shift of this one has an end.
+	var edges []time.Time
+	for _, st := range fx.Shifts.Starts {
+		var hh, mm, ss int
+		if _, err := fmt.Sscanf(st, "%d:%d:%d", &hh, &mm, &ss); err != nil {
+			t.Fatalf("shift start %q in %s: %v", st, fx.Revision, err)
+		}
+		edges = append(edges, time.Date(y, m, d-1, hh, mm, ss, 0, loc))
+	}
+	sort.Slice(edges, func(i, j int) bool { return edges[i].Before(edges[j]) })
+	edges = append(edges, edges[0].AddDate(0, 0, 1))
+
+	base := time.Date(y, m, d-1, testBaseHour, 0, 0, 0, loc)
+	for i := 0; i+1 < len(edges); i++ {
+		if !base.Before(edges[i]) && base.Before(edges[i+1]) {
+			return edges[i], edges[i+1]
+		}
+	}
+	t.Fatalf("no shift in %s contains %s: starts %v", fx.Revision, base, fx.Shifts.Starts)
+	return time.Time{}, time.Time{}
 }
 
 func approx(a, b float64) bool {
@@ -128,19 +166,19 @@ func approx(a, b float64) bool {
 // published, not against what the engine happened to produce: every KPI value
 // below can be recomputed from the steps in the case.
 func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
-	rigStart, rigEnd := windowOf(t, "Europe/London")
+	rigFx, waterFx := readFixture(t, "rig.json"), readFixture(t, "water-treatment.json")
+
+	rigStart, rigEnd := windowOf(t, rigFx)
 	rigLen := rigEnd.Sub(rigStart)
-	waterStart, waterEnd := windowOf(t, "America/Chicago")
+	waterStart, waterEnd := windowOf(t, waterFx)
 	waterLen := waterEnd.Sub(waterStart)
 
-	rigBase := time.Date(rigStart.Year(), rigStart.Month(), rigStart.Day(), 10, 0, 0, 0, rigStart.Location())
-	waterBase := time.Date(waterStart.Year(), waterStart.Month(), waterStart.Day(), 10, 0, 0, 0, waterStart.Location())
+	rigBase := time.Date(rigStart.Year(), rigStart.Month(), rigStart.Day(), testBaseHour, 0, 0, 0, rigStart.Location())
+	waterBase := time.Date(waterStart.Year(), waterStart.Month(), waterStart.Day(), testBaseHour, 0, 0, 0, waterStart.Location())
 
 	s := time.Second
 	rig := treeCase{
-		file:    "rig.json",
-		rawBase: "raw/gw-lab-1/rig-plc/ns=2;s=",
-		tz:      "Europe/London",
+		rawBase: "raw/gw_lab_1/rig_plc/ns=2;s=",
 		steps: []rawStep{
 			{"Conveyor.Running", "Boolean", false, 0},
 			{"Conveyor.Running", "Boolean", true, 5 * s},
@@ -214,9 +252,7 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 	}
 
 	water := treeCase{
-		file:    "water-treatment.json",
-		rawBase: "raw/gw-water-1/scada/ns=4;s=",
-		tz:      "America/Chicago",
+		rawBase: "raw/gw_water_1/scada/ns=4;s=",
 		steps: []rawStep{
 			{"Tank1.LevelMm", "Double", 2000.0, 0},
 			{"Tank1.LevelMm", "Double", 3000.0, 10 * s},
@@ -262,8 +298,6 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 		},
 	}
 
-	rigFx, waterFx := readFixture(t, rig.file), readFixture(t, water.file)
-
 	// A clean slate. The engine replays whatever `samples` holds for a model's
 	// topics when it starts, and an earlier run's rows in this very window
 	// would be folded in again; its retained values would be handed to the
@@ -272,6 +306,12 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 	for _, fx := range []fixtureFile{rigFx, waterFx} {
 		for _, a := range fx.Attributes {
 			cleared = append(cleared, a.Path)
+			// The raw topic as well as the tree. Raw publishing is retained,
+			// so anything that ever fed this model -- the demo line in the
+			// compose stack feeds the rig one -- is handed straight back to
+			// the engine when it resubscribes, and lands in the tree as if
+			// this test had published it.
+			cleared = append(cleared, a.RawTopic)
 		}
 		for _, k := range fx.KPIs {
 			cleared = append(cleared, k.Path)
@@ -279,7 +319,7 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 	}
 	clearRetained(t, cleared)
 	withModellingStopped(t, func() {
-		wipeStored(t, "raw/gw-lab-1/%", "raw/gw-water-1/%", "demo/lab/%", "demo/plant/%")
+		wipeStored(t, "raw/gw_lab_1/%", "raw/gw_water_1/%", "demo/lab/%", "demo/plant/%")
 		wipeCheckpoints(t, rigFx.Revision, waterFx.Revision)
 		// A model an earlier, interrupted test seeded and never removed would
 		// make this one run three, and fail the count below for a reason that
@@ -292,7 +332,7 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 	})
 	t.Cleanup(func() {
 		withModellingStopped(t, func() {
-			wipeStored(t, "raw/gw-lab-1/%", "raw/gw-water-1/%", "demo/lab/%", "demo/plant/%")
+			wipeStored(t, "raw/gw_lab_1/%", "raw/gw_water_1/%", "demo/lab/%", "demo/plant/%")
 			wipeCheckpoints(t, rigFx.Revision, waterFx.Revision)
 		})
 	})
@@ -447,11 +487,36 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 					t.Errorf("event %s: deltas sum to %d, want %d", ev, eventSum[ev], sum)
 				}
 			}
+			// A KPI topic can carry more than one window. The rig fixture's
+			// calendar is ten minutes long, and a window whose state was
+			// carried into it closes whether anything happened in it or not,
+			// so by the time this runs the newest value on
+			// kpi/overall_effectiveness is an empty window from this morning.
+			// The one under test is the message stamped with this window's
+			// end; taking the last message on the topic would compare the
+			// expected numbers against a window the test never fed.
 			for suffix, kw := range c.kpis {
-				m, ok := last[fx.Root+"/"+suffix]
-				if !ok {
+				topic := fx.Root + "/" + suffix
+				var mine *seenMessage
+				var newest, newestBeforeMine time.Time
+				for i := range under {
+					if under[i].Topic != topic {
+						continue
+					}
+					ts := under[i].env(t).TS
+					if ts.Equal(windowEnd) && mine == nil {
+						mine, newestBeforeMine = &under[i], newest
+					}
+					if ts.After(newest) {
+						newest = ts
+					}
+				}
+				if mine == nil {
+					t.Errorf("%s: nothing published for the window ending %s; newest is %s",
+						suffix, windowEnd.UTC(), newest.UTC())
 					continue
 				}
+				m := *mine
 				e := m.env(t)
 				if got := e.number(t); !approx(got, kw.value) {
 					t.Errorf("%s = %v, want %v", suffix, got, kw.value)
@@ -462,14 +527,19 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 				if e.Unit != kw.unit {
 					t.Errorf("%s unit %q, want %q", suffix, e.Unit, kw.unit)
 				}
-				if !e.TS.Equal(windowEnd) {
-					t.Errorf("%s ts %s, want the window end %s", suffix, e.TS, windowEnd.UTC())
-				}
 				if e.Model != fx.Revision {
 					t.Errorf("%s model %q, want %q", suffix, e.Model, fx.Revision)
 				}
-				if !m.Retain {
-					t.Errorf("%s is the newest window's value and must be retained", suffix)
+				// The retain asymmetry, judged as the publisher judges it:
+				// on what it had already published when this message went
+				// out, not in hindsight. A value for the newest window so
+				// far is the current one and is retained; a revision of an
+				// older window is a correction of the past and goes out
+				// unretained, so a subscriber joining later is not handed a
+				// stale number as though it were now.
+				if want := !newestBeforeMine.After(windowEnd); m.Retain != want {
+					t.Errorf("%s for the window ending %s: retain=%v, want %v (newest window published before it was %s)",
+						suffix, windowEnd.UTC(), m.Retain, want, newestBeforeMine.UTC())
 				}
 			}
 		})

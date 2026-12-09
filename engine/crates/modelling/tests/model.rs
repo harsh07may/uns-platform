@@ -302,8 +302,13 @@ fn the_two_fixtures_exercise_different_rule_and_kpi_kinds() {
         "two different timezones, so the calendar is not hardcoded"
     );
     assert!(
-        rig.shifts.starts.is_empty() && water.shifts.starts.is_empty(),
-        "both exercise the default single 24-hour shift rather than bypassing it"
+        water.shifts.starts.is_empty(),
+        "water treatment exercises the default single 24-hour shift"
+    );
+    assert!(
+        !rig.shifts.starts.is_empty(),
+        "the rig exercises an authored shift calendar, so between them the two \
+         fixtures cover both the default window and a configured one"
     );
 
     let rig_kpis: Vec<KpiKind> = rig.kpis.iter().map(|k| k.kind).collect();
@@ -811,4 +816,42 @@ fn published_paths_names_every_topic_a_model_publishes() {
         .collect::<Vec<_>>(),
         "a topic missing here is a collision the engine cannot refuse"
     );
+}
+
+/// A model may only name gateway and source ids a gateway could actually be
+/// configured with. The gateway config schema's pattern is `^[a-z0-9_]+$`, so
+/// a hyphen means no gateway can ever be told to collect those tags: the model
+/// loads, runs, and waits for readings that cannot arrive.
+///
+/// Both shipped fixtures did this -- `gw-lab-1` and `gw-water-1` -- and
+/// validation never noticed, because it compared the model against itself and
+/// never against the gateway's contract. It surfaced only when a gateway was
+/// pointed at the rig for the first time and the broker returned
+/// "'gw-lab-1' does not match pattern '^[a-z0-9_]+$'".
+#[test]
+fn a_model_naming_a_gateway_no_gateway_could_be_configured_with_is_rejected() {
+    for (gateway, source) in [("gw-lab-1", "rig_plc"), ("gw_lab_1", "rig-plc")] {
+        let mut a = attr(1, "pump", "running");
+        a.gateway = gateway.to_string();
+        a.source = source.to_string();
+        a.raw_topic = format!("raw/{gateway}/{source}/ns=2;s=Pump.Running");
+        let m = model(vec![a], vec![], vec![]);
+        let found = problems(&m);
+        assert!(
+            mentions(&found, "no gateway could ever feed this attribute"),
+            "{gateway}/{source} cannot be configured on a gateway, and validate accepted it: \
+             {found:?}"
+        );
+    }
+}
+
+/// And the ids the fixtures now use are still accepted, so the check above
+/// cannot be satisfied by rejecting everything.
+#[test]
+fn a_model_naming_ids_a_gateway_accepts_is_valid() {
+    let mut a = attr(1, "pump", "running");
+    a.gateway = "gw_lab_1".to_string();
+    a.source = "rig_plc".to_string();
+    a.raw_topic = "raw/gw_lab_1/rig_plc/ns=2;s=Pump.Running".to_string();
+    assert_eq!(validate(&model(vec![a], vec![], vec![])), Ok(()));
 }

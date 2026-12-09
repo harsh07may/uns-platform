@@ -10,6 +10,14 @@ topic write _meta/gw1/#
 topic read config/gw1/desired
 topic write config/gw1/reported
 
+# The rig gateway, which feeds the demo line. Same least privilege as gw1: its
+# own raw namespace, its own health, its own configuration.
+user gw_lab_1
+topic write raw/gw_lab_1/#
+topic write _meta/gw_lab_1/#
+topic read config/gw_lab_1/desired
+topic write config/gw_lab_1/reported
+
 # The historian stores everything, so it reads the whole tree, and writes only
 # its own health and metrics.
 user historian

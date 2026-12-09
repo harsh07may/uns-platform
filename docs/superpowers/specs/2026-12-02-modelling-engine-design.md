@@ -301,6 +301,12 @@ arithmetic in the engine.
 the demo work with nobody authoring a calendar, and the shift machinery is
 exercised rather than bypassed.
 
+> Since: the rig fixture now authors 144 ten-minute shifts, because a KPI is
+> published when its window closes and a 24-hour window gives the Grafana
+> dashboard one point a day. The engine default is unchanged and
+> `water-treatment.json` still uses it, so the two fixtures now cover the
+> default window and an authored calendar between them.
+
 ### 4. A published number may be revised, but never silently
 
 When an hour of buffered data arrives late, it is folded into the windows it

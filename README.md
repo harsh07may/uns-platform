@@ -40,6 +40,55 @@ The images package binaries built on the host rather than compiling inside the
 container, because the build sandbox gives containers no route to crates.io.
 `make stack-up` runs those builds for you.
 
+## Seeing it on a dashboard
+
+`make stack-up` also brings up Grafana on <http://localhost:3000>. Reading is
+anonymous, so there is no login in front of the demo; editing needs
+`admin`/`admin`. One dashboard is provisioned, **UNS line**.
+
+It reads TimescaleDB, not MQTT: the dashboard is the *history* the historian
+stored, which is why a panel can show a window that was corrected after the
+fact. The `$root` variable at the top picks which model's subtree to draw, so
+the dashboard is not specific to the rig — any model that publishes
+`<root>/kpi/*` and `<root>/<asset>/state/*` appears in the list.
+
+What feeds it, end to end:
+
+| Container | What it does |
+| --- | --- |
+| `testserver-rig` | Serves `testdata/scenarios/rig.json` over OPC UA: a 12-minute loop of 60 cycles, 7 rejects and 3 transport stops across 16 tags. |
+| `rig-config` | Publishes `config/gw_lab_1/desired` retained, once, from `deploy/rig-gateway-config.json`. |
+| `gateway-lab` | Picks that up and publishes the 16 tags to `raw/gw_lab_1/rig_plc/<node-id>`. |
+| `modelling` | Maps them onto `demo/lab/assembly/line1/...` using `testdata/models/rig.json`. |
+| `historian` | Stores both the raw topics and the UNS tree. |
+
+The state and event panels fill within a few seconds. The KPI panels take
+longer, because a KPI is published when its **window** closes, and the engine's
+window is a shift. The rig fixture therefore authors 144 ten-minute shifts
+rather than leaving the calendar empty: an empty calendar is one 24-hour window,
+which is right for a plant and useless for a dashboard you are looking at now.
+So the first KPI row appears at the next ten-minute boundary, plus up to the
+60-second sealing fallback. A real line would author its real shifts and see one
+point per shift. `testdata/models/water-treatment.json` keeps the empty
+calendar, so the two fixtures cover both.
+
+`make e2e` stops `gateway-lab` and `testserver-rig` first and starts them
+again afterwards. The modelling tests drive `raw/gw_lab_1/rig_plc/#` with
+readings of their own, which is the same place the demo gateway publishes —
+one rig model, and a model names the gateway that feeds it. The suite also
+wipes `demo/lab/%` as it cleans up, so the dashboard is blank for a few minutes
+after a run while the scenario loops round again.
+
+Two things in the logs that are not faults:
+
+- `modelling` logs `raw topics mapped to no attribute`. The default stack also
+  runs `gateway` against `testserver` for the end-to-end tests, and no seeded
+  model maps those tags. The counter is there so an unmapped tag is visible
+  rather than silent.
+- The KPI stat panels read empty until the first window closes. That is the
+  engine refusing to publish a number it cannot yet compute correctly, not a
+  broken query.
+
 ## Running the tests
 
 ```bash
@@ -56,7 +105,8 @@ make e2e
 The drills, against a running stack: broker outage, network cut, historian
 outage, SIGKILL of the gateway, backlog catch-up, two minutes of sustained
 1,000 changes/s, and the pipeline and stack checks. About twenty minutes.
-Narrow it with `make e2e RUN=TestBrokerOutageLosesNothing`. The five tests of
+Narrow it with `make e2e RUN=TestBrokerOutageLosesNothing`. It stops the demo
+line while it runs; see "Seeing it on a dashboard". The five tests of
 the modelling engine are selected together by `make e2e RUN=Modelling`: they
 share that prefix on purpose, because a name outside the regex would silently
 not run.

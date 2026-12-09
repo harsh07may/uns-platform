@@ -102,8 +102,21 @@ stack-down:
 
 # 40 minutes because RUN defaults to everything and the whole suite -- five
 # failure drills and two minutes of sustained load -- takes about twenty.
+#
+# The demo line is stopped for the duration, the same way test-integration
+# stops the historian. It is not a question of load: gateway-lab publishes on
+# raw/gw_lab_1/rig_plc/#, which is exactly what the modelling tests drive,
+# because the test and the demo use one rig model and a model names its
+# gateway. Left running it overwrote the tests' own readings, and its traffic
+# was counted by the throughput gate's engine-wide metrics -- 100,015 messages
+# mapped against 100,000 sent. Stopping it is why `make e2e` leaves the
+# dashboard blank until the next scenario loop.
 e2e:
-	cd e2e && go test -tags e2e -count=1 -timeout 40m -run '$(RUN)' $(if $(SKIP),-skip '$(SKIP)') ./...
+	$(COMPOSE) stop gateway-lab testserver-rig
+	@status=0; \
+	(cd e2e && go test -tags e2e -count=1 -timeout 40m -run '$(RUN)' $(if $(SKIP),-skip '$(SKIP)') ./...) || status=1; \
+	$(COMPOSE) start gateway-lab testserver-rig; \
+	exit $$status
 
 # The modelling engine's five tests: the anti-goal, three drills and the
 # throughput gate. They share the Modelling prefix so this regex finds them
