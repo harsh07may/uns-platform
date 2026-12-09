@@ -108,20 +108,23 @@ A value is a state — *what is true now*. An event is an occurrence — *a thin
 that happened*. You need both: the counter tells you where you are, the event
 tells you something to count.
 
-**Step 8 — the engine does the arithmetic.** It gathers events over a block of
-time and, when that block is finished, publishes the summary numbers:
+**Step 8 — it is stored and drawn.** The historian saves the tree as well as
+the raw readings, and Grafana — off-the-shelf dashboard software — reads the
+database and draws the charts.
 
-```
-parts sorted        41
-rejects              6
-reject rate       11.1 %
-throughput         246 parts/hour
-cycle time        12.0 seconds
-```
+That is the whole path, and those eight steps are the product: a device
+onboarded, its data collected reliably, given meaning, and kept queryable.
 
-**Step 9 — it is stored and drawn.** The historian saves those too, and
-Grafana — off-the-shelf dashboard software — reads the database and draws the
-charts.
+**An aside: the engine can also do arithmetic.** Given the extra
+configuration, it will gather events over a block of time and publish summary
+numbers when the block finishes — parts sorted, reject rate, throughput, cycle
+time, OEE. Nothing in this repository configures it to, and `CLAUDE.md`
+explains why we are wary of it: there is no single correct definition of OEE,
+the plant's MES usually already owns the number, and shipping one invites an
+argument we cannot win. The comparable products put that sort of computation in
+a flow editor and let the customer define it. So read the rest of this page as
+describing steps 1 to 8; where it mentions KPIs, windows or shifts, it is
+describing machinery that exists and sits idle.
 
 ### Two things that make this harder than it sounds
 

@@ -56,13 +56,6 @@ type fixtureFile struct {
 		Path     string `json:"path"`
 		RawTopic string `json:"raw_topic"`
 	} `json:"attributes"`
-	KPIs []struct {
-		Path string `json:"path"`
-	} `json:"kpis"`
-	Shifts struct {
-		TZ     string   `json:"tz"`
-		Starts []string `json:"starts"`
-	} `json:"shifts"`
 }
 
 func readFixture(t *testing.T, name string) fixtureFile {
@@ -83,12 +76,6 @@ type stateWant struct {
 	unit  string
 }
 
-type kpiWant struct {
-	value float64
-	unit  string
-	isInt bool
-}
-
 // treeCase is one model's whole expectation: what goes in, and every topic
 // that must come out, with the value it must carry.
 type treeCase struct {
@@ -97,57 +84,16 @@ type treeCase struct {
 	closing rawStep // a reading stamped now, which carries the watermark past the window
 	states  map[string]stateWant
 	events  map[string]int64 // event name -> sum of deltas
-	kpis    map[string]kpiWant
 }
 
-// testBaseHour is the local hour of yesterday that every reading in the
-// anti-goal test is stamped in. It is a constant because windowOf has to pick
-// the same window the readings will fall in.
-const testBaseHour = 10
-
-// windowOf is the KPI window yesterday's readings fall in, worked out from the
-// model's *own* shift calendar in the model's own timezone. An empty calendar
-// is the default single 24-hour shift from midnight; a calendar with starts
-// divides the local day at those local times.
-//
-// It reads the calendar rather than assuming a day because the rig fixture
-// authors ten-minute shifts, so that the demo dashboard has a KPI to draw
-// within minutes of the stack coming up. A helper that returned a day would
-// make every rate this test checks 144 times too small, and the failure would
-// look like an engine bug.
-func windowOf(t *testing.T, fx fixtureFile) (start, end time.Time) {
-	t.Helper()
-	loc, err := time.LoadLocation(fx.Shifts.TZ)
-	if err != nil {
-		t.Fatalf("timezone %s: %v", fx.Shifts.TZ, err)
-	}
-	y, m, d := time.Now().In(loc).Date()
-	midnight := time.Date(y, m, d-1, 0, 0, 0, 0, loc)
-	if len(fx.Shifts.Starts) == 0 {
-		return midnight, midnight.AddDate(0, 0, 1)
-	}
-
-	// Every start, in order, plus the first start of the next day so that the
-	// last shift of this one has an end.
-	var edges []time.Time
-	for _, st := range fx.Shifts.Starts {
-		var hh, mm, ss int
-		if _, err := fmt.Sscanf(st, "%d:%d:%d", &hh, &mm, &ss); err != nil {
-			t.Fatalf("shift start %q in %s: %v", st, fx.Revision, err)
-		}
-		edges = append(edges, time.Date(y, m, d-1, hh, mm, ss, 0, loc))
-	}
-	sort.Slice(edges, func(i, j int) bool { return edges[i].Before(edges[j]) })
-	edges = append(edges, edges[0].AddDate(0, 0, 1))
-
-	base := time.Date(y, m, d-1, testBaseHour, 0, 0, 0, loc)
-	for i := 0; i+1 < len(edges); i++ {
-		if !base.Before(edges[i]) && base.Before(edges[i+1]) {
-			return edges[i], edges[i+1]
-		}
-	}
-	t.Fatalf("no shift in %s contains %s: starts %v", fx.Revision, base, fx.Shifts.Starts)
-	return time.Time{}, time.Time{}
+// testBase is the moment the anti-goal test stamps its readings around:
+// yesterday at ten in the morning, UTC. A fixed moment in the past makes the
+// states the engine derives a function of the steps alone, and leaves the
+// closing reading -- stamped `now` -- unambiguously later than every step, so
+// the watermark passes them.
+func testBase() time.Time {
+	y, m, d := time.Now().UTC().Date()
+	return time.Date(y, m, d-1, 10, 0, 0, 0, time.UTC)
 }
 
 func approx(a, b float64) bool {
@@ -162,19 +108,13 @@ func approx(a, b float64) bool {
 // it would not produce one, and the product's claim that the engine is not
 // rig-specific would be false.
 //
-// "Correct" is checked against numbers worked out by hand from what is
-// published, not against what the engine happened to produce: every KPI value
-// below can be recomputed from the steps in the case.
+// "Correct" is checked against values worked out by hand from what is
+// published, not against what the engine happened to produce: every state and
+// every event count below can be recomputed from the steps in the case.
 func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 	rigFx, waterFx := readFixture(t, "rig.json"), readFixture(t, "water-treatment.json")
 
-	rigStart, rigEnd := windowOf(t, rigFx)
-	rigLen := rigEnd.Sub(rigStart)
-	waterStart, waterEnd := windowOf(t, waterFx)
-	waterLen := waterEnd.Sub(waterStart)
-
-	rigBase := time.Date(rigStart.Year(), rigStart.Month(), rigStart.Day(), testBaseHour, 0, 0, 0, rigStart.Location())
-	waterBase := time.Date(waterStart.Year(), waterStart.Month(), waterStart.Day(), testBaseHour, 0, 0, 0, waterStart.Location())
+	rigBase, waterBase := testBase(), testBase()
 
 	s := time.Second
 	rig := treeCase{
@@ -240,15 +180,6 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 			"part_dispensed":    2,
 			"transport_stopped": 1,
 		},
-		kpis: map[string]kpiWant{
-			"kpi/parts_sorted":          {11, "parts", true},
-			"kpi/cycles_completed":      {4, "cycles", true},
-			"kpi/rejects":               {2, "parts", true},
-			"kpi/reject_rate":           {0.5, "", false},
-			"kpi/throughput":            {11 / rigLen.Hours(), "parts/h", false},
-			"kpi/cycle_time":            {20.0, "s", false},
-			"kpi/overall_effectiveness": {(120 / rigLen.Seconds()) * (12.0 * 4 / 120) * (2.0 / 4), "", false},
-		},
 	}
 
 	water := treeCase{
@@ -290,12 +221,6 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 			"transfer_started":  1,
 			"dosing_closed":     1,
 		},
-		kpis: map[string]kpiWant{
-			"kpi/transfer_pump_runtime": {180, "s", false},
-			"kpi/dosing_open_time":      {30, "s", false},
-			"kpi/auto_mode_time":        {600, "s", false},
-			"kpi/high_level_alarm_rate": {2 / waterLen.Hours(), "events/h", false},
-		},
 	}
 
 	// A clean slate. The engine replays whatever `samples` holds for a model's
@@ -312,9 +237,6 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 			// the engine when it resubscribes, and lands in the tree as if
 			// this test had published it.
 			cleared = append(cleared, a.RawTopic)
-		}
-		for _, k := range fx.KPIs {
-			cleared = append(cleared, k.Path)
 		}
 	}
 	clearRetained(t, cleared)
@@ -372,23 +294,28 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 		}
 	}
 
-	// The engine holds every window for up to 30 s after it connects, because
-	// until a gateway reports its buffer depth it cannot tell a draining one
-	// from a quiet one; these gateways never report, so the hold has to time
-	// out. Allow for it.
-	kpiTopics := func(root string, c treeCase) []string {
+	// Wait for the tree itself: every state and every event topic both models
+	// are expected to produce. These are not window-gated -- a state is
+	// published as its reading is derived and an event as its rule fires -- so
+	// this is the engine's own latency and not a shift boundary. Waiting on the
+	// set rather than on a count is what makes a missing topic a timeout naming
+	// it, rather than a passing test that checked a tree still being built.
+	treeTopics := func(root string, c treeCase) []string {
 		var out []string
-		for k := range c.kpis {
+		for k := range c.states {
 			out = append(out, root+"/"+k)
+		}
+		for ev := range c.events {
+			out = append(out, root+"/events/"+ev)
 		}
 		return out
 	}
-	waitFor(t, 3*time.Minute, "every KPI of both models to be published", func() bool {
+	waitFor(t, 3*time.Minute, "every state and event topic of both models to be published", func() bool {
 		have := map[string]bool{}
 		for _, m := range w.all() {
 			have[m.Topic] = true
 		}
-		for _, topic := range append(kpiTopics(rigFx.Root, rig), kpiTopics(waterFx.Root, water)...) {
+		for _, topic := range append(treeTopics(rigFx.Root, rig), treeTopics(waterFx.Root, water)...) {
 			if !have[topic] {
 				return false
 			}
@@ -397,7 +324,7 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 	})
 	time.Sleep(3 * time.Second) // let anything still in flight land
 
-	check := func(name string, c treeCase, fx fixtureFile, windowEnd time.Time) {
+	check := func(name string, c treeCase, fx fixtureFile) {
 		t.Run(name, func(t *testing.T) {
 			var under []seenMessage
 			for _, m := range w.all() {
@@ -421,9 +348,6 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 			// invented.
 			want := map[string]bool{}
 			for suffix := range c.states {
-				want[fx.Root+"/"+suffix] = true
-			}
-			for suffix := range c.kpis {
 				want[fx.Root+"/"+suffix] = true
 			}
 			for ev := range c.events {
@@ -487,65 +411,10 @@ func TestModellingRunsBothModelsOnOneBinary(t *testing.T) {
 					t.Errorf("event %s: deltas sum to %d, want %d", ev, eventSum[ev], sum)
 				}
 			}
-			// A KPI topic can carry more than one window. The rig fixture's
-			// calendar is ten minutes long, and a window whose state was
-			// carried into it closes whether anything happened in it or not,
-			// so by the time this runs the newest value on
-			// kpi/overall_effectiveness is an empty window from this morning.
-			// The one under test is the message stamped with this window's
-			// end; taking the last message on the topic would compare the
-			// expected numbers against a window the test never fed.
-			for suffix, kw := range c.kpis {
-				topic := fx.Root + "/" + suffix
-				var mine *seenMessage
-				var newest, newestBeforeMine time.Time
-				for i := range under {
-					if under[i].Topic != topic {
-						continue
-					}
-					ts := under[i].env(t).TS
-					if ts.Equal(windowEnd) && mine == nil {
-						mine, newestBeforeMine = &under[i], newest
-					}
-					if ts.After(newest) {
-						newest = ts
-					}
-				}
-				if mine == nil {
-					t.Errorf("%s: nothing published for the window ending %s; newest is %s",
-						suffix, windowEnd.UTC(), newest.UTC())
-					continue
-				}
-				m := *mine
-				e := m.env(t)
-				if got := e.number(t); !approx(got, kw.value) {
-					t.Errorf("%s = %v, want %v", suffix, got, kw.value)
-				}
-				if kw.isInt && strings.ContainsAny(string(e.Value), ".eE") {
-					t.Errorf("%s value %s should be a JSON integer", suffix, e.Value)
-				}
-				if e.Unit != kw.unit {
-					t.Errorf("%s unit %q, want %q", suffix, e.Unit, kw.unit)
-				}
-				if e.Model != fx.Revision {
-					t.Errorf("%s model %q, want %q", suffix, e.Model, fx.Revision)
-				}
-				// The retain asymmetry, judged as the publisher judges it:
-				// on what it had already published when this message went
-				// out, not in hindsight. A value for the newest window so
-				// far is the current one and is retained; a revision of an
-				// older window is a correction of the past and goes out
-				// unretained, so a subscriber joining later is not handed a
-				// stale number as though it were now.
-				if want := !newestBeforeMine.After(windowEnd); m.Retain != want {
-					t.Errorf("%s for the window ending %s: retain=%v, want %v (newest window published before it was %s)",
-						suffix, windowEnd.UTC(), m.Retain, want, newestBeforeMine.UTC())
-				}
-			}
 		})
 	}
-	check("rig", rig, rigFx, rigEnd)
-	check("water", water, waterFx, waterEnd)
+	check("rig", rig, rigFx)
+	check("water", water, waterFx)
 }
 
 // --- a model for the drills ---------------------------------------------------

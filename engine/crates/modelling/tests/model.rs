@@ -289,55 +289,128 @@ fn validate_accepts_both_shipped_fixtures() {
 
 /// The anti-goal, from the configuration side: if the second fixture drifts
 /// into a copy of the first, it stops proving that one binary runs both. The
-/// rig is count-driven; water treatment is threshold-driven with a
-/// `time_in_state` KPI.
+/// rig counts and reads a packed status word; water treatment is
+/// threshold-driven and does neither.
+///
+/// The shipped fixtures carry no KPIs or shift calendar — the platform is
+/// connectivity, contextualisation and storage, and the seeded models show
+/// that and nothing else. The KPI configuration lives in `testdata/models-kpi/`
+/// and is covered by the test below.
 #[test]
-fn the_two_fixtures_exercise_different_rule_and_kpi_kinds() {
+fn the_two_shipped_fixtures_exercise_different_rules_and_transforms() {
     let rig = load_fixture("rig.json");
     let water = load_fixture("water-treatment.json");
 
     assert_ne!(rig.root, water.root, "two different trees");
+
+    // Two different gateway ids, so nothing downstream can be keyed on one.
+    let gw = |m: &Model| -> Vec<String> {
+        let mut v: Vec<String> = m.attributes.iter().map(|a| a.gateway.clone()).collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    assert_ne!(gw(&rig), gw(&water), "two different gateways");
+
+    let has_rule = |m: &Model, f: fn(&RuleKind) -> bool| m.rules.iter().any(|r| f(&r.kind));
+    assert!(
+        has_rule(&rig, |k| matches!(k, RuleKind::CounterDelta { .. })),
+        "the rig counts"
+    );
+    assert!(
+        !has_rule(&water, |k| matches!(k, RuleKind::CounterDelta { .. })),
+        "water treatment must not fall back on the rig's rule kind"
+    );
+    assert!(
+        has_rule(&water, |k| matches!(k, RuleKind::Threshold { .. })),
+        "water treatment is threshold-driven"
+    );
+    assert!(
+        !has_rule(&rig, |k| matches!(k, RuleKind::Threshold { .. })),
+        "the rig must not fall back on water treatment's rule kind"
+    );
+
+    let has_transform =
+        |m: &Model, f: fn(&Transform) -> bool| m.attributes.iter().any(|a| f(&a.transform));
+    assert!(
+        has_transform(&rig, |t| matches!(t, Transform::BitToState { .. })),
+        "the rig reads a packed status word, which water treatment does not"
+    );
+    assert!(
+        !has_transform(&water, |t| matches!(t, Transform::BitToState { .. })),
+        "water treatment must not fall back on the rig's transform"
+    );
+
+    // Both carry none at all, or the strip was incomplete and the demo stack
+    // would publish KPIs again.
+    for (name, m) in [("rig.json", &rig), ("water-treatment.json", &water)] {
+        assert!(
+            m.kpis.is_empty(),
+            "{name} is a seeded fixture and must carry no KPIs"
+        );
+        assert!(
+            m.shifts.starts.is_empty(),
+            "{name} is a seeded fixture and must carry no shift calendar"
+        );
+    }
+}
+
+/// `testdata/models-kpi/` holds the same two lines with their KPI
+/// configuration, kept out of the directory the stack seeds so the demo
+/// publishes none. Nothing runs them, so without this they would rot quietly:
+/// this is what makes them still-valid configuration rather than a stale copy.
+#[test]
+fn the_kpi_reference_fixtures_validate_and_cover_different_kpi_kinds() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/models-kpi");
+    let read = |name: &str| -> Model {
+        let path = dir.join(name);
+        let json = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let m = Model::from_json(&json).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
+        if let Err(problems) = validate(&m) {
+            panic!(
+                "{} must be a valid model, but: {problems:?}",
+                path.display()
+            );
+        }
+        m
+    };
+
+    let rig = read("rig.json");
+    let water = read("water-treatment.json");
+
+    // A distinct revision from the seeded fixture of the same line. Seeding
+    // both directories into one database is then a loud topic collision the
+    // engine refuses, rather than one silently overwriting the other.
+    assert_ne!(
+        rig.revision,
+        load_fixture("rig.json").revision,
+        "the KPI reference must not share a revision with the seeded fixture"
+    );
+
+    let kinds = |m: &Model| -> Vec<KpiKind> { m.kpis.iter().map(|k| k.kind).collect() };
+    assert!(
+        kinds(&rig).contains(&KpiKind::Count),
+        "the rig is count-driven: {:?}",
+        kinds(&rig)
+    );
+    assert!(
+        kinds(&water).contains(&KpiKind::TimeInState),
+        "water treatment uses time_in_state: {:?}",
+        kinds(&water)
+    );
+    assert!(
+        !kinds(&water).contains(&KpiKind::Count),
+        "water treatment must not fall back on the rig's KPI kind: {:?}",
+        kinds(&water)
+    );
     assert_ne!(
         rig.shifts.tz, water.shifts.tz,
         "two different timezones, so the calendar is not hardcoded"
     );
     assert!(
-        water.shifts.starts.is_empty(),
-        "water treatment exercises the default single 24-hour shift"
-    );
-    assert!(
-        !rig.shifts.starts.is_empty(),
-        "the rig exercises an authored shift calendar, so between them the two \
-         fixtures cover both the default window and a configured one"
-    );
-
-    let rig_kpis: Vec<KpiKind> = rig.kpis.iter().map(|k| k.kind).collect();
-    let water_kpis: Vec<KpiKind> = water.kpis.iter().map(|k| k.kind).collect();
-    assert!(
-        rig_kpis.contains(&KpiKind::Count),
-        "the rig is count-driven: {rig_kpis:?}"
-    );
-    assert!(
-        water_kpis.contains(&KpiKind::TimeInState),
-        "water treatment uses time_in_state rather than a count: {water_kpis:?}"
-    );
-    assert!(
-        !water_kpis.contains(&KpiKind::Count),
-        "water treatment must not fall back on the rig's KPI kind: {water_kpis:?}"
-    );
-
-    assert!(
-        water
-            .rules
-            .iter()
-            .any(|r| matches!(r.kind, RuleKind::Threshold { .. })),
-        "water treatment is threshold-driven"
-    );
-    assert!(
-        rig.rules
-            .iter()
-            .any(|r| matches!(r.kind, RuleKind::CounterDelta { .. })),
-        "the rig counts"
+        water.shifts.starts.is_empty() && !rig.shifts.starts.is_empty(),
+        "between them the two cover the default 24-hour window and an authored          calendar"
     );
 }
 

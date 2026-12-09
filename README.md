@@ -6,9 +6,9 @@ historian, the stack they run in, and the failure drills that say whether any
 of it survives contact with a bad day — and Plan 2, the modelling engine.
 
 What is here now collects, publishes, stores, and turns raw tags into the UNS
-tree of states, events and KPIs. The control API and the web UI are later
-plans, so a model is still authored as JSON and seeded rather than edited in a
-UI.
+tree of states and events. The control API and the web UI are later plans, so a
+model is still authored as JSON and seeded rather than edited in a UI — which
+is the project's main gap, not a detail. `CLAUDE.md` says why.
 
 New to the project? `docs/what-this-is.md` explains what it does and what
 every term means, without assuming any of the vocabulary this file uses.
@@ -22,7 +22,7 @@ current order of work.
 | `schemas/` | The contracts. Edited by hand. The six message schemas generate the Go and Rust types; `model.schema.json` does not, and says why. |
 | `gateway/` | Go. Reads OPC UA, buffers to disk, publishes to MQTT. |
 | `engine/crates/historian/` | Rust. Subscribes to the tree, writes to TimescaleDB. |
-| `engine/crates/modelling/` | Rust. The modelling engine: raw tags in, the ISA-95 tree of states, events and KPIs out. |
+| `engine/crates/modelling/` | Rust. The modelling engine: raw tags in, the ISA-95 tree of states and events out. It can also compute KPIs over shift windows; no shipped fixture configures any, and `CLAUDE.md` says why. |
 | `engine/crates/opcua-testserver/` | Rust. A scripted OPC UA server, so a drill reproduces. |
 | `e2e/` | The drills. A separate Go module, behind the `e2e` build tag. |
 | `deploy/` | Compose stack, broker config, database schema, certificates. |
@@ -54,10 +54,10 @@ anonymous, so there is no login in front of the demo; editing needs
 `admin`/`admin`. One dashboard is provisioned, **UNS line**.
 
 It reads TimescaleDB, not MQTT: the dashboard is the *history* the historian
-stored, which is why a panel can show a window that was corrected after the
+stored, which is why a panel can show a value that was corrected after the
 fact. The `$root` variable at the top picks which model's subtree to draw, so
 the dashboard is not specific to the rig — any model that publishes
-`<root>/kpi/*` and `<root>/<asset>/state/*` appears in the list.
+`<root>/<asset>/state/*` appears in the list.
 
 What feeds it, end to end:
 
@@ -69,15 +69,15 @@ What feeds it, end to end:
 | `modelling` | Maps them onto `demo/lab/assembly/line1/...` using `testdata/models/rig.json`. |
 | `historian` | Stores both the raw topics and the UNS tree. |
 
-The state and event panels fill within a few seconds. The KPI panels take
-longer, because a KPI is published when its **window** closes, and the engine's
-window is a shift. The rig fixture therefore authors 144 ten-minute shifts
-rather than leaving the calendar empty: an empty calendar is one 24-hour window,
-which is right for a plant and useless for a dashboard you are looking at now.
-So the first KPI row appears at the next ten-minute boundary, plus up to the
-60-second sealing fallback. A real line would author its real shifts and see one
-point per shift. `testdata/models/water-treatment.json` keeps the empty
-calendar, so the two fixtures cover both.
+Every panel fills within a few seconds. States are published as their readings
+are derived and events as their rules fire, so nothing on this dashboard waits
+on a window boundary.
+
+There are no KPI panels, because neither shipped fixture configures a KPI. The
+engine can compute six kinds over shift windows and the code is still there,
+dormant; `CLAUDE.md` says why that is surplus to what this platform is for, and
+`testdata/models-kpi/` holds the KPI-bearing versions of both fixtures for when
+that code is the thing under test.
 
 `make e2e` stops `gateway-lab` and `testserver-rig` first and starts them
 again afterwards. The modelling tests drive `raw/gw_lab_1/rig_plc/#` with
@@ -92,9 +92,9 @@ Two things in the logs that are not faults:
   runs `gateway` against `testserver` for the end-to-end tests, and no seeded
   model maps those tags. The counter is there so an unmapped tag is visible
   rather than silent.
-- The KPI stat panels read empty until the first window closes. That is the
-  engine refusing to publish a number it cannot yet compute correctly, not a
-  broken query.
+- **Corrected values** on the dashboard is empty. A row appears only when the
+  engine republished a value for a moment it had already published — a backfill
+  after an outage. Nothing to correct is the normal state.
 
 ## Running the tests
 
@@ -148,7 +148,7 @@ Last measured: 3,613,156 messages buffered and recovered, sequence numbers
 | --- | --- | --- |
 | `<root>/…/state/<attribute>` | A raw tag, transformed, with its unit | yes |
 | `<root>/events/<event>` | One thing that happened: an edge, a crossing, a counter step | no |
-| `<root>/…/kpi/<kpi>` | A KPI for a shift, stamped with the shift's end | the newest shift's |
+| `<root>/…/kpi/<kpi>` | A KPI for a shift, stamped with the shift's end — only where a model configures one, and no shipped fixture does | the newest shift's |
 
 It subscribes in parallel with the historian, not behind it, so a slow database
 cannot stall the tree; the historian stores the tree beside the raw data.
@@ -173,9 +173,11 @@ checkpoint cannot be saved, and if the processing task has stopped beating; it
 answers 200 through a replay, however long.
 
 **The two seeded models.** `testdata/models/` holds `rig.json` (an assembly
-rig: counters and edges, feeding counts, ratios, rates, a cycle time and OEE)
-and `water-treatment.json` (two tanks, a pump, a valve and a pH reading:
-thresholds and times in state). They are deliberately unlike each other, and
+rig: counter deltas and rising edges) and `water-treatment.json` (two tanks, a
+pump, a valve and a pH reading: thresholds). Neither configures a KPI, a shift
+calendar or a sealing fallback; the KPI-bearing versions of both are kept under
+`testdata/models-kpi/`, which is an alternative seed directory, not an
+additional one. They are deliberately unlike each other, and
 both run on the one binary with only configuration differing; that is what
 `make e2e RUN=TestModellingRunsBothModelsOnOneBinary` checks. `rig.json` is
 placeholder naming until the partner's tag list arrives; renaming a tag is a
@@ -210,7 +212,9 @@ is also only revisable for a **26-hour lateness horizon**: data arriving for a
 shift more than 26 hours after it ended is counted (`late_dropped_total`) and
 not folded in. The start-up replay is not subject to the horizon.
 
-**Behaviours worth knowing before they surprise someone.**
+**Behaviours worth knowing before they surprise someone.** The first three
+concern windows, so they apply only to a model that configures a KPI — none of
+the shipped fixtures does.
 
 - A KPI is published when its shift *closes*, not while it runs, so a dashboard
   shows the last closed shift. A shift closes when every source feeding it has
@@ -320,12 +324,13 @@ the same `(topic, time, seq)` and the historian's dedup drops it correctly, and
 a later genuine revision takes a fresh, higher `seq`. Worth knowing if you read
 MQTT directly and see a `seq` you have seen before.
 
-**Events are not republished after a restart, and no KPI will show it.** A
-reading the historian had already stored is replayed from `samples` rather than
-taken from the live stream, and a replay rebuilds state without re-announcing:
-the KPI comes out exactly right while the `events/*` message for that reading
-is never published. Do not point a webhook, an alarm, or any counter kept
-outside the engine at `events/*` until this is fixed. See
+**Events are not republished after a restart, and nothing downstream will show
+it.** A reading the historian had already stored is replayed from `samples`
+rather than taken from the live stream, and a replay rebuilds state without
+re-announcing: the state comes out exactly right — as does a KPI, where one is
+configured — while the `events/*` message for that reading is never published.
+Do not point a webhook, an alarm, or any counter kept outside the engine at
+`events/*` until this is fixed. See
 `docs/decisions/0004-events-are-not-replayed.md`.
 
 **Both containers run as root** and the broker's dev ACL grants `tester`

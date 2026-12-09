@@ -33,436 +33,12 @@
   },
   "panels": [
     {
-      "id": 1,
-      "type": "row",
-      "title": "Now",
-      "gridPos": {
-        "x": 0,
-        "y": 0,
-        "w": 24,
-        "h": 1
-      },
-      "collapsed": false,
-      "panels": []
-    },
-    {
-      "id": 2,
-      "title": "Parts sorted",
-      "type": "stat",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "uns-history"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 1,
-        "w": 4,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {},
-          "unit": "parts",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "uns-history"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT s.num AS value\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic = '$root/kpi/parts_sorted'\nORDER BY s.time DESC, s.seq DESC\nLIMIT 1"
-        }
-      ]
-    },
-    {
-      "id": 3,
-      "title": "Rejects",
-      "type": "stat",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "uns-history"
-      },
-      "gridPos": {
-        "x": 4,
-        "y": 1,
-        "w": 4,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {},
-          "unit": "parts",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "uns-history"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT s.num AS value\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic = '$root/kpi/rejects'\nORDER BY s.time DESC, s.seq DESC\nLIMIT 1"
-        }
-      ]
-    },
-    {
-      "id": 4,
-      "title": "Cycles",
-      "type": "stat",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "uns-history"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 1,
-        "w": 4,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {},
-          "unit": "cycles",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "uns-history"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT s.num AS value\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic = '$root/kpi/cycles_completed'\nORDER BY s.time DESC, s.seq DESC\nLIMIT 1"
-        }
-      ]
-    },
-    {
-      "id": 5,
-      "title": "Throughput",
-      "type": "stat",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "uns-history"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 1,
-        "w": 4,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {},
-          "unit": "parts/h",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "uns-history"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT s.num AS value\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic = '$root/kpi/throughput'\nORDER BY s.time DESC, s.seq DESC\nLIMIT 1"
-        }
-      ]
-    },
-    {
-      "id": 6,
-      "title": "Cycle time",
-      "type": "stat",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "uns-history"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 1,
-        "w": 4,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {},
-          "unit": "s",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "uns-history"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT s.num AS value\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic = '$root/kpi/cycle_time'\nORDER BY s.time DESC, s.seq DESC\nLIMIT 1"
-        }
-      ]
-    },
-    {
-      "id": 7,
-      "title": "Reject rate",
-      "type": "gauge",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "uns-history"
-      },
-      "gridPos": {
-        "x": 20,
-        "y": 1,
-        "w": 4,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {},
-          "unit": "percentunit",
-          "min": 0,
-          "max": 1,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 0.05
-              },
-              {
-                "color": "red",
-                "value": 0.1
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "uns-history"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT s.num AS value\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic = '$root/kpi/reject_rate'\nORDER BY s.time DESC, s.seq DESC\nLIMIT 1"
-        }
-      ],
-      "description": "Latest revision wins: a reopened window republishes with a higher seq."
-    },
-    {
-      "id": 8,
-      "type": "row",
-      "title": "Trends",
-      "gridPos": {
-        "x": 0,
-        "y": 5,
-        "w": 24,
-        "h": 1
-      },
-      "collapsed": false,
-      "panels": []
-    },
-    {
-      "id": 9,
-      "title": "Throughput",
-      "type": "timeseries",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "uns-history"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 6,
-        "w": 8,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {},
-          "unit": "parts/h",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "uns-history"
-          },
-          "format": "time_series",
-          "rawQuery": true,
-          "rawSql": "SELECT DISTINCT ON (s.time) s.time AS \"time\", s.num AS \"parts/h\"\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic = '$root/kpi/throughput' AND $__timeFilter(s.time)\nORDER BY s.time, s.seq DESC"
-        }
-      ]
-    },
-    {
-      "id": 10,
-      "title": "Reject rate",
-      "type": "timeseries",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "uns-history"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 6,
-        "w": 8,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {},
-          "unit": "percentunit",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "uns-history"
-          },
-          "format": "time_series",
-          "rawQuery": true,
-          "rawSql": "SELECT DISTINCT ON (s.time) s.time AS \"time\", s.num AS \"rate\"\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic = '$root/kpi/reject_rate' AND $__timeFilter(s.time)\nORDER BY s.time, s.seq DESC"
-        }
-      ]
-    },
-    {
-      "id": 11,
-      "title": "Cycle time",
-      "type": "timeseries",
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "uns-history"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 6,
-        "w": 8,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {},
-          "unit": "s",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "uns-history"
-          },
-          "format": "time_series",
-          "rawQuery": true,
-          "rawSql": "SELECT DISTINCT ON (s.time) s.time AS \"time\", s.num AS \"seconds\"\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic = '$root/kpi/cycle_time' AND $__timeFilter(s.time)\nORDER BY s.time, s.seq DESC"
-        }
-      ]
-    },
-    {
       "id": 12,
       "type": "row",
       "title": "The line",
       "gridPos": {
         "x": 0,
-        "y": 13,
+        "y": 0,
         "w": 24,
         "h": 1
       },
@@ -479,7 +55,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 1,
         "w": 8,
         "h": 6
       },
@@ -529,7 +105,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 14,
+        "y": 1,
         "w": 8,
         "h": 6
       },
@@ -572,7 +148,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 14,
+        "y": 1,
         "w": 8,
         "h": 6
       },
@@ -615,7 +191,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 20,
+        "y": 7,
         "w": 12,
         "h": 7
       },
@@ -679,7 +255,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 20,
+        "y": 7,
         "w": 12,
         "h": 7
       },
@@ -713,12 +289,71 @@
       ]
     },
     {
+      "id": 22,
+      "type": "row",
+      "title": "Events",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 21,
+      "title": "Events the rules fired",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "uns-history"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "points",
+            "pointSize": 6
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "uns-history"
+          },
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT s.time AS \"time\",\n       replace(t.topic, '$root/events/', '') AS metric,\n       COALESCE(s.num_i64::double precision, s.num) AS value\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic LIKE '$root/events/%' AND $__timeFilter(s.time)\nORDER BY 1"
+        }
+      ],
+      "description": "One point per event the model's rules fired: a rising edge, a counter step, a threshold crossing. The value is the count the engine attributed to that instant, not a running total, so points rather than a line. Which events exist is the model's business, so the series come from the topics present under $root rather than from names written here.",
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 7
+      }
+    },
+    {
       "id": 18,
       "type": "row",
       "title": "Is this data trustworthy?",
       "gridPos": {
         "x": 0,
-        "y": 27,
+        "y": 22,
         "w": 24,
         "h": 1
       },
@@ -735,7 +370,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 28,
+        "y": 23,
         "w": 14,
         "h": 9
       },
@@ -761,7 +396,7 @@
     },
     {
       "id": 20,
-      "title": "Corrected KPI windows",
+      "title": "Corrected values",
       "type": "table",
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -769,7 +404,7 @@
       },
       "gridPos": {
         "x": 14,
-        "y": 28,
+        "y": 23,
         "w": 10,
         "h": 9
       },
@@ -788,10 +423,10 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT t.topic AS \"kpi topic\", s.time AS \"window end\",\n       count(*) - 1 AS \"corrections\",\n       (array_agg(s.num ORDER BY s.seq))[1] AS \"first published\",\n       (array_agg(s.num ORDER BY s.seq DESC))[1] AS \"value now\"\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic LIKE '$root/kpi/%' AND $__timeFilter(s.time)\nGROUP BY 1, 2 HAVING count(*) > 1\nORDER BY 2 DESC\nLIMIT 50"
+          "rawSql": "SELECT t.topic AS \"topic\", s.time AS \"event time\",\n       count(*) - 1 AS \"corrections\",\n       (array_agg(COALESCE(s.num_i64::double precision, s.num) ORDER BY s.seq))[1] AS \"first published\",\n       (array_agg(COALESCE(s.num_i64::double precision, s.num) ORDER BY s.seq DESC))[1] AS \"value now\"\nFROM samples s JOIN topics t ON t.id = s.topic_id\nWHERE t.topic LIKE '$root/%' AND $__timeFilter(s.time)\nGROUP BY 1, 2 HAVING count(*) > 1\nORDER BY 2 DESC\nLIMIT 50"
         }
       ],
-      "description": "Windows that were recomputed after late data arrived. A correction leaves a second row for the same window end under a higher seq, so more than one row per (topic, window end) is the test -- not seq > 0, which almost every row satisfies because seq counts every revision the topic has ever published."
+      "description": "Values the engine republished for a moment it had already published. Late data -- an outage backfill -- is processed at the event time it carries, so a correction leaves a second row for the same (topic, event time) under a higher seq. More than one row per pair is the test; seq > 0 is not, because seq counts every message the topic has ever published. Empty is the normal state and means nothing needed correcting."
     }
   ]
 }

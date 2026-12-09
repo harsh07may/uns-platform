@@ -16,6 +16,25 @@ and not from code: both run on one binary with only configuration differing. If
 either one needs a code change the engine has grown a shape of its own, which
 is the anti-goal the plan is built to catch.
 
+## What these fixtures do not configure
+
+**Neither file configures a KPI**, and neither sets a shift calendar or a
+sealing fallback. What the stack demonstrates when it comes up is therefore
+connectivity, contextualisation and storage: tags collected from a device,
+given paths in a tree, with lineage, units, quality and staleness on every
+message, and kept queryable in the historian.
+
+That is deliberate, and `CLAUDE.md` says why: the KPI engine is surplus to
+what this platform is for, and a fixture that configures KPIs makes the
+product look like a KPI product. A model with no `kpis` is a valid, useful
+model — `schemas/examples/valid/model/minimal.json` is one — so the engine's
+KPI code is dormant rather than removed, and costs nothing while it sits there.
+
+The KPI-bearing versions of these two models are kept under
+`testdata/models-kpi/`, for exercising that code when it is the thing under
+test. See the README there; it is an **alternative** seed directory, not an
+additional one.
+
 ## `rig.json`
 
 The assembly rig: two magazines, a conveyor, a handling arm, two reject
@@ -23,38 +42,31 @@ cylinders, three chutes, a rack and an air supply.
 
 **Every asset and tag name in this file is invented as a placeholder** until the
 partner's real tag list arrives. Nothing in the engine depends on them;
-renaming one is a configuration change and touches no source file. The same
-goes for `ideal_cycle_time_s` on the `oee` KPI: 12 s is a placeholder for a
-number that has to be measured on the rig, which is why the engine refuses to
-default it.
+renaming one is a configuration change and touches no source file.
 
-It is count-driven — `counter_delta` and edge rules feeding `count`, `ratio`,
-`rate`, `cycle_time` and `oee`.
+It is count-driven: `counter_delta` transforms and `rising_edge` rules, so the
+tree carries running totals and the events behind them.
 
 ## `water-treatment.json`
 
 A two-tank treatment process: two tank levels, a transfer pump, a dosing valve
-and a pH reading. Deliberately unlike the rig — different asset types,
-`threshold` rules rather than counters, and `time_in_state` KPIs rather than
-counts, so it needs no code the rig does not.
+and a pH reading. Deliberately unlike the rig — different asset types, and
+`threshold` rules rather than counters — so it needs no code the rig does not.
 
 ## Conventions both files follow
 
 - `root` is the model's subtree, with no trailing slash.
 - An attribute's `path` is its full retained topic, `<root>/…/state/<name>`; a
-  KPI's is `<root>/…/kpi/<name>`. The two namespaces are disjoint, so a state
-  value and a KPI can never contend for one retained topic.
+  KPI's, where a model has one, is `<root>/…/kpi/<name>`. The two namespaces are
+  disjoint, so a state value and a KPI can never contend for one retained topic.
 - `raw_topic` begins `raw/<gateway>/<source>/`, matching the `gateway` and
   `source` fields beside it — those are what gateway health marks stale.
-- Rules and KPIs reference attributes by `id`, never by raw topic, so a
-  re-mapped tag changes one row.
-- `sealing_fallback_s` is how long after a window's end the engine seals it when
-  no source is feeding it, so a quiet shift still publishes its KPIs. Both files
-  set the engine's default of 60 seconds explicitly. It is per model because a
-  line sampled once a minute and one sampled ten times a second do not want one
-  horizon; omit it to take the default.
-- `shifts.starts` is empty in both, which is the default single 24-hour shift
-  from 00:00 in the model's timezone. The two timezones differ on purpose.
+- Rules reference attributes by `id`, never by raw topic, so a re-mapped tag
+  changes one row.
+- `shifts` and `sealing_fallback_s` are omitted, which takes the engine's
+  defaults: the single 24-hour shift from 00:00 UTC, sealed 60 seconds after a
+  window's end when no source is feeding it. Neither has any effect here,
+  because nothing is computed per window.
 - Unknown fields are rejected, so a misspelled key fails the seed rather than
   being silently ignored. There are therefore no comment keys in the files;
   this README is where the notes live.

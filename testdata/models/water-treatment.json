@@ -1,12 +1,6 @@
 {
   "revision": "water-treatment-2026-12-02",
   "root": "demo/plant/water/treatment1",
-  "sealing_fallback_s": 60.0,
-
-  "shifts": {
-    "tz": "America/Chicago",
-    "starts": []
-  },
 
   "attributes": [
     {
@@ -108,37 +102,6 @@
       "attr": 5,
       "kind": { "kind": "falling_edge" },
       "event": "dosing_closed"
-    }
-  ],
-
-  "kpis": [
-    {
-      "id": 1,
-      "path": "demo/plant/water/treatment1/kpi/transfer_pump_runtime",
-      "kind": "time_in_state",
-      "inputs": [{ "kind": "attr", "spec": { "attr": 3, "equals": true } }],
-      "unit": "s"
-    },
-    {
-      "id": 2,
-      "path": "demo/plant/water/treatment1/kpi/dosing_open_time",
-      "kind": "time_in_state",
-      "inputs": [{ "kind": "attr", "spec": { "attr": 5, "equals": true } }],
-      "unit": "s"
-    },
-    {
-      "id": 3,
-      "path": "demo/plant/water/treatment1/kpi/auto_mode_time",
-      "kind": "time_in_state",
-      "inputs": [{ "kind": "attr", "spec": { "attr": 4, "equals": "auto" } }],
-      "unit": "s"
-    },
-    {
-      "id": 4,
-      "path": "demo/plant/water/treatment1/kpi/high_level_alarm_rate",
-      "kind": "rate",
-      "inputs": [{ "kind": "event", "spec": "tank_1_level_high" }],
-      "unit": "events/h"
     }
   ]
 }

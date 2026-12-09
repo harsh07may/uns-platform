@@ -2780,3 +2780,119 @@ async fn an_invalid_stored_model_is_skipped_and_the_valid_one_still_runs() {
         topics(&out)
     );
 }
+
+// --- the shipped fixtures, driven through the router -------------------------
+
+/// A value the attribute's kind and transform will accept, and the OPC UA type
+/// name a gateway would declare for it. `step` picks between two readings, so a
+/// caller can produce a change — which is what a rule needs to fire.
+///
+/// It is derived from the model rather than written per fixture, so a fixture
+/// that gains an attribute is driven without this test being edited.
+fn reading_for(a: &Attribute, step: u8) -> (serde_json::Value, &'static str) {
+    match &a.transform {
+        // An unmapped code is an error, not a passthrough, so the value has to
+        // come out of the fixture's own map.
+        Transform::EnumToText(map) => {
+            let mut keys = map.keys();
+            let first = *keys.next().expect("validate rejects an empty enum map");
+            let other = keys.next().copied().unwrap_or(first);
+            (
+                serde_json::json!(if step == 0 { first } else { other }),
+                "Int64",
+            )
+        }
+        Transform::BitToState { bit, .. } => (
+            serde_json::json!(if step == 0 { 0i64 } else { 1i64 << bit }),
+            "Int64",
+        ),
+        _ => match a.kind {
+            AttrKind::Boolean => (serde_json::json!(step != 0), "Boolean"),
+            AttrKind::Integer => (serde_json::json!(if step == 0 { 0 } else { 10 }), "Int64"),
+            AttrKind::Real => (
+                serde_json::json!(if step == 0 { 0.0 } else { 10.0 }),
+                "Double",
+            ),
+            AttrKind::Text => (
+                serde_json::json!(if step == 0 { "a" } else { "b" }),
+                "String",
+            ),
+        },
+    }
+}
+
+/// The shipped fixtures publish a tree of states and events, and never a KPI
+/// topic.
+///
+/// This is the unit-test counterpart of `TestModellingRunsBothModelsOnOneBinary`
+/// in `e2e/`, which needs the compose stack. The e2e test checks exact
+/// hand-computed values against a real broker and historian; this one checks
+/// the shape the fixtures produce, with no database and no broker, so a change
+/// that empties the tree or quietly reintroduces a KPI fails `cargo test`
+/// rather than waiting for someone to bring the stack up.
+///
+/// Both halves matter. "No KPI topic" alone would pass for a model that
+/// published nothing at all.
+#[test]
+fn the_shipped_fixtures_publish_states_and_events_and_never_a_kpi_topic() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/models");
+    for name in ["rig.json", "water-treatment.json"] {
+        let path = dir.join(name);
+        let json = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let m: Model =
+            Model::from_json(&json).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
+
+        let mut r = live(vec![m.clone()]);
+        let base = at(10, 0, 0);
+        let mut published = Vec::new();
+        // Two readings per attribute, a minute apart, so every rule sees a
+        // change to act on. `now` tracks the reading, so nothing is held back
+        // as being in the future.
+        for step in 0..2u8 {
+            for a in &m.attributes {
+                let ts = base + Duration::seconds(i64::from(step) * 60);
+                let (value, declared) = reading_for(a, step);
+                published.extend(r.on_raw(&a.raw_topic, &raw(value, declared, ts, 1), ts));
+            }
+        }
+        // Then one reading per attribute two days on, so the window those
+        // readings fell in is behind every source that feeds it and seals.
+        // Every attribute, not one: the watermark is the oldest active source,
+        // so a single late reading would leave the window open.
+        //
+        // Without this the "no KPI topic" assertion below could not fail. A KPI
+        // is published when its window closes, so a test that never closes one
+        // would pass for a fixture that configured six.
+        let closing = base + Duration::days(2);
+        for a in &m.attributes {
+            let (value, declared) = reading_for(a, 0);
+            published.extend(r.on_raw(&a.raw_topic, &raw(value, declared, closing, 2), closing));
+        }
+        published.extend(r.tick(closing));
+
+        let got = topics(&published);
+        for a in &m.attributes {
+            assert!(
+                got.contains(&a.path),
+                "{name}: nothing published on {}, which is an attribute of the model",
+                a.path
+            );
+        }
+        let events: Vec<&String> = got
+            .iter()
+            .filter(|t| t.contains(&format!("{}/events/", m.root)))
+            .collect();
+        assert!(
+            !events.is_empty(),
+            "{name}: no event was announced, though the model carries {} rule(s): topics were {got:?}",
+            m.rules.len()
+        );
+        let kpis: Vec<&String> = got.iter().filter(|t| t.contains("/kpi/")).collect();
+        assert!(
+            kpis.is_empty(),
+            "{name}: published a KPI topic: {kpis:?}. The shipped fixtures configure no KPI; \
+             testdata/models-kpi/ is where the KPI-bearing copies live."
+        );
+    }
+}
