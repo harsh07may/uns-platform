@@ -125,12 +125,21 @@ e2e-stack:
 # writes every message to Postgres on this same host, which cost TestReplayRate
 # a quarter of its throughput and took it below its 12,000 msg/s target. The
 # broker holds its queue meanwhile, which the drills rely on anyway.
+# Every suite runs and the target fails if any of them did. A make recipe
+# aborts at its first failing line, so as three separate lines a Go failure --
+# or a historian failure -- hid every result after it, which is the same way a
+# cargo runner stopping at its first failing binary hid the tests behind it.
+# One shell, one status, so a regression in one suite cannot conceal another.
 test-integration:
 	cd engine && cargo build --release -p opcua-testserver
 	$(COMPOSE) stop historian
-	cd gateway && go test -p 1 -tags integration -count=1 -timeout 20m ./...; status=$$?; $(COMPOSE) start historian; exit $$status
-	cd engine && cargo test --no-fail-fast -p historian --test store -- --ignored
-	cd engine && cargo test --no-fail-fast -p modelling -- --ignored
+	@status=0; \
+	(cd gateway && go test -p 1 -tags integration -count=1 -timeout 20m ./...) || status=1; \
+	$(COMPOSE) start historian; \
+	(cd engine && cargo test --no-fail-fast -p historian --test store -- --ignored) || status=1; \
+	(cd engine && cargo test --no-fail-fast -p modelling -- --ignored) || status=1; \
+	if [ $$status -ne 0 ]; then echo "test-integration: at least one suite failed"; fi; \
+	exit $$status
 
 test: test-go test-rust
 
