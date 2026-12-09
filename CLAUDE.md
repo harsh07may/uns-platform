@@ -1,0 +1,79 @@
+# UNS platform — what this project is
+
+## The intent
+
+A platform in the shape of **MaestroHub** or **Litmus**: a layer that offers
+**connectivity, contextualisation, and storage** of industrial data.
+
+Concretely, the product has to let someone:
+
+1. **onboard a device** — point the platform at a PLC or an OPC UA server and
+   choose what to collect;
+2. **get data from it** — reliably, including through outages;
+3. **store it** — queryable history;
+4. **see all of it in a clean UI** — the devices, their health, the tags, the
+   contextualised tree, the data arriving.
+
+Point 4 is part of the product, not a nicety. A platform whose configuration is
+a JSON file and whose only view is a hand-provisioned dashboard has not shipped
+this intent, however good its internals are.
+
+## What this means for priorities
+
+**The data plane is built. The control plane — everything a person touches — is
+not.** That gap is the project's main risk, and work should be weighted toward
+closing it rather than deepening what already works.
+
+Read `docs/handoff-2026-12-09.md` for current state, then
+`docs/superpowers/specs/2026-12-09-control-api-design.md` for the write path.
+
+## KPIs are not the product
+
+The modelling engine computes six KPI kinds over event-time shift windows
+(`count`, `ratio`, `rate`, `time_in_state`, `cycle_time`, `oee`). **This is
+surplus to the intent above and must not drive the roadmap.**
+
+Do not build UI around it, do not plan increments around its continuity, and do
+not treat a seventh KPI kind as a priority. It is dormant when a model
+configures no KPIs — `schemas/examples/valid/model/minimal.json` is a valid,
+useful model with none — so it costs nothing to leave in place.
+
+Why neither MaestroHub nor Litmus ships one, which is the reason to be wary of
+it: OEE has no single correct definition, so shipping one is a liability; the
+MES usually already owns the number and wins any disagreement (MaestroHub is
+Siemens-distributed, and Siemens sells Opcenter); and "your OEE is wrong" is an
+unbounded support surface. Those products put computation in a flow editor and
+sell connectivity and contextualisation instead.
+
+**What is worth keeping from that work** is not the KPI kinds but the time
+machinery underneath, because it is correctness rather than opinion: event-time
+processing so an outage backfill lands in history where it belongs, corrections
+that are visible via `seq` and the retain asymmetry rather than silent
+overwrites, explicit staleness instead of a dead retained value posing as live,
+and exact large integers. Those serve storage correctness and would be needed
+with zero KPIs.
+
+## Known gaps against the intent
+
+- **No UI at all.** Items D, E, F.
+- **No control API.** Item C — designed, not built. Configuration today is a
+  JSON file seeded at boot, plus a hand-published retained MQTT message.
+- **One protocol.** OPC UA only. Modbus is item I and is parked; this is the
+  single biggest gap against MaestroHub, which ships hundreds of drivers.
+- **No standards-based models.** MaestroHub is sold on OPC Companion Specs,
+  CESMII and AAS. We have our own tree and envelope. Not on the roadmap yet,
+  and arguably should be.
+- **No device discovery.** Tags must be known and typed by hand; OPC UA address
+  space browsing is item E.
+
+## Working agreements
+
+- Postgres is the source of truth for model configuration. The JSON fixtures in
+  `testdata/models/` only seed it.
+- `schemas/` holds the contracts. The six message schemas generate Go and Rust
+  types; `model.schema.json` does not, and says why in its own description.
+- Mutation testing is the acceptance criterion: a test that cannot fail is not
+  a test. `docs/handoff-2026-12-09.md` lists the specific ways tests in this
+  repo have proved unable to fail.
+- Develop on the branch stated in the session instructions; do not open a pull
+  request unless asked.
