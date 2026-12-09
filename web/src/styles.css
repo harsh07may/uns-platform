@@ -1,0 +1,427 @@
+/* The console's visual language is industrial documentation: an I/O schedule,
+   engraved panel legends, and the signal colours this industry regulates
+   (IEC 60073 — green normal, amber warning, red fault). Light, because printed
+   loop drawings and bright HMI panels are what this audience reads, and
+   because dense tabular data is easier on a light ground. */
+
+:root {
+  /* Base: the cold grey-green of instrument enamel and printed schedules. */
+  --paper: #e8e6e1;
+  --panel: #d6dad5;
+  --panel-deep: #c3c9c3;
+  --ink: #16211f;
+  --ink-soft: #55615d;
+  --rule: #a8ada7;
+  --rule-faint: #c8ccc6;
+
+  /* Signal colours, IEC 60073. Not decoration: each means one thing. */
+  --normal: #1e7a3c;
+  --warn: #b57908;
+  --fault: #b3261e;
+  --info: #1b4f8f;
+
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --sans: "Archivo", system-ui, -apple-system, sans-serif;
+
+  --row: 26px;
+}
+
+:root:not([data-theme="light"]) {
+  @media (prefers-color-scheme: dark) {
+    --paper: #151a19;
+    --panel: #1e2524;
+    --panel-deep: #272f2d;
+    --ink: #dfe4e1;
+    --ink-soft: #8e9995;
+    --rule: #3a4442;
+    --rule-faint: #2a3231;
+    --normal: #4cbb72;
+    --warn: #e0a429;
+    --fault: #e4645a;
+    --info: #6ba3e8;
+  }
+}
+
+:root[data-theme="dark"] {
+  --paper: #151a19;
+  --panel: #1e2524;
+  --panel-deep: #272f2d;
+  --ink: #dfe4e1;
+  --ink-soft: #8e9995;
+  --rule: #3a4442;
+  --rule-faint: #2a3231;
+  --normal: #4cbb72;
+  --warn: #e0a429;
+  --fault: #e4645a;
+  --info: #6ba3e8;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root { height: 100%; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 13.5px;
+  line-height: 1.45;
+  /* Tabular figures everywhere: a schedule whose digits shift width is
+     unreadable down a column. */
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* --- the panel strip: a cabinet face, not a row of cards ----------------- */
+
+.strip {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  background: var(--panel);
+  border-bottom: 1px solid var(--rule);
+  min-height: 46px;
+  flex-wrap: wrap;
+}
+
+.strip__id {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 0 18px;
+  border-right: 1px solid var(--rule);
+  align-self: stretch;
+  align-items: center;
+}
+
+.strip__mark {
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.02em;
+}
+
+.strip__site {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.strip__lamps {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.strip__cell {
+  padding: 5px 16px;
+  border-right: 1px solid var(--rule-faint);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  white-space: nowrap;
+}
+
+.strip__cell-label {
+  font-size: 10.5px;
+  color: var(--ink-soft);
+  letter-spacing: 0.01em;
+}
+
+.strip__cell-value {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* --- the lamp: a panel indicator, filled, with a ring ------------------- */
+
+.lamp {
+  /* inline-block, not the default inline: in a flex row a span is stretched
+     into a flex item and renders as a circle, but in a table cell it collapses
+     to a hairline. Both are used. */
+  display: inline-block;
+  vertical-align: middle;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent);
+  background: currentColor;
+}
+
+.lamp--good { color: var(--normal); }
+.lamp--stale { color: var(--warn); }
+.lamp--bad { color: var(--fault); }
+.lamp--off { color: var(--rule); background: transparent; }
+
+/* --- layout ------------------------------------------------------------- */
+
+.shell {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+  height: calc(100% - 47px);
+}
+
+.namespace {
+  border-right: 1px solid var(--rule);
+  overflow-y: auto;
+  padding: 10px 0 40px;
+  background: color-mix(in srgb, var(--panel) 35%, var(--paper));
+}
+
+.main {
+  overflow-y: auto;
+  padding: 0 0 60px;
+  min-width: 0;
+}
+
+/* --- namespace tree ----------------------------------------------------- */
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: var(--row);
+  padding: 0 12px 0 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tree-row:hover { background: color-mix(in srgb, var(--panel-deep) 55%, transparent); }
+
+.tree-row[aria-current="true"] {
+  background: var(--panel-deep);
+  font-weight: 600;
+}
+
+.tree-row:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: -2px;
+}
+
+.tree-row__twist {
+  width: 11px;
+  font-size: 9px;
+  color: var(--ink-soft);
+  flex: 0 0 auto;
+}
+
+.tree-row__name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-row__count {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-soft);
+  flex: 0 0 auto;
+}
+
+/* --- the schedule: the hero. Rows of tags, ruled, arriving. ------------- */
+
+.head {
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.head__path {
+  font-family: var(--mono);
+  font-size: 16px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.head__facts {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-top: 7px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.head__fact { display: flex; align-items: center; gap: 6px; }
+.head__fact b { font-family: var(--mono); font-weight: 500; color: var(--ink); }
+
+.schedule-wrap { overflow-x: auto; }
+
+.schedule { width: 100%; border-collapse: collapse; }
+
+.schedule thead th {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  text-align: left;
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--ink-soft);
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid var(--rule);
+  white-space: nowrap;
+  z-index: 1;
+}
+
+.schedule tbody tr { border-bottom: 1px solid var(--rule-faint); }
+.schedule tbody tr:hover { background: color-mix(in srgb, var(--panel) 40%, transparent); }
+
+.schedule td {
+  padding: 0 12px;
+  height: var(--row);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.cell-tag {
+  font-family: var(--mono);
+  font-size: 12px;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cell-tag span { color: var(--ink-soft); }
+
+.num { text-align: right; font-family: var(--mono); font-size: 12.5px; }
+.cell-unit { font-size: 11.5px; color: var(--ink-soft); }
+.cell-q { width: 1%; }
+.cell-q .lamp { margin-right: 5px; }
+
+.cell-lineage {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-soft);
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+
+/* The one piece of motion: a value that changed is tinted for a moment, so a
+   reading arriving is visible rather than inferred from a number you were not
+   watching. */
+.changed { animation: settle 900ms ease-out; }
+
+@keyframes settle {
+  from { background: color-mix(in srgb, var(--info) 22%, transparent); }
+  to { background: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .changed { animation: none; }
+}
+
+.stale-age { color: var(--warn); }
+.bad-value { color: var(--fault); }
+
+/* --- source detail ------------------------------------------------------ */
+
+.sources { padding: 22px 20px 0; }
+
+.section-title {
+  font-size: 12px;
+  color: var(--ink-soft);
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--rule);
+  margin-bottom: 0;
+}
+
+.source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 20px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--rule-faint);
+  align-items: start;
+}
+
+.source__name {
+  font-family: var(--mono);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.source__addr {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.source__meta {
+  display: flex;
+  gap: 16px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.source__meta b { font-family: var(--mono); font-weight: 500; color: var(--ink); }
+
+.tag--proto {
+  font-size: 10.5px;
+  border: 1px solid var(--rule);
+  padding: 1px 6px;
+  border-radius: 2px;
+  color: var(--ink-soft);
+  font-family: var(--mono);
+}
+
+/* --- notices ------------------------------------------------------------ */
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 9px 20px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--warn) 13%, var(--paper));
+  border-bottom: 1px solid color-mix(in srgb, var(--warn) 35%, var(--rule));
+}
+
+.notice__bar {
+  width: 3px;
+  align-self: stretch;
+  background: var(--warn);
+  flex: 0 0 auto;
+}
+
+.notice b { font-weight: 600; }
+
+.empty {
+  padding: 40px 20px;
+  color: var(--ink-soft);
+  max-width: 60ch;
+}
+
+@media (max-width: 760px) {
+  .shell { grid-template-columns: 1fr; height: auto; }
+  .namespace { border-right: 0; border-bottom: 1px solid var(--rule); max-height: 240px; }
+  /* Lineage and the publication counter are reference, not what someone checks
+     on a phone. Dropping them lets tag, value, unit, age and quality fit
+     without a sideways scroll. */
+  .cell-lineage, .col-lineage, .cell-seq, .col-seq { display: none; }
+  .head, .sources, .notice { padding-left: 16px; padding-right: 16px; }
+  .strip__lamps { overflow-x: visible; flex-wrap: wrap; }
+  .strip__cell { border-top: 1px solid var(--rule-faint); flex: 1 1 auto; }
+  .cell-tag { max-width: none; white-space: normal; overflow-wrap: anywhere; }
+  .schedule td, .schedule thead th { padding: 0 9px; }
+}

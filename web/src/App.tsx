@@ -1,0 +1,97 @@
+import { useMemo, useState } from "react";
+import { useOverview } from "./data/useOverview";
+import { buildTree, leavesUnder, nodeAt } from "./lib/tree";
+import { Namespace } from "./components/Namespace";
+import { PanelStrip } from "./components/PanelStrip";
+import { Schedule } from "./components/Schedule";
+import { Sources } from "./components/Sources";
+
+export default function App() {
+  const snapshot = useOverview();
+  const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
+
+  // Open on the first line with tags under it, so the console shows data on
+  // load instead of an explanation of how to find data.
+  const firstModelRoot = snapshot.models[0]?.root ?? "";
+  const [selected, setSelected] = useState(firstModelRoot);
+
+  const node = nodeAt(tree, selected);
+  const readings = useMemo(() => leavesUnder(tree, selected), [tree, selected]);
+  const model = snapshot.models.find((m) => selected.startsWith(m.root));
+  const mismatched = snapshot.gateways.filter((g) => g.config_mismatch);
+
+  const counts = readings.reduce(
+    (acc, r) => ({ ...acc, [r.quality]: acc[r.quality] + 1 }),
+    { good: 0, stale: 0, bad: 0 } as Record<string, number>,
+  );
+
+  return (
+    <>
+      <PanelStrip site={snapshot.site} gateways={snapshot.gateways} freshness={snapshot.freshness} />
+
+      {snapshot.origin === "fixture" ? (
+        <p className="notice">
+          <span className="notice__bar" aria-hidden="true" />
+          <span>
+            <b>Showing example data.</b> The read API is not answering on <code>/v1/overview</code>,
+            so these are the tags from the repository's own rig and water-treatment models with
+            stand-in values. Nothing here came from a plant.
+          </span>
+        </p>
+      ) : null}
+
+      {mismatched.length > 0 ? (
+        <p className="notice">
+          <span className="notice__bar" aria-hidden="true" />
+          <span>
+            <b>{mismatched.map((g) => g.gateway_id).join(", ")}</b>{" "}
+            {mismatched.length === 1 ? "is" : "are"} still running an older configuration. The
+            gateway keeps collecting on the revision it last applied; it adopts the new one when it
+            can reach every source in it.
+          </span>
+        </p>
+      ) : null}
+
+      <div className="shell">
+        <Namespace nodes={tree} selected={selected} onSelect={setSelected} />
+
+        <main className="main">
+          <div className="head">
+            <div className="head__path">{selected || "—"}</div>
+            <div className="head__facts">
+              <span className="head__fact">
+                <b>{readings.length}</b> tags
+              </span>
+              <span className="head__fact">
+                <b>{counts.good}</b> good
+              </span>
+              {counts.stale > 0 ? (
+                <span className="head__fact">
+                  <b>{counts.stale}</b> stale
+                </span>
+              ) : null}
+              {counts.bad > 0 ? (
+                <span className="head__fact">
+                  <b>{counts.bad}</b> bad
+                </span>
+              ) : null}
+              {model ? (
+                <span className="head__fact">
+                  model <b>{model.revision}</b>
+                </span>
+              ) : null}
+              {model ? (
+                <span className="head__fact">
+                  <b>{model.rule_count}</b> rules producing {model.events.join(", ")}
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          <Schedule readings={readings} root={node?.path ?? selected} />
+          <Sources gateways={snapshot.gateways} />
+        </main>
+      </div>
+    </>
+  );
+}

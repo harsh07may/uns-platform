@@ -25,6 +25,7 @@ current order of work.
 | `engine/crates/modelling/` | Rust. The modelling engine: raw tags in, the ISA-95 tree of states and events out. It can also compute KPIs over shift windows; no shipped fixture configures any, and `CLAUDE.md` says why. |
 | `engine/crates/opcua-testserver/` | Rust. A scripted OPC UA server, so a drill reproduces. |
 | `e2e/` | The drills. A separate Go module, behind the `e2e` build tag. |
+| `web/` | React. The console: the screen a person sees the platform in. Read-only, and it says so when the read API is not answering. Has its own README. |
 | `deploy/` | Compose stack, broker config, database schema, certificates. |
 | `docs/decisions/` | ADRs. Read these before changing what they decide. |
 | `docs/plan-1-rulings.md` | Every smaller judgement call, with what it costs if it is wrong. |
@@ -95,6 +96,20 @@ Two things in the logs that are not faults:
 - **Corrected values** on the dashboard is empty. A row appears only when the
   engine republished a value for a moment it had already published — a backfill
   after an outage. Nothing to correct is the normal state.
+
+## Seeing it in the console
+
+```bash
+npm ci --prefix web
+npm run --prefix web dev
+```
+
+`http://localhost:5173`. It renders with nothing else running: the read API it
+wants on `/v1` does not exist yet (increment I2), so it falls back to a fixture
+built from this repository's own `testdata/models/` and says so in a banner on
+the page. Read-only for now — onboarding a device is still a JSON file and a
+retained MQTT message. `web/README.md` has the rest.
+
 
 ## Running the tests
 

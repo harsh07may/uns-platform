@@ -17,8 +17,13 @@ the KPI engine.
   transforms; events; model revision carried on every published value.
 - Storage: TimescaleDB, deduplicated, event-time, 5,000 msg/s sustained.
 
-**Not built at all:** anything a person touches. No UI, no control API, one
-protocol, no device discovery.
+**Built since:** the console (`web/`) — read-only, and rendering a fixture
+until the read API answers, but it is a screen that shows the gateways, the
+tree and the values arriving.
+
+**Still not built:** the read API behind it, the control API, a second
+protocol, device discovery. Everything that writes is still a JSON file and a
+hand-published retained message.
 
 That asymmetry is the whole of the project's risk. The data plane is the part
 most projects of this kind get wrong and ours is proven; the part a buyer

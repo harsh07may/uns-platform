@@ -1,0 +1,78 @@
+# The console
+
+The screen a person uses to see the platform: which gateways are collecting,
+what they are collecting, the contextualised tree, and the values arriving.
+Item D on `docs/roadmap.md`, and increment I3 of
+`docs/superpowers/specs/2026-12-09-ui-and-three-protocols-design.md`.
+
+Today it is read-only and it has nothing to read from, because the read API
+(I2) is not built. So it renders a fixture and says so, in a banner on the
+page: *"Showing example data. Nothing here came from a plant."* That banner is
+load-bearing — a console that cannot tell you whether a number came from a
+plant is worse than no console.
+
+## Running it
+
+```
+npm ci
+npm run dev
+```
+
+It opens on `http://localhost:5173`. `vite.config.ts` proxies `/v1` to
+`http://127.0.0.1:9105`, which is where the read API will answer; while nothing
+is listening there the fetch fails and the fixture takes over. Nothing else has
+to be running.
+
+`npm run build` type-checks (`tsc -b`) and bundles. CI runs it.
+
+## Generated code, and the one file that is not
+
+`src/types/*.d.ts` are generated from `schemas/*.schema.json` — the same six
+wire schemas the Go and Rust contracts come from — by `scripts/gen-types.mjs`,
+which `make gen-ts` and `make gen` run. They are committed, and CI fails on
+drift, exactly as for the other two languages.
+
+`src/types/api.ts` is hand-written, and has to be. It holds the read API's own
+shapes, which have no schema yet, and `NarrowedSource`, which carries the rule
+that a protocol discriminator constrains the settings object beside it. None of
+the three generators can express that rule:
+
+- `go-jsonschema` silently drops every `oneOf` branch and emits `interface{}`
+  for `allOf`/`if`/`then`, so a document validates and is then stripped of the
+  fields its branch carried, with no error anywhere.
+- `cargo typify` renders a union as `Variant0 … VariantN`.
+- `json-schema-to-typescript` does produce a real union, but cannot tie the
+  discriminator to the sibling object.
+
+So the schema uses nested per-variant objects with a sibling discriminator, and
+the pairing rule is enforced by hand — in TypeScript by `NarrowedSource`, where
+a wrong protocol/settings pairing is a compile error and a `switch` over
+protocols is exhaustive. The evidence is in the design doc above and the rule
+is a working agreement in `CLAUDE.md`.
+
+## The fixture
+
+`src/data/fixture.generated.ts` is built by `scripts/make-fixtures.mjs` from
+`testdata/models/*.json` and `deploy/rig-gateway-config.json`, so the tags on
+screen are the real rig's tags under their real paths, not invented ones. It
+deliberately marks one tag stale and one bad, so the degraded states are
+visible without a plant to break.
+
+It carries **ages in milliseconds, not timestamps**, and `data/useOverview.ts`
+stamps them at load. A fixture holding build-time timestamps showed every tag
+as however old the bundle was, which made a live-looking console look frozen.
+
+## When the read API lands
+
+`src/data/useOverview.ts` is the only file that knows where data comes from. It
+fetches `/v1/overview`, falls back to the fixture, and reports which it got as
+`origin`. The components take `Overview` and do not care. Swapping the fixture
+for the real API is that one file, plus deleting the banner's reason to exist.
+
+## Design grammar
+
+Status colour follows IEC 60073: green normal, amber warning, red fault — the
+convention the people who will use this already read on panel lamps. Nothing
+else on the page is saturated, so a lamp is the only thing competing for
+attention. Light and dark both ship; dark is `prefers-color-scheme` with a
+`data-theme` override.

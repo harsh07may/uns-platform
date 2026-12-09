@@ -20,7 +20,7 @@ RUST_CONTRACTS_DIR := engine/crates/contracts/src
 # go-jsonschema is pinned by the tool directive in gateway/go.mod.
 CARGO_TYPIFY_VERSION := 0.4.3
 
-.PHONY: tools gen gen-go gen-rust test test-go test-rust fmt \
+.PHONY: tools gen gen-go gen-rust gen-ts test test-go test-rust fmt \
 	certs testserver-image gateway-image historian-image modelling-image stack-up stack-down \
 	e2e e2e-stack e2e-modelling \
 	test-integration
@@ -28,7 +28,7 @@ CARGO_TYPIFY_VERSION := 0.4.3
 tools:
 	cargo install cargo-typify --version $(CARGO_TYPIFY_VERSION) --locked
 
-gen: gen-go gen-rust
+gen: gen-go gen-rust gen-ts
 
 # One Go file for the whole package; type names come from each schema's title.
 gen-go: $(WIRE_SCHEMAS)
@@ -73,6 +73,18 @@ gen-rust: $(WIRE_SCHEMAS)
 		echo "// module, e.g. contracts::raw_envelope::RawEnvelope."; \
 	} > $(RUST_CONTRACTS_DIR)/lib.rs
 	cd engine && cargo fmt -p contracts
+
+# One .d.ts per wire schema for the console, plus its offline fixture, which is
+# built from the repository's own model files so the screens show the real rig.
+# json-schema-to-typescript is pinned in web/package.json. The console is not
+# part of any other build, so this target is a no-op without its dependencies
+# installed rather than a failure -- `npm ci --prefix web` first.
+gen-ts: $(WIRE_SCHEMAS)
+	@if [ -d web/node_modules ]; then \
+		npm --prefix web run --silent gen; \
+	else \
+		echo "  skipping gen-ts: web/node_modules missing (run: npm ci --prefix web)"; \
+	fi
 
 COMPOSE := docker compose -f deploy/docker-compose.yml
 

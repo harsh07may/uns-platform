@@ -2,3 +2,6 @@
 /engine/target/
 /deploy/certs/out/
 /gateway/build/
+/web/node_modules/
+/web/dist/
+/web/tsconfig.tsbuildinfo
