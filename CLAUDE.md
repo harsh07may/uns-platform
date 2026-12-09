@@ -24,8 +24,14 @@ this intent, however good its internals are.
 not.** That gap is the project's main risk, and work should be weighted toward
 closing it rather than deepening what already works.
 
-Read `docs/handoff-2026-12-09.md` for current state, then
+**`docs/roadmap.md` is the current order of work**, and it supersedes the C–I
+list in the handoff, which was ordered for a KPI-centred product. Read
+`docs/handoff-2026-12-09.md` for current state and
 `docs/superpowers/specs/2026-12-09-control-api-design.md` for the write path.
+
+Connectors are the market gap: MaestroHub ships 90+ rising to 142, Litmus 250+,
+we ship one. The protocol seam is cheaper than it looks — eight of the gateway's
+ten packages already name no OPC UA type — and the roadmap says what it touches.
 
 ## KPIs are not the product
 

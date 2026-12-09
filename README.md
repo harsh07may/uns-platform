@@ -12,6 +12,8 @@ UI.
 
 New to the project? `docs/what-this-is.md` explains what it does and what
 every term means, without assuming any of the vocabulary this file uses.
+`CLAUDE.md` states what the project is for, and `docs/roadmap.md` is the
+current order of work.
 
 ## Layout
 
