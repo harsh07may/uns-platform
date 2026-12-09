@@ -6,6 +6,7 @@ pub mod kpi;
 pub mod metrics;
 pub mod model;
 pub mod publish;
+pub mod reach;
 pub mod replay;
 pub mod router;
 pub mod rule;

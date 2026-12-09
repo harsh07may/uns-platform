@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 contracts = { path = "../contracts" }
+topic = { path = "../topic" }
 anyhow = { workspace = true }
 axum = { workspace = true }
 clap = { workspace = true }

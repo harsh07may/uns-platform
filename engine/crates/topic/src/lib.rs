@@ -129,3 +129,45 @@ fn unhex(c: u8) -> Option<u8> {
         _ => None,
     }
 }
+
+/// Does an MQTT topic filter match a topic name, by MQTT 5 §4.7?
+///
+/// Needed to judge whether a model attribute fed by MQTT ingest can ever
+/// receive anything. An ingest source names a `topic_filter`, not a tag list:
+/// its raw topics are only known once a message arrives, so the reachability
+/// check cannot compare sets the way it can for OPC UA and Modbus. What it can
+/// say for certain is that a topic the filter does not match will never be
+/// published at all.
+///
+/// `+` matches exactly one level. `#` matches the remaining levels and must be
+/// the last level of the filter; it also matches the parent, so `a/#` matches
+/// `a`. A filter beginning with a wildcard does not match a topic beginning
+/// with `$`, which is how brokers keep `$SYS` out of a subscription to `#`.
+pub fn filter_matches(filter: &str, topic: &str) -> bool {
+    let mut f = filter.split('/');
+    let mut t = topic.split('/');
+
+    let mut first = true;
+    loop {
+        match (f.next(), t.next()) {
+            (Some("#"), Some(level)) => {
+                // Rejected at the first level only: `$SYS/#` is a legitimate
+                // subscription, `#` is not a way to receive it.
+                return !(first && level.starts_with('$')) && f.next().is_none();
+            }
+            (Some("#"), None) => {
+                // `a/#` matches `a`: the parent is included in the filter.
+                return f.next().is_none();
+            }
+            (Some("+"), Some(level)) => {
+                if first && level.starts_with('$') {
+                    return false;
+                }
+            }
+            (Some(want), Some(level)) if want == level => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+        first = false;
+    }
+}

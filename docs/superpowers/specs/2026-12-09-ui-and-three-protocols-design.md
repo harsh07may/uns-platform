@@ -653,6 +653,55 @@ The anti-goal scan caught the first draft of the vectors using the rig's
 new crate, since its own comment says a new crate is where the demo line's
 vocabulary leaks in.
 
+#### I6.3 — Reachability — **built**
+
+`modelling::reach::check(model, active, configs, writable) -> Vec<Finding>`,
+beside `validate` rather than in the control API, so "the API accepted it" and
+"the engine will run it" are answered by one piece of code — the same reason
+`validate` is called and never reimplemented. It is one function run from two
+places: on a model write against the stored gateway configurations, and on a
+gateway-config write against the active models, which is how removing a tag an
+active model depends on gets reported.
+
+Seven findings. Six warn: the gateway has published no configuration; it has
+published one addressed to a different `gateway_id`, which
+`gateway/internal/config.Validate` refuses outright so the gateway is
+collecting nothing at all; it has no such source; the source does not collect
+that tag; the source's protocol is not one this build knows, so coverage
+cannot be judged and silence would read as "fine"; and the root is outside
+every prefix the broker's ACL lets the engine publish to. The seventh refuses:
+a topic collision with another line's active model, because two models
+publishing one topic corrupts data rather than merely producing none.
+
+**Each protocol is asked in its own terms, and the comparison is made on the
+finished topic.** OPC UA names a node id, Modbus names its tag's `name` (not
+its register, so a register that moves keeps its topic), and MQTT ingest names
+neither — it names a `topic_filter`, and its raw topics exist only once a
+message arrives. So for ingest the check says the one thing it can say for
+certain: a topic the filter cannot match will never be published. That needed
+`topic::filter_matches`, MQTT 5 §4.7 including the rule that a leading
+wildcard does not reach `$SYS`; ten mutations of it, all caught, against the
+spec's own examples.
+
+Comparing finished topics is the point of I6.2: a check that joined the config
+string to the topic prefix would call a correctly percent-encoded S7 attribute
+unreachable and an incorrectly encoded one fine — exactly backwards.
+
+**The baseline is the shipped pair.** `testdata/models/rig.json` and
+`deploy/rig-gateway-config.json` name the same sixteen points, so the check
+returns nothing for them, and the test asserts that both sides are non-empty
+and the same size first — a baseline that was already wrong would make every
+other case here meaningless. The other cases perturb one of those two real
+documents, or use the gateway-config examples under `schemas/examples/valid`,
+rather than inventing both sides and agreeing with itself. The shipped
+`water-treatment` fixture names a gateway that exists nowhere, which is why
+this layer warns: refusing would make a document the repo ships undeployable.
+
+Twelve mutations of the check, all caught, including "an empty prefix list
+forbids every root" — no list configured means the question cannot be answered,
+not that every root is forbidden, because warning on everything trains people
+to ignore warnings.
+
 ### I7 — Onboarding UI, with discovery
 
 The workflow the rest exists to serve: point the platform at a device, see what
