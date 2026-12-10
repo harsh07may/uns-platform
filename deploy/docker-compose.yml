@@ -193,10 +193,15 @@ services:
 
   # The modelling engine: raw tags in, the ISA-95 UNS tree out. It subscribes in
   # parallel with the historian, not behind it, so a slow database cannot stall
-  # the tree. The seeded models are mounted and seeded at every boot; seeding
-  # replaces a revision, so repeating it is safe.
-  # The read API: what the console shows. Reads only -- its broker ACL grants
-  # it no write at all, and it opens no write path to Postgres.
+  # the tree. The seeded models are mounted and seeded at every boot; a seed
+  # that finds its revision already stored leaves it alone, and one that finds
+  # the line already active lands as a draft, so repeating it never takes a
+  # running line back to the fixture.
+  # The control API: what the console shows, plus the model lifecycle. Its
+  # broker ACL still grants it no publish at all -- an activated revision
+  # reaches the plant by the engine reading Postgres, not by this service
+  # publishing -- but it does write the `models` tables, so the drafts it
+  # stores and the revision it activates are the engine's next truth.
   control:
     build:
       context: ..
@@ -215,6 +220,11 @@ services:
       - "/certs/control.key"
       - "--listen"
       - "0.0.0.0:9105"
+      # What the engine's own ACL line (`topic write demo/#`) permits. A model
+      # rooted anywhere else is reported as unreachable rather than quietly
+      # activated into a broker that refuses its publishes.
+      - "--writable-root"
+      - "demo"
     environment:
       DATABASE_URL: postgres://uns:uns@timescale:5432/uns
       # Local stack only. A real deployment supplies this from a secret store;

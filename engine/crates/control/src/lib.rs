@@ -1,4 +1,5 @@
-//! The read API: everything the console shows, and nothing that writes.
+//! The control API: everything the console shows, and the model lifecycle it
+//! writes.
 //!
 //! Three sources, because no one of them has it all:
 //!
@@ -21,6 +22,7 @@ pub mod cache;
 pub mod http;
 pub mod overview;
 pub mod store;
+pub mod write;
 
 /// The service name, used as the MQTT client id and in its meta topics.
 pub const SERVICE: &str = "control";

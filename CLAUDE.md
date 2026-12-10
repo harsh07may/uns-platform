@@ -26,8 +26,10 @@ closing it rather than deepening what already works.
 
 **`docs/roadmap.md` is the current order of work**, and it supersedes the C–I
 list in the handoff, which was ordered for a KPI-centred product. Read
-`docs/handoff-2026-12-09.md` for current state and
-`docs/superpowers/specs/2026-12-09-control-api-design.md` for the write path.
+`docs/handoff-2026-12-10.md` for current state (it continues
+`docs/handoff-2026-12-09.md`, which still holds the data plane and the test
+pathologies) and `docs/superpowers/specs/2026-12-09-control-api-design.md` for
+the write path.
 
 Connectors are the market gap: MaestroHub ships 90+ rising to 142, Litmus 250+,
 we ship one. The protocol seam is cheaper than it looks — eight of the gateway's
@@ -65,8 +67,10 @@ with zero KPIs.
   arriving and one tag's stored history, over the read API in
   `engine/crates/control/`, but nothing on it writes. Onboarding a device is
   still a JSON file. Items E, F.
-- **No control API.** Item C — designed, not built. Configuration today is a
-  JSON file seeded at boot, plus a hand-published retained MQTT message.
+- **The control API is half-built.** The model lifecycle exists in
+  `modelling::schema` and the HTTP endpoints over it are written but untested
+  (I6.4b — see the handoff). Gateway configuration is still a JSON file seeded
+  at boot plus a hand-published retained MQTT message.
 - **Three protocols.** OPC UA, Modbus TCP and ingest from a foreign MQTT
   broker, all behind one driver seam (`gateway/internal/driver`), with the
   registry pinned against the schema's protocol enum so a fourth cannot be

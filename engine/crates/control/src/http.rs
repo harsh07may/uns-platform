@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
@@ -22,6 +22,7 @@ use crate::auth::bearer_ok;
 use crate::cache::Cache;
 use crate::overview::{assemble, Inputs};
 use crate::store;
+use crate::write;
 
 pub struct AppState {
     pub db: Arc<Client>,
@@ -29,6 +30,10 @@ pub struct AppState {
     pub token: String,
     pub site: String,
     pub horizon: Duration,
+    /// The UNS topic prefixes the broker's ACL lets the engine publish to.
+    /// Reachability warns about a model rooted outside them; empty means the
+    /// question cannot be answered and the check is not made.
+    pub writable_roots: Vec<String>,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -38,6 +43,20 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/healthz", get(healthz))
         .route("/v1/overview", get(overview))
         .route("/v1/history", get(history))
+        // The model lifecycle. `models:validate` is a literal path, not a
+        // capture: axum captures with braces, so the colon is just a
+        // character, and this reads as the sub-resource it is.
+        .route("/v1/lines", get(write::lines))
+        .route("/v1/models", post(write::post_model))
+        .route("/v1/models:validate", post(write::validate_model))
+        .route(
+            "/v1/models/{revision}",
+            get(write::get_model).delete(write::delete_model),
+        )
+        .route(
+            "/v1/models/{revision}/activate",
+            post(write::activate_model),
+        )
         .with_state(state)
 }
 

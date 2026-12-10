@@ -1,4 +1,4 @@
-//! The read API binary.
+//! The control API binary.
 //!
 //! Two long-lived things: a Postgres connection, queried per request, and an
 //! MQTT subscription that keeps the retained configuration and health in
@@ -23,7 +23,7 @@ use tokio::sync::RwLock;
 use tokio_postgres::NoTls;
 
 #[derive(Parser, Debug)]
-#[command(about = "Serves what the console shows. Reads only.")]
+#[command(about = "Serves what the console shows, and the model lifecycle it writes.")]
 struct Args {
     #[arg(long, default_value = "localhost")]
     mqtt_host: String,
@@ -61,6 +61,17 @@ struct Args {
     /// gateway is reported as having no health rather than as online.
     #[arg(long, default_value_t = DEFAULT_STALENESS_HORIZON.num_seconds())]
     staleness_horizon_s: i64,
+
+    /// The UNS topic prefixes the broker's ACL lets the modelling engine
+    /// publish to, repeatable or comma-separated.
+    ///
+    /// A model rooted outside them would compute values the broker then
+    /// refuses, which looks from the console like an engine that has stopped
+    /// working. Giving none disables that check rather than condemning every
+    /// root: this service cannot read the broker's ACL file, so an empty list
+    /// means "not known here", not "nothing is writable".
+    #[arg(long = "writable-root", value_delimiter = ',')]
+    writable_roots: Vec<String>,
 }
 
 #[tokio::main]
@@ -124,12 +135,13 @@ async fn main() -> Result<()> {
         token: args.token,
         site: args.site,
         horizon: Duration::seconds(args.staleness_horizon_s),
+        writable_roots: args.writable_roots,
     });
 
     let listener = tokio::net::TcpListener::bind(&args.listen)
         .await
         .with_context(|| format!("binding {}", args.listen))?;
-    tracing::info!(listen = %args.listen, "read API up");
+    tracing::info!(listen = %args.listen, "control API up");
     axum::serve(listener, router(state)).await?;
     Ok(())
 }
