@@ -13,7 +13,7 @@
 use std::path::Path;
 use std::str::FromStr;
 
-use chrono::NaiveTime;
+use chrono::{DateTime, NaiveTime, Utc};
 use serde::de::DeserializeOwned;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::Client;
@@ -279,22 +279,48 @@ pub async fn seed_from_json(client: &Client, path: &Path) -> Result<Seed, ModelE
     }
 }
 
-async fn seed_once(client: &Client, model: &Model) -> Result<Seeded, ModelError> {
-    // One transaction: a half-written revision would load as a model with
-    // attributes and no rules, which looks like a working model that never
-    // fires. `&Client` rather than `&mut Client` is the interface the rest of
-    // the engine holds, so the transaction is driven by statement.
+/// Runs `body` in a transaction, committing on success and rolling back on
+/// any error.
+///
+/// `&Client` rather than `&mut Client` is the interface the rest of the engine
+/// holds -- the router, the service and the control API all share one
+/// connection behind an `Arc` -- so the transaction is driven by statement
+/// rather than by `Client::transaction`.
+///
+/// Every write in this module needs it for the same reason: a half-written
+/// revision loads as a model with attributes and no rules, which looks like a
+/// working model that never fires -- and worse, its `models` row alone makes
+/// that revision unwritable for ever, since a revision that exists is refused
+/// in every state.
+///
+/// The explicit `ROLLBACK` is belt and braces, and known to be: Postgres puts
+/// a transaction into an aborted state at the first failed statement, and
+/// `COMMIT` on an aborted transaction discards everything anyway. So for every
+/// error reachable today -- all of which are either a database error or raised
+/// before any write -- rolling back and committing are the same thing, and
+/// `tests/lifecycle.rs` cannot tell them apart. It stays because the next
+/// operation to return a *logical* error after a successful statement would
+/// otherwise commit that statement, which is a hard failure to see and a
+/// one-word fix to prevent.
+async fn transact<T, Fut>(client: &Client, body: impl FnOnce() -> Fut) -> Result<T, ModelError>
+where
+    Fut: std::future::Future<Output = Result<T, ModelError>>,
+{
     client.batch_execute("BEGIN").await?;
-    match seed_within(client, model).await {
-        Ok(outcome) => {
+    match body().await {
+        Ok(value) => {
             client.batch_execute("COMMIT").await?;
-            Ok(outcome)
+            Ok(value)
         }
         Err(e) => {
             let _ = client.batch_execute("ROLLBACK").await;
             Err(e)
         }
     }
+}
+
+async fn seed_once(client: &Client, model: &Model) -> Result<Seeded, ModelError> {
+    transact(client, || seed_within(client, model)).await
 }
 
 async fn seed_within(client: &Client, m: &Model) -> Result<Seeded, ModelError> {
@@ -317,11 +343,17 @@ async fn seed_within(client: &Client, m: &Model) -> Result<Seeded, ModelError> {
         .is_some();
     let state = if taken { "draft" } else { "active" };
 
-    write(client, m, state).await?;
+    // A seed has no author: it is a file the deployment put there.
+    write(client, m, state, None).await?;
     Ok(if taken { Seeded::Draft } else { Seeded::Active })
 }
 
-async fn write(client: &Client, m: &Model, state: &str) -> Result<(), ModelError> {
+async fn write(
+    client: &Client,
+    m: &Model,
+    state: &str,
+    created_by: Option<&str>,
+) -> Result<(), ModelError> {
     // Replace rather than merge: the children cascade, so a revision rewritten
     // after an attribute was removed does not keep the removed one. Nothing in
     // the system rewrites a revision today -- seeding skips one that exists and
@@ -332,9 +364,16 @@ async fn write(client: &Client, m: &Model, state: &str) -> Result<(), ModelError
         .await?;
     client
         .execute(
-            "INSERT INTO models (revision, root, sealing_fallback_s, state, activated_at)
-             VALUES ($1, $2, $3, $4, CASE WHEN $4 = 'active' THEN now() END)",
-            &[&m.revision, &m.root, &m.sealing_fallback_s, &state],
+            "INSERT INTO models
+               (revision, root, sealing_fallback_s, state, activated_at, created_by)
+             VALUES ($1, $2, $3, $4, CASE WHEN $4 = 'active' THEN now() END, $5)",
+            &[
+                &m.revision,
+                &m.root,
+                &m.sealing_fallback_s,
+                &state,
+                &created_by,
+            ],
         )
         .await?;
     client
@@ -444,16 +483,7 @@ async fn read_models(client: &Client) -> Result<Vec<Model>, ModelError> {
 
     let mut models = Vec::with_capacity(rows.len());
     for row in rows {
-        let revision: String = row.get("revision");
-        models.push(Model {
-            root: row.get("root"),
-            sealing_fallback_s: row.get("sealing_fallback_s"),
-            shifts: load_shifts(client, &revision).await?,
-            attributes: load_attributes(client, &revision).await?,
-            rules: load_rules(client, &revision).await?,
-            kpis: load_kpis(client, &revision).await?,
-            revision,
-        });
+        models.push(hydrate(client, row).await?);
     }
     Ok(models)
 }
@@ -574,4 +604,268 @@ fn enum_from_text<T: DeserializeOwned>(
             detail: format!("{stored:?} is not a known {field}"),
         }
     })
+}
+
+// --- the lifecycle, as the control API drives it ---------------------------
+
+/// One stored revision of a line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revision {
+    pub revision: String,
+    /// `draft`, `active` or `retired`.
+    pub state: String,
+    pub created_at: DateTime<Utc>,
+    pub activated_at: Option<DateTime<Utc>>,
+    pub created_by: Option<String>,
+}
+
+/// One line: its root, and every revision stored against it.
+///
+/// The line is the unit a person thinks in — "the bottling line" — and `root`
+/// is its identity, so this is the grouping the console lists rather than a
+/// flat list of revisions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub root: String,
+    pub revisions: Vec<Revision>,
+}
+
+impl Line {
+    /// The revision the engine runs, if this line has one.
+    pub fn active(&self) -> Option<&Revision> {
+        self.revisions.iter().find(|r| r.state == "active")
+    }
+}
+
+/// Every line, with its revisions, newest-looking first within each line.
+///
+/// Ordered by revision descending inside a line because a revision string is
+/// usually dated (`2026-12-09.1`), so that puts the likely newest draft at the
+/// top of a list. It is *not* treated as an ordering anywhere a decision
+/// depends on it: a revision string is not ordered by age, which is why
+/// activation is explicit rather than "run the newest".
+pub async fn lines(client: &Client) -> Result<Vec<Line>, ModelError> {
+    let rows = client
+        .query(
+            "SELECT root, revision, state, created_at, activated_at, created_by
+               FROM models
+              ORDER BY root, revision DESC",
+            &[],
+        )
+        .await?;
+
+    let mut lines: Vec<Line> = Vec::new();
+    for row in rows {
+        let root: String = row.get("root");
+        let revision = Revision {
+            revision: row.get("revision"),
+            state: row.get("state"),
+            created_at: row.get("created_at"),
+            activated_at: row.get("activated_at"),
+            created_by: row.get("created_by"),
+        };
+        match lines.last_mut() {
+            Some(line) if line.root == root => line.revisions.push(revision),
+            _ => lines.push(Line {
+                root,
+                revisions: vec![revision],
+            }),
+        }
+    }
+    Ok(lines)
+}
+
+/// One stored revision, whatever state it is in.
+///
+/// Drafts and retired revisions are readable: the control API serves them for
+/// editing and for comparison, which is most of what the lifecycle is for.
+pub async fn load_model(client: &Client, revision: &str) -> Result<Option<Model>, ModelError> {
+    client
+        .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .await?;
+    match read_model(client, revision).await {
+        Ok(model) => {
+            client.batch_execute("COMMIT").await?;
+            Ok(model)
+        }
+        Err(e) => {
+            let _ = client.batch_execute("ROLLBACK").await;
+            Err(e)
+        }
+    }
+}
+
+async fn read_model(client: &Client, revision: &str) -> Result<Option<Model>, ModelError> {
+    let Some(row) = client
+        .query_opt(
+            "SELECT revision, root, sealing_fallback_s FROM models WHERE revision = $1",
+            &[&revision],
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(hydrate(client, row).await?))
+}
+
+/// Fills in a model's four child tables from its `models` row.
+async fn hydrate(client: &Client, row: tokio_postgres::Row) -> Result<Model, ModelError> {
+    let revision: String = row.get("revision");
+    Ok(Model {
+        root: row.get("root"),
+        sealing_fallback_s: row.get("sealing_fallback_s"),
+        shifts: load_shifts(client, &revision).await?,
+        attributes: load_attributes(client, &revision).await?,
+        rules: load_rules(client, &revision).await?,
+        kpis: load_kpis(client, &revision).await?,
+        revision,
+    })
+}
+
+/// The state a revision is stored in, if it is stored at all.
+async fn state_of(client: &Client, revision: &str) -> Result<Option<String>, ModelError> {
+    Ok(client
+        .query_opt("SELECT state FROM models WHERE revision = $1", &[&revision])
+        .await?
+        .map(|row| row.get("state")))
+}
+
+/// Stores a model as a draft: readable, not run until it is activated.
+///
+/// Validation runs here rather than only in the caller, so that "the API
+/// accepted it" and "the engine will run it" cannot come apart — the same
+/// reason the control API calls `validate` and never reimplements it.
+///
+/// A revision that already exists is refused in every state, including a
+/// retired one. Rewriting a revision would change the meaning of every sample
+/// already stored against it.
+pub async fn store_draft(
+    client: &Client,
+    model: &Model,
+    created_by: Option<&str>,
+) -> Result<(), ModelError> {
+    validate(model).map_err(|problems| ModelError::Invalid {
+        revision: model.revision.clone(),
+        problems,
+    })?;
+    transact(client, || async {
+        if let Some(state) = state_of(client, &model.revision).await? {
+            return Err(ModelError::RevisionExists {
+                revision: model.revision.clone(),
+                state,
+            });
+        }
+        write(client, model, "draft", created_by).await
+    })
+    .await
+}
+
+/// What activating a revision did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Activated {
+    pub root: String,
+    /// The revision that was running and is now retired, if there was one.
+    pub retired: Option<String>,
+    /// True when the revision was already the active one and nothing changed.
+    /// Activation is a `POST` that may be retried, so asking for the state the
+    /// line is already in succeeds rather than failing on the index.
+    pub already_active: bool,
+}
+
+/// Activates a revision, retiring whichever revision of its line was running.
+///
+/// One transaction, and in this order: the index is checked statement by
+/// statement, so activating before retiring collides with the revision still
+/// holding the line.
+///
+/// A retired revision may be activated again — that is a rollback, and the
+/// model it names has not changed. The engine adopts either on its next start.
+pub async fn activate(
+    client: &Client,
+    revision: &str,
+    by: Option<&str>,
+) -> Result<Activated, ModelError> {
+    transact(client, || async {
+        let Some(row) = client
+            .query_opt(
+                "SELECT root, state FROM models WHERE revision = $1",
+                &[&revision],
+            )
+            .await?
+        else {
+            return Err(ModelError::NoSuchRevision {
+                revision: revision.to_string(),
+            });
+        };
+        let root: String = row.get("root");
+        let state: String = row.get("state");
+        if state == "active" {
+            return Ok(Activated {
+                root,
+                retired: None,
+                already_active: true,
+            });
+        }
+
+        let retired: Option<String> = client
+            .query_opt(
+                "UPDATE models SET state = 'retired'
+                  WHERE root = $1 AND state = 'active' AND revision <> $2
+                 RETURNING revision",
+                &[&root, &revision],
+            )
+            .await?
+            .map(|row| row.get("revision"));
+
+        let activated = client
+            .execute(
+                "UPDATE models
+                    SET state = 'active', activated_at = now(), created_by = coalesce($2, created_by)
+                  WHERE revision = $1",
+                &[&revision, &by],
+            )
+            .await;
+        match activated {
+            Ok(_) => Ok(Activated {
+                root,
+                retired,
+                already_active: false,
+            }),
+            Err(e) if e.code() == Some(&SqlState::UNIQUE_VIOLATION) => {
+                Err(ModelError::LostTheActiveSlot { root })
+            }
+            Err(e) => Err(e.into()),
+        }
+    })
+    .await
+}
+
+/// Deletes a draft, and only a draft.
+///
+/// An active or retired revision stays: every sample stored while it ran
+/// carries its revision string, and deleting the row would leave those rows
+/// naming a model nothing can describe. Withdrawing a running model is
+/// activating another revision of the line, not deleting this one.
+pub async fn delete_draft(client: &Client, revision: &str) -> Result<(), ModelError> {
+    transact(client, || async {
+        match state_of(client, revision).await? {
+            None => Err(ModelError::NoSuchRevision {
+                revision: revision.to_string(),
+            }),
+            Some(state) if state != "draft" => Err(ModelError::WrongState {
+                revision: revision.to_string(),
+                state,
+                wanted: "draft",
+                action: "deleted",
+            }),
+            Some(_) => {
+                // The four child tables cascade on the foreign key.
+                client
+                    .execute("DELETE FROM models WHERE revision = $1", &[&revision])
+                    .await?;
+                Ok(())
+            }
+        }
+    })
+    .await
 }

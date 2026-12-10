@@ -74,6 +74,31 @@ pub enum ModelError {
     /// these same tables, so this is reachable without a hand-edited database.
     #[error("stored model {revision}: {detail}")]
     Corrupt { revision: String, detail: String },
+    /// A write to a revision that is already stored, whatever state it is in.
+    /// A revision's meaning must not change: every stored sample carries the
+    /// revision that produced it, and rewriting one makes all of them
+    /// unattributable.
+    #[error(
+        "revision {revision} is already stored as a {state};          a revision's meaning must not change, so write a new revision instead"
+    )]
+    RevisionExists { revision: String, state: String },
+    #[error("revision {revision} is not stored")]
+    NoSuchRevision { revision: String },
+    /// Both the lifecycle's one-way doors. A retired revision may be activated
+    /// again -- that is a rollback, and the model has not changed -- but
+    /// nothing may be deleted once samples have been stored against it.
+    #[error("revision {revision} is {state}, and only a {wanted} revision can be {action}")]
+    WrongState {
+        revision: String,
+        state: String,
+        wanted: &'static str,
+        action: &'static str,
+    },
+    /// Two activations of one line raced and this one lost on
+    /// `models_one_active_per_root`. Reported rather than retried: the loser
+    /// cannot know whether the winner is what the operator meant.
+    #[error("another revision of {root} was activated first")]
+    LostTheActiveSlot { root: String },
 }
 
 // --- identifiers -----------------------------------------------------------

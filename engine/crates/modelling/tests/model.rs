@@ -755,12 +755,15 @@ async fn a_seed_that_loses_the_race_for_a_line_retries_as_a_draft() {
     let blocked = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut waiting = false;
     while !waiting && std::time::Instant::now() < blocked {
+        // The pattern needs no trailing space to be unambiguous: no other
+        // table's name begins with the word the models table is called, so it
+        // cannot match an insert into one of the child tables.
         waiting = watcher
             .query_one(
                 "SELECT count(*) > 0 FROM pg_stat_activity
                   WHERE datname = current_database()
                     AND wait_event_type = 'Lock'
-                    AND query LIKE '%INSERT INTO models %'",
+                    AND query LIKE '%INSERT INTO models%'",
                 &[],
             )
             .await

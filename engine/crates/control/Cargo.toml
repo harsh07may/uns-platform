@@ -5,6 +5,11 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+# The engine as a library: `Model`, `validate`, `reach` and the `schema`
+# module's lifecycle operations. Called, never reimplemented, so that "the API
+# accepted it" and "the engine will run it" cannot come apart.
+modelling = { path = "../modelling" }
+
 anyhow = { workspace = true }
 axum = { workspace = true }
 chrono = { workspace = true }
@@ -18,5 +23,3 @@ tokio-postgres = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
-[dev-dependencies]
-modelling = { path = "../modelling" }

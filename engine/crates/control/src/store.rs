@@ -4,6 +4,14 @@
 //! stored value is for each of their paths, and how far behind the historian
 //! is. Gateway configuration is deliberately not among them -- it is not in
 //! Postgres at all, and `cache` says why.
+//!
+//! **The overview is about what is running**, so both model queries here are
+//! restricted to active revisions. A draft is stored in the same tables, and
+//! including one would put a second tree in the console -- on the same paths,
+//! since a draft of a line shares its root -- with no value ever arriving on
+//! it, because the engine is not running it. The lifecycle is served
+//! separately, by `GET /v1/lines`, where the state of each revision is the
+//! point rather than a detail.
 
 use std::collections::BTreeMap;
 
@@ -77,6 +85,7 @@ pub async fn models(client: &Client) -> Result<Vec<ModelRow>, tokio_postgres::Er
                              FILTER (WHERE r.event IS NOT NULL), '{}') AS events
                FROM models m
                LEFT JOIN model_rules r ON r.model_revision = m.revision
+              WHERE m.state = 'active'
               GROUP BY m.revision, m.root
               ORDER BY m.revision",
             &[],
@@ -97,9 +106,11 @@ pub async fn models(client: &Client) -> Result<Vec<ModelRow>, tokio_postgres::Er
 pub async fn attributes(client: &Client) -> Result<Vec<Attribute>, tokio_postgres::Error> {
     let rows = client
         .query(
-            "SELECT model_revision, path, raw_topic, unit
-               FROM model_attributes
-              ORDER BY model_revision, path",
+            "SELECT a.model_revision, a.path, a.raw_topic, a.unit
+               FROM model_attributes a
+               JOIN models m ON m.revision = a.model_revision
+              WHERE m.state = 'active'
+              ORDER BY a.model_revision, a.path",
             &[],
         )
         .await?;

@@ -2601,24 +2601,32 @@ async fn boot_replays_each_source_from_its_own_watermark() {
     );
 }
 
-/// Two revisions of one model must not both publish to the model's topics.
+/// Two models must not both publish to one topic.
 ///
-/// `revision` is identity and version at once in the `models` table, and
-/// `seed_from_json` clears only the revision it writes, so bumping a revision
-/// -- the ordinary way to edit a model -- left the old row resident. Both
-/// loaded, both published to the same topics, and each kept its own `seq`, so
-/// they emitted identical (topic, time, seq) triples: the historian's dedup
-/// dropped whichever landed second, silently and not reliably the same one,
-/// and the retained state topic flapped between two models' values. Observed
-/// before the fix, two revisions of this fixture:
+/// Each keeps its own `seq`, so they emit identical (topic, time, seq)
+/// triples: the historian's dedup drops whichever lands second, silently and
+/// not reliably the same one, and the retained state topic flaps between two
+/// models' values. Observed before the fix, two revisions of this fixture:
 ///
 /// ```text
 /// STATE topic=site/area/line/u1/state/produced retain=true seq=0 model="rev-1"
 /// STATE topic=site/area/line/u1/state/produced retain=true seq=0 model="rev-2"
 /// ```
+///
+/// **Two revisions of one line no longer reach this check**, and that is the
+/// lifecycle's doing rather than this refusal's: `models_one_active_per_root`
+/// makes the collision unwritable, seeding stores the second revision as a
+/// draft, and `load_models` returns only active revisions. What is still
+/// reachable, and what this test uses, is two *different* lines -- one root
+/// nested under another -- whose published paths meet. No index can prevent
+/// that, because neither row is a duplicate of the other, so the boot-time
+/// refusal is still the only thing standing between it and corrupted history.
+/// `control`'s reachability check refuses the same collision at write time
+/// (`modelling::reach::Finding::TopicCollision`); this is the backstop for a
+/// pair that was written before that check existed.
 #[tokio::test]
 #[ignore = "needs the compose database"]
-async fn two_revisions_of_one_model_do_not_both_publish_to_its_topics() {
+async fn two_models_do_not_both_publish_to_one_topic() {
     let _turn = BOOT.lock().await;
     let client = connect().await;
     // `boot` loads every row in `models`, so revisions left behind by earlier
@@ -2639,6 +2647,18 @@ async fn two_revisions_of_one_model_do_not_both_publish_to_its_topics() {
     for revision in [&first, &second] {
         let mut m = model();
         m.revision = revision.to_string();
+        if revision == &second {
+            // A second line, whose root encloses the first's, with one
+            // attribute on a path the first already publishes. Two lines, so
+            // both are seeded active; one topic, so one of them must not run.
+            m.root = "site/area".into();
+            m.rules.clear();
+            m.kpis.clear();
+            m.attributes.truncate(1);
+            m.attributes[0].path = "site/area/line/u1/state/produced".into();
+            m.attributes[0].kind = AttrKind::Integer;
+            m.attributes[0].transform = Transform::None;
+        }
         let path = std::env::temp_dir().join(format!("{revision}.json"));
         std::fs::write(&path, serde_json::to_string(&m).unwrap()).unwrap();
         paths.push(path);
@@ -2664,7 +2684,7 @@ async fn two_revisions_of_one_model_do_not_both_publish_to_its_topics() {
     assert_eq!(
         router.revisions(),
         vec![first.as_str()],
-        "the second revision must not run beside the first"
+        "the second model must not run beside the first"
     );
     assert_eq!(
         metrics.snapshot().get("models_rejected"),

@@ -122,6 +122,85 @@ async fn the_model_queries_read_what_the_engine_seeded() {
     );
 }
 
+/// The overview is about what is running. A draft shares its line's root, so
+/// its attributes sit on the same UNS paths as the active revision's -- and
+/// nothing is ever published on them, because the engine does not run a draft.
+/// Serving both would put two trees in the console, one of them permanently
+/// empty.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn the_model_queries_leave_drafts_out() {
+    let client = connect().await;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/models/rig.json")
+        .canonicalize()
+        .expect("the rig fixture");
+    let mut model = modelling::model::Model::from_json(
+        &std::fs::read_to_string(&fixture).expect("read the fixture"),
+    )
+    .expect("parse the fixture");
+
+    // A line of this test's own, so the shipped fixture's own revision is not
+    // what decides the result.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock after 1970")
+        .as_nanos();
+    let root = format!("demo/test/drafts/{stamp}");
+    let old = model.root.clone();
+    for a in &mut model.attributes {
+        if let Some(rest) = a.path.strip_prefix(&old) {
+            a.path = format!("{root}{rest}");
+        }
+    }
+    for k in &mut model.kpis {
+        if let Some(rest) = k.path.strip_prefix(&old) {
+            k.path = format!("{root}{rest}");
+        }
+    }
+    model.root = root.clone();
+    let active = format!("{root}-active");
+    let draft = format!("{root}-draft");
+
+    model.revision = active.clone();
+    modelling::schema::store_draft(&client, &model, None)
+        .await
+        .expect("store the one that will run");
+    modelling::schema::activate(&client, &active, None)
+        .await
+        .expect("activate it");
+    model.revision = draft.clone();
+    modelling::schema::store_draft(&client, &model, None)
+        .await
+        .expect("store the draft");
+
+    let models = store::models(&client).await.expect("models");
+    let revisions: Vec<&str> = models
+        .iter()
+        .filter(|m| m.root == root)
+        .map(|m| m.revision.as_str())
+        .collect();
+    assert_eq!(
+        revisions,
+        vec![active.as_str()],
+        "the overview must list the revision that runs, and only it"
+    );
+
+    let attrs = store::attributes(&client).await.expect("attributes");
+    assert!(
+        attrs.iter().any(|a| a.model_revision == active),
+        "the active revision's attributes are missing, so this proves nothing"
+    );
+    assert!(
+        !attrs.iter().any(|a| a.model_revision == draft),
+        "a draft's attributes reached the overview"
+    );
+
+    let _ = client
+        .execute("DELETE FROM models WHERE root = $1", &[&root])
+        .await;
+}
+
 /// `DISTINCT ON` has to pick the newest row per topic, and break a tie on the
 /// same event time by `seq` -- which is what makes a correction win over the
 /// value it corrects. Ordering by time alone would choose between them
