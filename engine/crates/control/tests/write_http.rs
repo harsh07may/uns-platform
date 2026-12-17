@@ -28,12 +28,18 @@ use tokio_postgres::{Client, NoTls};
 use tower::ServiceExt;
 
 use control::cache::Cache;
+use control::health::Link;
 use control::http::{router, AppState};
+use control::metrics::{self, Figures, Id};
 use control::publish::NoPublisher;
 use modelling::model::Model;
 use modelling::schema;
 
 const DATABASE_URL: &str = "postgres://uns:uns@localhost:5432/uns";
+/// The actor every audit row these suites write should carry. A row
+/// attributed to nobody is a row that cannot answer who did it.
+const ACTOR: &str = "test-token";
+
 const TOKEN: &str = "write-path-test-token";
 
 /// Everything a test drives: the router under test, and the same connection
@@ -41,6 +47,9 @@ const TOKEN: &str = "write-path-test-token";
 struct Rig {
     app: Router,
     db: Arc<Client>,
+    /// The same figures the handlers count on, so a test can read what a
+    /// request moved rather than trusting that it moved anything.
+    figures: Arc<Figures>,
 }
 
 impl Rig {
@@ -115,6 +124,30 @@ impl Rig {
         .await
     }
 
+    /// Every audit row for one subject, oldest first. Read straight from the
+    /// table for the same reason the states are: a handler that answered
+    /// `201` while recording nothing would pass any test that only read
+    /// replies.
+    async fn trail(&self, subject: &str) -> Vec<AuditRow> {
+        self.db
+            .query(
+                "SELECT actor, action, outcome, detail, document
+                   FROM control_audit WHERE subject = $1 ORDER BY id",
+                &[&subject],
+            )
+            .await
+            .expect("read the trail")
+            .iter()
+            .map(|r| AuditRow {
+                actor: r.get("actor"),
+                action: r.get("action"),
+                outcome: r.get("outcome"),
+                detail: r.get("detail"),
+                document: r.get("document"),
+            })
+            .collect()
+    }
+
     /// The state the database holds for a revision, or `None` if it holds no
     /// such row. Read straight from the table: a handler that answered "draft"
     /// while writing nothing would pass every test that only read replies.
@@ -125,6 +158,15 @@ impl Rig {
             .expect("read the state")
             .map(|row| row.get(0))
     }
+}
+
+#[derive(Debug, Clone)]
+struct AuditRow {
+    actor: String,
+    action: String,
+    outcome: String,
+    detail: Option<String>,
+    document: Option<Value>,
 }
 
 async fn connect() -> Client {
@@ -153,6 +195,14 @@ async fn rig(scope: &str, writable: &[&str], configs: &[(&str, Value)]) -> Rig {
     )
     .await
     .expect("clear this test's rows");
+    // The trail does not cascade with the model -- that is the point of it --
+    // so a rerun has to clear its own rows or a count would grow every time.
+    db.execute(
+        "DELETE FROM control_audit WHERE subject LIKE $1",
+        &[&format!("{scope}-%")],
+    )
+    .await
+    .expect("clear this test's trail");
 
     let desired: BTreeMap<String, Value> = configs
         .iter()
@@ -163,6 +213,7 @@ async fn rig(scope: &str, writable: &[&str], configs: &[(&str, Value)]) -> Rig {
         ..Cache::default()
     };
     let db = Arc::new(db);
+    let figures = Arc::new(Figures::new());
     let state = Arc::new(AppState {
         db: Arc::clone(&db),
         cache: Arc::new(RwLock::new(cache)),
@@ -174,10 +225,14 @@ async fn rig(scope: &str, writable: &[&str], configs: &[(&str, Value)]) -> Rig {
         // rather than something no test would notice.
         publisher: Arc::new(NoPublisher),
         writable_roots: writable.iter().map(|s| (*s).to_string()).collect(),
+        actor: ACTOR.to_string(),
+        figures: Arc::clone(&figures),
+        link: Arc::new(Link::new()),
     });
     Rig {
         app: router(state),
         db,
+        figures,
     }
 }
 
@@ -586,6 +641,27 @@ async fn a_collision_warns_on_the_draft_and_refuses_the_activation() {
         Some("active"),
         "a refused activation retired the running revision"
     );
+
+    // The one refusal with no `ModelError` behind it, so the only one whose
+    // row the handler has to remember by itself.
+    let rows = rig.trail("collide-area").await;
+    let refusals: Vec<&AuditRow> = rows
+        .iter()
+        .filter(|r| r.action == "activate" && r.outcome == "refused")
+        .collect();
+    assert_eq!(
+        refusals.len(),
+        1,
+        "the refused activation left no row: {rows:?}"
+    );
+    assert!(
+        refusals[0]
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("collide"),
+        "the row does not say why it was refused: {refusals:?}"
+    );
 }
 
 /// A model rooted where the broker will not let the engine publish runs,
@@ -797,4 +873,290 @@ async fn every_model_route_refuses_a_request_without_the_token() {
     // token and not about a body every route happened to reject.
     let (status, body) = rig.post("/v1/models", &doc).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+// --- the trail ---------------------------------------------------------------
+
+/// Every change the API makes leaves a row saying who asked, what they asked
+/// for, and what they submitted. Without the document, "what exactly did we
+/// activate on the 14th" is unanswerable the moment the revision is retired.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn every_accepted_write_leaves_a_row_naming_who_and_what() {
+    let rig = rig("trail", &["demo"], &[gw1_collecting()]).await;
+    let doc = model_doc("trail-1", "demo/wh/trail/line1");
+
+    let (status, _) = rig.post("/v1/models", &doc).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = rig.activate("trail-1").await;
+    assert_eq!(status, StatusCode::OK);
+
+    let rows = rig.trail("trail-1").await;
+    assert_eq!(
+        rows.iter().map(|r| r.action.as_str()).collect::<Vec<_>>(),
+        ["create_draft", "activate"],
+        "the trail does not read as what happened: {rows:?}"
+    );
+    for row in &rows {
+        assert_eq!(row.outcome, "accepted");
+        assert_eq!(
+            row.actor, ACTOR,
+            "a row nobody is attributed to cannot answer who did it"
+        );
+    }
+    assert_eq!(
+        rows[0].document.as_ref(),
+        Some(&doc),
+        "the draft was recorded without the document it was written from"
+    );
+    assert!(
+        rows[1]
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("no revision was running"),
+        "the activation recorded nothing about what it replaced: {rows:?}"
+    );
+
+    // Activation is a POST that may be retried, and a retry that changes
+    // nothing is still somebody asking for it. A trail that silently drops
+    // the retry cannot explain the gap between two rows.
+    let (status, body) = rig.activate("trail-1").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["already_active"], true);
+    let rows = rig.trail("trail-1").await;
+    assert_eq!(
+        rows.len(),
+        3,
+        "a retried activation left no trace of itself: {rows:?}"
+    );
+    assert!(
+        rows[2]
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("already active"),
+        "{rows:?}"
+    );
+}
+
+/// A refused write is the half of the trail an operator actually opens it
+/// for. These have rolled their transaction back, so nothing records them
+/// except the handler.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn a_refused_write_is_recorded_with_what_was_wrong() {
+    let rig = rig("refusal", &["demo"], &[gw1_collecting()]).await;
+    let doc = model_doc("refusal-1", "demo/wh/refusal/line1");
+
+    let (status, _) = rig.post("/v1/models", &doc).await;
+    assert_eq!(status, StatusCode::CREATED);
+    // The same revision again: a conflict, and the clearest case of a write
+    // that changed nothing and must still be answerable for.
+    let (status, _) = rig.post("/v1/models", &doc).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let rows = rig.trail("refusal-1").await;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].outcome, "accepted");
+    assert_eq!(rows[1].outcome, "refused");
+    assert!(
+        rows[1]
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("already stored"),
+        "the refusal was recorded without saying why: {rows:?}"
+    );
+    assert_eq!(
+        rig.stored_state("refusal-1").await.as_deref(),
+        Some("draft"),
+        "the refused write changed the stored state"
+    );
+
+    // A body that will not parse at all is refused before `modelling` sees it
+    // -- 400, because there is nothing to show a problem under -- and is
+    // exactly the attempt worth keeping.
+    let unreadable = json!({ "revision": "refusal-2", "root": "demo/wh/refusal/line2" });
+    let (status, _) = rig.post("/v1/models", &unreadable).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let rows = rig.trail("refusal-2").await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "refused");
+    assert_eq!(rows[0].action, "create_draft");
+    assert_eq!(
+        rows[0].document.as_ref(),
+        Some(&unreadable),
+        "the body that was refused was not kept: {rows:?}"
+    );
+    assert!(
+        rig.stored_state("refusal-2").await.is_none(),
+        "a document that is not a model was stored"
+    );
+
+    // And a document that reads perfectly well and is wrong: 422, refused by
+    // `validate` inside the transaction, which rolls back.
+    let invalid = model_doc_on_path("refusal-3", "demo/wh/refusal/line3", "elsewhere/temp");
+    let (status, _) = rig.post("/v1/models", &invalid).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let rows = rig.trail("refusal-3").await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "refused");
+    assert!(
+        rows[0]
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("not valid"),
+        "{rows:?}"
+    );
+    assert!(
+        rig.stored_state("refusal-3").await.is_none(),
+        "an invalid model was stored"
+    );
+}
+
+/// The only reason `document` exists. Once the draft is deleted the row in
+/// `models` is gone and nothing else in the database remembers what it said.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn the_submitted_document_outlives_the_revision_it_described() {
+    let rig = rig("outlive", &["demo"], &[gw1_collecting()]).await;
+    let doc = model_doc("outlive-1", "demo/wh/outlive/line1");
+
+    rig.post("/v1/models", &doc).await;
+    let (status, _) = rig.delete("outlive-1").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(
+        rig.stored_state("outlive-1").await.is_none(),
+        "the draft was not deleted"
+    );
+
+    let rows = rig.trail("outlive-1").await;
+    assert_eq!(
+        rows.iter().map(|r| r.action.as_str()).collect::<Vec<_>>(),
+        ["create_draft", "delete_draft"],
+        "{rows:?}"
+    );
+    assert_eq!(
+        rows[0].document.as_ref(),
+        Some(&doc),
+        "the trail cascaded with the model, so what was deleted is now unknowable"
+    );
+}
+
+/// The reason the row is written inside the operation's own transaction: a
+/// refusal that rolled back must leave no row claiming the change was made,
+/// and a change that committed must leave one.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn an_accepted_row_means_the_change_is_in_the_database() {
+    let rig = rig("atomic", &["demo"], &[gw1_collecting()]).await;
+
+    // Activating a revision that does not exist: refused, and there is no
+    // state for it to have changed.
+    let (status, _) = rig.activate("atomic-missing").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let rows = rig.trail("atomic-missing").await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "refused");
+    assert_eq!(rows[0].action, "activate");
+
+    // And where a row says accepted, the state it claims is there.
+    let doc = model_doc("atomic-1", "demo/wh/atomic/line1");
+    rig.post("/v1/models", &doc).await;
+    rig.activate("atomic-1").await;
+    let rows = rig.trail("atomic-1").await;
+    for row in rows.iter().filter(|r| r.outcome == "accepted") {
+        let state = rig.stored_state("atomic-1").await;
+        assert!(
+            state.is_some(),
+            "{} was recorded as accepted and the row is not there",
+            row.action
+        );
+    }
+    assert_eq!(
+        rig.stored_state("atomic-1").await.as_deref(),
+        Some("active")
+    );
+}
+
+/// What `/metrics` will report. Counted here rather than only exposed,
+/// because a figure nothing moves is indistinguishable from a quiet service.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn the_figures_count_what_the_api_did() {
+    let rig = rig("figures", &["demo"], &[gw1_collecting()]).await;
+    let doc = model_doc("figures-1", "demo/wh/figures/line1");
+
+    assert_eq!(metrics::get(&rig.figures, Id::WritesAccepted), 0);
+    rig.post("/v1/models", &doc).await;
+    rig.activate("figures-1").await;
+    assert_eq!(
+        metrics::get(&rig.figures, Id::WritesAccepted),
+        2,
+        "a draft and an activation moved the accepted figure by something else"
+    );
+
+    rig.post("/v1/models", &doc).await; // a conflict
+    assert_eq!(metrics::get(&rig.figures, Id::WritesRefused), 1);
+    assert_eq!(
+        metrics::get(&rig.figures, Id::WritesFailed),
+        0,
+        "a caller's conflict was counted as this service failing"
+    );
+
+    assert_eq!(metrics::get(&rig.figures, Id::Unauthorised), 0);
+    let (status, _) = rig
+        .request(Method::GET, "/v1/lines", Some("not-the-token"), None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // A read, deliberately: a token that stopped working is one incident
+    // whichever endpoint noticed it.
+    assert_eq!(metrics::get(&rig.figures, Id::Unauthorised), 1);
+
+    assert_eq!(
+        metrics::get(&rig.figures, Id::AuditWriteFailures),
+        0,
+        "the trail has holes in it"
+    );
+
+    // How much a console is being warned about, not how often a request
+    // carried any warning at all: two unreachable attributes are two
+    // findings, and a figure that moved by one would say the second was fine.
+    assert_eq!(metrics::get(&rig.figures, Id::ReachabilityWarnings), 0);
+    let two_problems = json!({
+        "revision": "figures-2",
+        "root": "demo/wh/figures/line2",
+        "attributes": [
+            {
+                "id": 1,
+                "path": "demo/wh/figures/line2/press/state/a",
+                "raw_topic": "raw/gw9/plc1/ns=2;s=A",
+                "gateway": "gw9",
+                "source": "plc1",
+                "kind": "real",
+            },
+            {
+                "id": 2,
+                "path": "demo/wh/figures/line2/press/state/b",
+                "raw_topic": "raw/gw9/plc1/ns=2;s=B",
+                "gateway": "gw9",
+                "source": "plc1",
+                "kind": "real",
+            },
+        ],
+    });
+    let (status, body) = rig.post("/v1/models", &two_problems).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        body["warnings"].as_array().map(Vec::len),
+        Some(2),
+        "the reply did not carry both findings: {body}"
+    );
+    assert_eq!(
+        metrics::get(&rig.figures, Id::ReachabilityWarnings),
+        2,
+        "two findings moved the figure by something other than two"
+    );
 }

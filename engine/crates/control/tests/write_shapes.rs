@@ -16,9 +16,13 @@ use std::path::Path;
 use axum::http::StatusCode;
 use serde_json::Value;
 
-use control::write::{any_refusal, error_body, finding_json, kpi_restart_warning, status_for};
+use control::write::{
+    any_refusal, error_body, finding_json, kpi_restart_warning, outcome_for, status_for,
+    subject_of, submitted,
+};
 use modelling::model::{Model, ModelError};
 use modelling::reach::Finding;
+use modelling::schema::{Action, Outcome};
 
 fn fixture(name: &str) -> Model {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -427,4 +431,149 @@ fn a_model_without_kpis_is_activated_without_a_word_about_windows() {
         kpi_restart_warning(&model).is_none(),
         "a model with no kpis warned about kpi windows"
     );
+}
+
+/// The trail's own question: was this the caller's fault or ours?
+///
+/// Read off the status so the two cannot disagree. The query an operator runs
+/// -- what is this token being refused? -- is useless if our database failures
+/// are filed under the same word, and the query that matters to us -- what are
+/// we failing to do? -- is useless if a console's typos are in it.
+#[test]
+fn a_refusal_is_the_callers_fault_and_a_failure_is_ours() {
+    let callers: Vec<ModelError> = vec![
+        ModelError::Invalid {
+            revision: "r1".into(),
+            problems: vec!["attribute 1: path is not under the root".into()],
+        },
+        ModelError::NoSuchRevision {
+            revision: "r1".into(),
+        },
+        ModelError::RevisionExists {
+            revision: "r1".into(),
+            state: "active".into(),
+        },
+        ModelError::WrongState {
+            revision: "r1".into(),
+            state: "active".into(),
+            wanted: "draft",
+            action: "deleted",
+        },
+        ModelError::LostTheActiveSlot {
+            root: "demo/site/area/line".into(),
+        },
+    ];
+    for e in callers {
+        assert_eq!(
+            outcome_for(&e),
+            Outcome::Refused,
+            "{e:?} was filed as our failure"
+        );
+        assert!(
+            !status_for(&e).is_server_error(),
+            "{e:?} answers 5xx but is filed as the caller's fault"
+        );
+    }
+
+    let ours: Vec<ModelError> = vec![
+        ModelError::Json(serde_json::from_str::<u32>("not a number").unwrap_err()),
+        ModelError::Io {
+            path: "/models/r1.json".into(),
+            source: std::io::Error::other("disk"),
+        },
+        ModelError::Corrupt {
+            revision: "r1".into(),
+            detail: "kind 'quaternion' is not a kind".into(),
+        },
+    ];
+    for e in ours {
+        assert_eq!(
+            outcome_for(&e),
+            Outcome::Failed,
+            "{e:?} was filed as the caller's fault"
+        );
+        assert!(
+            status_for(&e).is_server_error(),
+            "{e:?} does not answer 5xx"
+        );
+    }
+}
+
+/// The stored strings are a wire contract: a query for everything that
+/// activated a revision reads them, so renaming one rewrites history. Pinned
+/// here for the same reason the finding kinds are.
+#[test]
+fn the_trails_vocabulary_is_fixed() {
+    let actions = [
+        (Action::CreateDraft, "create_draft"),
+        (Action::Activate, "activate"),
+        (Action::DeleteDraft, "delete_draft"),
+        (Action::PublishConfig, "publish_config"),
+    ];
+    for (action, slug) in actions {
+        assert_eq!(action.as_str(), slug, "{action:?} was renamed");
+    }
+
+    let outcomes = [
+        (Outcome::Accepted, "accepted"),
+        (Outcome::Refused, "refused"),
+        (Outcome::Failed, "failed"),
+    ];
+    for (outcome, slug) in outcomes {
+        assert_eq!(outcome.as_str(), slug, "{outcome:?} was renamed");
+    }
+
+    // The column's CHECK holds these three and nothing else; a fourth outcome
+    // needs a migration, and finding that out from a failed INSERT in
+    // production is finding it out too late.
+    let mut slugs: Vec<&str> = outcomes.iter().map(|(_, s)| *s).collect();
+    slugs.sort_unstable();
+    assert_eq!(slugs, ["accepted", "failed", "refused"]);
+}
+
+/// A body too broken to name a revision still gets a row. Dropping it because
+/// the subject is unknown would hide exactly the attempts worth seeing, and a
+/// row with an empty subject is one nobody can query for.
+#[test]
+fn an_attempt_that_names_no_revision_is_still_attributable() {
+    let named = serde_json::json!({ "revision": "r1", "root": "demo/a/b/c" });
+    assert_eq!(subject_of(Some(&named)), "r1");
+
+    for anonymous in [
+        serde_json::json!({ "root": "demo/a/b/c" }),
+        serde_json::json!({ "revision": 7 }),
+        serde_json::json!([]),
+        serde_json::Value::Null,
+    ] {
+        let subject = subject_of(Some(&anonymous));
+        assert!(
+            !subject.is_empty(),
+            "{anonymous} produced a row nobody can query for"
+        );
+        assert_eq!(subject, "(no revision)");
+    }
+    assert_eq!(subject_of(None), "(no revision)");
+}
+
+/// What goes in the `jsonb` column. A body that is JSON is kept whether or not
+/// it is a model -- that is the attempt -- and one that is not is dropped
+/// rather than stored as a string.
+#[test]
+fn only_a_json_body_is_kept_as_the_submitted_document() {
+    use axum::body::Bytes;
+
+    let doc = serde_json::json!({ "revision": "r1", "anything": [1, 2, 3] });
+    assert_eq!(
+        submitted(&Bytes::from(doc.to_string())),
+        Some(doc),
+        "a JSON body that is not a model was dropped"
+    );
+
+    for not_json in ["", "revision: r1", "{", "\u{feff}{}"] {
+        assert_eq!(
+            submitted(&Bytes::from(not_json)),
+            None,
+            "{not_json:?} was kept as a document"
+        );
+    }
 }

@@ -70,10 +70,11 @@ with zero KPIs.
 - **The control API writes, but only `curl` calls it.** The model lifecycle —
   draft, validate, activate, retire, delete — and gateway configuration are
   both served over HTTP by `engine/crates/control/`, so neither a line's model
-  nor a gateway's configuration has to be a JSON file any more. What is left
-  of I6 is the operational half: audit rows, metrics, a readiness check that
-  means something (I6.6), and the engine reporting which revisions it has
-  loaded (I6.7).
+  nor a gateway's configuration has to be a JSON file any more. Every write is
+  behind a bearer token, recorded in `control_audit` with the document as
+  submitted, counted on `/metrics`, and refused by a `/healthz` that answers
+  503 when Postgres or the broker is not answering. What is left of I6 is I6.7:
+  the engine reporting which revisions it has actually loaded.
 - **Three protocols.** OPC UA, Modbus TCP and ingest from a foreign MQTT
   broker, all behind one driver seam (`gateway/internal/driver`), with the
   registry pinned against the schema's protocol enum so a fourth cannot be

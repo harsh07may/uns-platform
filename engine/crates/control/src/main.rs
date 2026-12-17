@@ -62,6 +62,14 @@ struct Args {
     #[arg(long, default_value_t = DEFAULT_STALENESS_HORIZON.num_seconds())]
     staleness_horizon_s: i64,
 
+    /// Whose name goes in the audit trail for every write.
+    ///
+    /// One shared bearer token, so this names the token rather than a person:
+    /// "the console's token did this" is the honest answer until a UI has
+    /// sessions, and `control_audit.actor` takes a user id unchanged then.
+    #[arg(long, env = "CONTROL_API_ACTOR", default_value = "control-api-token")]
+    actor: String,
+
     /// The UNS topic prefixes the broker's ACL lets the modelling engine
     /// publish to, repeatable or comma-separated.
     ///
@@ -93,7 +101,17 @@ async fn main() -> Result<()> {
     }
 
     let db = connect_database(&args.database_url).await?;
+    // Idempotent, and it runs here rather than being left to the engine or the
+    // seeder because the audit table is this service's to write: a control API
+    // that started first would otherwise refuse nothing, store everything, and
+    // record none of it until something else created the table.
+    modelling::schema::ensure_schema(&db)
+        .await
+        .context("ensuring the schema")?;
     let cache = Arc::new(RwLock::new(Cache::default()));
+
+    let figures = Arc::new(control::metrics::Figures::new());
+    let link = Arc::new(control::health::Link::new());
 
     let (mqtt, mut eventloop) = connect_broker(&args)?;
     // The same client publishes desired configuration. One connection, so a
@@ -101,10 +119,12 @@ async fn main() -> Result<()> {
     // which broker they are talking to.
     let publisher = control::publish::BrokerPublisher::shared(mqtt.clone());
     let mqtt_cache = Arc::clone(&cache);
+    let mqtt_link = Arc::clone(&link);
     tokio::spawn(async move {
         loop {
             match eventloop.poll().await {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
+                    mqtt_link.connected();
                     // Subscribe on every connection, not only the first. A
                     // broker that lost our session accepts the connection and
                     // then delivers nothing -- the failure the historian's
@@ -126,6 +146,10 @@ async fn main() -> Result<()> {
                 }
                 Ok(_) => {}
                 Err(e) => {
+                    // `/healthz` answers 503 from here on: a service whose
+                    // broker is gone publishes nothing and holds a frozen
+                    // view of every gateway, however well it serves it.
+                    mqtt_link.disconnected();
                     tracing::warn!(error = %e, "broker connection lost; retrying");
                     tokio::time::sleep(StdDuration::from_secs(2)).await;
                 }
@@ -141,6 +165,9 @@ async fn main() -> Result<()> {
         horizon: Duration::seconds(args.staleness_horizon_s),
         publisher,
         writable_roots: args.writable_roots,
+        actor: args.actor,
+        figures,
+        link,
     });
 
     let listener = tokio::net::TcpListener::bind(&args.listen)

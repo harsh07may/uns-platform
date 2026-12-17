@@ -199,6 +199,23 @@ pub async fn stored_health(
         .collect())
 }
 
+/// How many model revisions are sitting in the draft state.
+///
+/// A gauge for `/metrics`, counted when asked. Drafts accumulate when a
+/// console writes them and nobody activates them, which is invisible from
+/// anywhere else: the engine runs only active revisions, so a hundred
+/// abandoned drafts change nothing an operator would otherwise notice.
+pub async fn draft_count(client: &Client) -> Result<u64, tokio_postgres::Error> {
+    let row = client
+        .query_one(
+            "SELECT count(*) AS n FROM models WHERE state = 'draft'",
+            &[],
+        )
+        .await?;
+    let n: i64 = row.get("n");
+    Ok(n.max(0) as u64)
+}
+
 /// One point of history.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Point {

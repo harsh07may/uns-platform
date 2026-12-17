@@ -25,19 +25,28 @@ use tokio_postgres::{Client, NoTls};
 use tower::ServiceExt;
 
 use control::cache::Cache;
-use control::gateways::{addressed_to, desired_topic, model_warnings, summarise, Floor};
+use control::gateways::{addressed_to, desired_topic, lagging, model_warnings, summarise, Floor};
+use control::health::Link;
 use control::http::{router, AppState};
+use control::metrics::{self, Figures, Id};
 use control::publish::{NoPublisher, Publisher, Recorder};
 use modelling::model::Model;
 use modelling::reach::Configs;
 use modelling::schema;
 
 const DATABASE_URL: &str = "postgres://uns:uns@localhost:5432/uns";
+/// The actor every audit row these suites write should carry. A row
+/// attributed to nobody is a row that cannot answer who did it.
+const ACTOR: &str = "test-token";
+
 const TOKEN: &str = "gateway-path-test-token";
 
 struct Rig {
     app: Router,
     db: Arc<Client>,
+    /// The same figures the handlers count on, so a test can read what a
+    /// request moved rather than trusting that it moved anything.
+    figures: Arc<Figures>,
 }
 
 impl Rig {
@@ -101,6 +110,28 @@ impl Rig {
     async fn get(&self, uri: &str) -> (StatusCode, Value) {
         self.send(Method::GET, uri, Some(TOKEN), None).await
     }
+
+    /// This gateway's audit rows, oldest first.
+    async fn trail(&self, gateway: &str) -> Vec<(String, String, Option<String>, Option<Value>)> {
+        self.db
+            .query(
+                "SELECT actor, outcome, detail, document FROM control_audit
+                  WHERE subject = $1 AND action = 'publish_config' ORDER BY id",
+                &[&gateway],
+            )
+            .await
+            .expect("read the trail")
+            .iter()
+            .map(|r| {
+                (
+                    r.get("actor"),
+                    r.get("outcome"),
+                    r.get("detail"),
+                    r.get("document"),
+                )
+            })
+            .collect()
+    }
 }
 
 async fn connect() -> Client {
@@ -126,7 +157,14 @@ async fn rig(cache: Cache, recorder: Arc<Recorder>) -> Rig {
     )
     .await
     .expect("clear this suite's rows");
+    db.execute(
+        "DELETE FROM control_audit WHERE action = 'publish_config' AND subject LIKE 'gw%'",
+        &[],
+    )
+    .await
+    .expect("clear this suite's trail");
     let db = Arc::new(db);
+    let figures = Arc::new(Figures::new());
     let state = Arc::new(AppState {
         db: Arc::clone(&db),
         cache: Arc::new(RwLock::new(cache)),
@@ -135,10 +173,14 @@ async fn rig(cache: Cache, recorder: Arc<Recorder>) -> Rig {
         horizon: Duration::seconds(30),
         publisher: Arc::clone(&recorder) as Arc<dyn control::publish::Publisher>,
         writable_roots: vec!["demo".to_string()],
+        actor: ACTOR.to_string(),
+        figures: Arc::clone(&figures),
+        link: Arc::new(Link::new()),
     });
     Rig {
         app: router(state),
         db,
+        figures,
     }
 }
 
@@ -786,4 +828,137 @@ async fn every_gateway_route_refuses_a_request_without_the_token() {
 
     let (status, _) = rig.put_raw("gw1", doc.clone()).await;
     assert_eq!(status, StatusCode::ACCEPTED);
+}
+
+// --- the trail ---------------------------------------------------------------
+
+/// Which gateways are behind, counted from the retained cache.
+///
+/// Read at scrape time rather than tracked, because the number moves without
+/// anybody writing: a gateway that reconnects and applies an hour-old
+/// configuration fixes it by itself.
+#[test]
+fn behind_and_silent_are_counted_apart() {
+    let cache = cache_with(&[
+        // In step.
+        ("desired", "gw1", json!({"revision": 4})),
+        (
+            "reported",
+            "gw1",
+            json!({"revision": 4, "status": "applied"}),
+        ),
+        // Behind.
+        ("desired", "gw2", json!({"revision": 9})),
+        (
+            "reported",
+            "gw2",
+            json!({"revision": 8, "status": "applied"}),
+        ),
+        // Never answered.
+        ("desired", "gw3", json!({"revision": 1})),
+        // Ahead, which is not behind: a gateway reports the revision it
+        // rejected, so this happens and is not a lag.
+        ("desired", "gw4", json!({"revision": 2})),
+        (
+            "reported",
+            "gw4",
+            json!({"revision": 3, "status": "rejected"}),
+        ),
+        // Reported with nothing desired: not ours to count.
+        (
+            "reported",
+            "gw5",
+            json!({"revision": 7, "status": "applied"}),
+        ),
+    ]);
+
+    assert_eq!(
+        lagging(&cache),
+        (1, 1),
+        "a fleet of silent gateways must not read as a fleet of slow ones"
+    );
+    assert_eq!(lagging(&Cache::default()), (0, 0));
+}
+
+/// The publish is recorded with the document, because the retained message is
+/// the only other copy and the next `PUT` overwrites it.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn a_published_configuration_is_recorded_with_what_was_published() {
+    let recorder = Recorder::shared();
+    let rig = rig(Cache::default(), Arc::clone(&recorder)).await;
+    let doc = good_config("gw1", 4);
+
+    let (status, _) = rig.put("gw1", &doc).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    let rows = rig.trail("gw1").await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let (actor, outcome, detail, document) = &rows[0];
+    assert_eq!(actor, ACTOR);
+    assert_eq!(outcome, "accepted");
+    assert!(
+        detail.as_deref().unwrap_or_default().contains("revision 4"),
+        "the row does not say which revision was published: {detail:?}"
+    );
+    assert_eq!(
+        document.as_ref(),
+        Some(&doc),
+        "the configuration was recorded without the document"
+    );
+    assert_eq!(metrics::get(&rig.figures, Id::WritesAccepted), 1);
+}
+
+/// A refusal is the caller's; a broker that will not take the publish is
+/// ours. Filed under one word, neither query an operator runs would work.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn a_refusal_and_a_broker_failure_are_recorded_apart() {
+    let recorder = Recorder::shared();
+    let working = rig(Cache::default(), Arc::clone(&recorder)).await;
+
+    // Addressed to another gateway: refused before anything is published.
+    let (status, _) = working.put("gw1", &good_config("gw2", 4)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let rows = working.trail("gw1").await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].1, "refused");
+    assert!(
+        rows[0].1 != "failed",
+        "a caller's mistake was recorded as this service failing"
+    );
+    assert!(
+        rows[0]
+            .2
+            .as_deref()
+            .unwrap_or_default()
+            .contains("addressed to gateway"),
+        "the refusal does not say what was wrong: {rows:?}"
+    );
+    assert!(recorder.published().is_empty());
+    assert_eq!(metrics::get(&working.figures, Id::WritesRefused), 1);
+    assert_eq!(metrics::get(&working.figures, Id::WritesFailed), 0);
+
+    // And a broker that refuses the publish.
+    let refusing = Recorder::refusing("the client is disconnected");
+    let broken = rig(Cache::default(), Arc::clone(&refusing)).await;
+    let (status, _) = broken.put("gw1", &good_config("gw1", 4)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let rows = broken.trail("gw1").await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        rows[0].1, "failed",
+        "a broker that would not take the publish was blamed on the caller: {rows:?}"
+    );
+    assert!(rows[0]
+        .2
+        .as_deref()
+        .unwrap_or_default()
+        .contains("disconnected"));
+    assert_eq!(metrics::get(&broken.figures, Id::WritesFailed), 1);
+    assert_eq!(
+        metrics::get(&broken.figures, Id::WritesAccepted),
+        0,
+        "a publish that failed was counted as a write"
+    );
 }

@@ -231,6 +231,10 @@ services:
       # Local stack only. A real deployment supplies this from a secret store;
       # the service refuses to start without one, rather than serving openly.
       CONTROL_API_TOKEN: ${CONTROL_API_TOKEN:-local-development-token}
+      # Whose name goes in `control_audit.actor`. One shared token, so this
+      # names the token rather than a person; the column takes a user id
+      # unchanged once a UI has sessions.
+      CONTROL_API_ACTOR: ${CONTROL_API_ACTOR:-control-api-token}
       SITE: plant-1
     ports:
       - "9105:9105"
@@ -242,9 +246,12 @@ services:
       timescale:
         condition: service_healthy
     healthcheck:
-      # Unauthenticated on purpose, and it says only that the process is up:
-      # whether the broker and the database are answering is visible in the
-      # response itself, which is where an operator should read it.
+      # Unauthenticated on purpose, and it answers 503 while either dependency
+      # is down -- a control API that cannot reach Postgres cannot store a
+      # draft, and one whose broker connection is gone publishes nothing and
+      # serves a view of the gateways frozen at the disconnection. Both read as
+      # unhealthy here so `restart: unless-stopped` can act on them, which is
+      # the historian's precedent in this file.
       test:
         - CMD-SHELL
         - |

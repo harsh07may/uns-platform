@@ -18,9 +18,10 @@ use serde_json::json;
 use tokio::sync::RwLock;
 use tokio_postgres::Client;
 
-use crate::auth::bearer_ok;
 use crate::cache::Cache;
 use crate::gateways;
+use crate::health::{probed, Link, Readiness, DATABASE_PROBE};
+use crate::metrics::{self, Figures, Id};
 use crate::overview::{assemble, Inputs};
 use crate::publish::Publisher;
 use crate::store;
@@ -40,13 +41,23 @@ pub struct AppState {
     /// Reachability warns about a model rooted outside them; empty means the
     /// question cannot be answered and the check is not made.
     pub writable_roots: Vec<String>,
+    /// Whose name goes in the audit trail. One shared token, so one label
+    /// until a UI has sessions; the column takes a user id unchanged.
+    pub actor: String,
+    /// What this service reports about itself on `/metrics`.
+    pub figures: Arc<Figures>,
+    /// Whether the broker connection is up, as the event loop last saw it.
+    pub link: Arc<Link>,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
-        // Unauthenticated on purpose: a liveness probe runs before anything
-        // has a token, and it reveals only that the process is up.
+        // Both unauthenticated, as everywhere else in this stack: a probe
+        // runs before anything has a token, and a scrape is a sidecar. What
+        // they reveal is this service's own state -- counts and whether its
+        // dependencies answer -- not a plant's configuration or its data.
         .route("/healthz", get(healthz))
+        .route("/metrics", get(metrics_scrape))
         .route("/v1/overview", get(overview))
         .route("/v1/history", get(history))
         // The model lifecycle. `models:validate` is a literal path, not a
@@ -73,8 +84,64 @@ pub fn router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
-async fn healthz() -> impl IntoResponse {
-    (StatusCode::OK, "ok")
+/// Ready only when both dependencies answer.
+///
+/// The database is probed rather than assumed: `tokio_postgres` hands back a
+/// client whose connection task has died exactly as readily as a live one, so
+/// "we hold a client" says nothing. The broker's state comes from the event
+/// loop, which is the only thing that knows.
+async fn healthz(State(s): State<Arc<AppState>>) -> Response {
+    let database = probed(
+        async { s.db.query_one("SELECT 1", &[]).await.is_ok() },
+        DATABASE_PROBE,
+    )
+    .await;
+
+    let verdict = Readiness::of(database, s.link.is_up());
+    if !verdict.ready() {
+        tracing::warn!(
+            database,
+            broker = s.link.is_up(),
+            "answering /healthz with 503"
+        );
+    }
+    (
+        StatusCode::from_u16(verdict.status()).expect("a valid status"),
+        [(header::CACHE_CONTROL, "no-store")],
+        verdict.reason(),
+    )
+        .into_response()
+}
+
+/// The figures, in Prometheus text format.
+///
+/// Two gauges are read here rather than maintained: the drafts outstanding
+/// come from a query, and the gateways running behind come from the retained
+/// cache. A gauge every write path has to remember to adjust is a gauge that
+/// drifts, and these are cheap to count when somebody asks.
+async fn metrics_scrape(State(s): State<Arc<AppState>>) -> Response {
+    match store::draft_count(&s.db).await {
+        Ok(n) => metrics::set(&s.figures, Id::DraftsOutstanding, n),
+        // A scrape that cannot reach the database still reports every counter
+        // it holds; dropping the whole response would hide the write failures
+        // that are the reason to look.
+        Err(e) => tracing::warn!(error = %e, "counting drafts for /metrics failed"),
+    }
+    let (behind, silent) = {
+        let cache = s.cache.read().await;
+        gateways::lagging(&cache)
+    };
+    metrics::set(&s.figures, Id::GatewaysBehind, behind);
+    metrics::set(&s.figures, Id::GatewaysSilent, silent);
+
+    (
+        [
+            (header::CONTENT_TYPE, "text/plain; version=0.0.4"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        metrics::prometheus(&s.figures),
+    )
+        .into_response()
 }
 
 fn unauthorised() -> Response {
@@ -99,12 +166,10 @@ fn db_error(e: tokio_postgres::Error) -> Response {
 }
 
 async fn overview(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if !bearer_ok(
-        headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok()),
-        &s.token,
-    ) {
+    // `write::authorised` rather than `bearer_ok` directly: it counts the
+    // refusals, and a token that stopped working is the same incident whether
+    // it was reading or writing.
+    if !write::authorised(&headers, &s) {
         return unauthorised();
     }
 
@@ -195,12 +260,7 @@ async fn history(
     headers: HeaderMap,
     Query(q): Query<HistoryQuery>,
 ) -> Response {
-    if !bearer_ok(
-        headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok()),
-        &s.token,
-    ) {
+    if !write::authorised(&headers, &s) {
         return unauthorised();
     }
 

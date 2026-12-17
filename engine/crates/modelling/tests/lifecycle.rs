@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use modelling::model::{Model, ModelError};
 use modelling::schema::{
-    activate, delete_draft, ensure_schema, lines, load_model, load_models, store_draft, Line,
+    activate, delete_draft, ensure_schema, lines, load_model, load_models, store_draft, Audit, Line,
 };
 use tokio_postgres::{Client, NoTls};
 
@@ -105,7 +105,7 @@ async fn a_draft_is_stored_and_readable_and_does_not_run() {
 
     let root = line("draft");
     let model = on_its_own_line(&root);
-    store_draft(&client, &model, Some("someone@example.com"))
+    store_draft(&client, &model, Some(&Audit::by("someone@example.com")))
         .await
         .expect("store the draft");
 
@@ -256,14 +256,14 @@ async fn activating_a_draft_retires_the_revision_the_line_was_running() {
     store_draft(&client, &first, None).await.expect("store r1");
     store_draft(&client, &second, None).await.expect("store r2");
 
-    let one = activate(&client, &first.revision, Some("alice"))
+    let one = activate(&client, &first.revision, Some(&Audit::by("alice")))
         .await
         .expect("activate r1");
     assert_eq!(one.root, root);
     assert_eq!(one.retired, None, "the line was running nothing");
     assert!(!one.already_active);
 
-    let two = activate(&client, &second.revision, Some("bob"))
+    let two = activate(&client, &second.revision, Some(&Audit::by("bob")))
         .await
         .expect("activate r2");
     assert_eq!(
@@ -394,7 +394,7 @@ async fn only_a_draft_can_be_deleted() {
             )
             .await
             .expect("move it to the state under test");
-        let e = delete_draft(&client, &model.revision)
+        let e = delete_draft(&client, &model.revision, None)
             .await
             .expect_err("a revision that has run must be kept");
         match &e {
@@ -419,7 +419,7 @@ async fn only_a_draft_can_be_deleted() {
         )
         .await
         .expect("back to a draft");
-    delete_draft(&client, &model.revision)
+    delete_draft(&client, &model.revision, None)
         .await
         .expect("a draft can be deleted");
     assert_eq!(state_of(&client, &model.revision).await, None);
@@ -444,7 +444,7 @@ async fn deleting_a_revision_that_is_not_stored_says_so() {
     let client = connect().await;
     ensure_schema(&client).await.expect("ensure_schema");
 
-    let e = delete_draft(&client, "no-such-revision-ever")
+    let e = delete_draft(&client, "no-such-revision-ever", None)
         .await
         .expect_err("nothing to delete");
     assert!(

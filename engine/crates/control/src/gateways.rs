@@ -27,11 +27,12 @@ use serde_json::{json, Value};
 
 use modelling::model::Model;
 use modelling::reach::{self, Configs, Finding};
-use modelling::schema;
+use modelling::schema::{self, Action, Outcome};
 
 use crate::http::AppState;
+use crate::metrics::{self, Id};
 use crate::overview::{health_is_current, mismatch_detail};
-use crate::write::{authorised, finding_json, unauthorised};
+use crate::write::{actor, authorised, finding_json, unauthorised};
 
 /// The retained `desired` topic for a gateway.
 pub fn desired_topic(gateway: &str) -> String {
@@ -228,6 +229,39 @@ pub fn summarise(
 /// alone does not identify a gateway. An id is a gateway if it has published
 /// configuration or reported on some -- which is the cost the design accepted
 /// of having no gateway registry, and it is stated in `GET`'s own response.
+/// How many gateways are running behind, and how many have never answered.
+///
+/// Read from the cache at scrape time rather than tracked by the write path,
+/// because the number moves without anybody writing: a gateway that comes back
+/// and applies a configuration from an hour ago fixes it on its own, and a
+/// counter nudged on each `PUT` would still claim it was behind.
+///
+/// *Behind* is a reported revision below the desired one. *Silent* is a
+/// gateway with a desired configuration that has reported nothing at all --
+/// counted separately, because a gateway that has never answered is a
+/// different problem from one that answered an older number, and summing them
+/// would let a fleet of dead gateways look like a fleet of slow ones.
+pub fn lagging(state: &crate::cache::Cache) -> (u64, u64) {
+    let mut behind = 0;
+    let mut silent = 0;
+    for (id, desired) in &state.desired {
+        let Some(want) = desired.get("revision").and_then(Value::as_i64) else {
+            continue;
+        };
+        match state
+            .reported
+            .get(id)
+            .and_then(|r| r.get("revision"))
+            .and_then(Value::as_i64)
+        {
+            Some(have) if have < want => behind += 1,
+            Some(_) => {}
+            None => silent += 1,
+        }
+    }
+    (behind, silent)
+}
+
 fn gateway_ids(state: &crate::cache::Cache) -> BTreeSet<String> {
     state
         .desired
@@ -314,6 +348,34 @@ pub async fn get_config(
 /// already spoken for, and only then published. Each of those is a refusal a
 /// person can act on; publishing first and letting the gateway sort it out is
 /// the thing this endpoint exists to stop.
+/// Records one attempt to publish a configuration, and counts it.
+///
+/// Unlike the model lifecycle there is no transaction to join -- the change is
+/// a retained MQTT message, not a row -- so the trail is written after the
+/// fact, and the order matters: the row for an accepted publish is written
+/// *after* the broker has taken it, so a row saying `accepted` is never
+/// stronger than what actually happened. The cost is the opposite gap, a
+/// publish that succeeded and a row that failed to write, which is why
+/// `control_audit_write_failures_total` exists.
+async fn record_config(
+    s: &AppState,
+    gateway: &str,
+    outcome: Outcome,
+    detail: &str,
+    document: Option<&Value>,
+) {
+    let audit = actor(s, document);
+    crate::write::record_attempt(
+        s,
+        Action::PublishConfig,
+        gateway,
+        outcome,
+        detail,
+        Some(&audit),
+    )
+    .await;
+}
+
 pub async fn put_config(
     State(s): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -326,6 +388,17 @@ pub async fn put_config(
     let doc: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => {
+            // No document to record: it is not JSON, so there is nothing the
+            // `jsonb` column can hold. The row still goes in, because
+            // somebody tried.
+            record_config(
+                &s,
+                &gateway,
+                Outcome::Refused,
+                &format!("the body is not JSON: {e}"),
+                None,
+            )
+            .await;
             return (
                 StatusCode::BAD_REQUEST,
                 axum::Json(json!({ "error": format!("the body is not JSON: {e}") })),
@@ -343,6 +416,14 @@ pub async fn put_config(
         Err(p) => problems.extend(p),
     }
     if !problems.is_empty() {
+        record_config(
+            &s,
+            &gateway,
+            Outcome::Refused,
+            &problems.join("; "),
+            Some(&doc),
+        )
+        .await;
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
             axum::Json(json!({
@@ -368,6 +449,7 @@ pub async fn put_config(
         )
     };
     if let Some(why) = floor.blocks(revision) {
+        record_config(&s, &gateway, Outcome::Refused, &why, Some(&doc)).await;
         return (
             StatusCode::CONFLICT,
             axum::Json(json!({
@@ -386,6 +468,14 @@ pub async fn put_config(
         Ok(m) => m,
         Err(e) => {
             tracing::error!(error = %e, "could not read the active models");
+            record_config(
+                &s,
+                &gateway,
+                Outcome::Failed,
+                "the active models could not be read",
+                Some(&doc),
+            )
+            .await;
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 axum::Json(json!({ "error": "the database did not answer" })),
@@ -398,6 +488,14 @@ pub async fn put_config(
     let topic = desired_topic(&gateway);
     if let Err(e) = s.publisher.publish_retained(&topic, body.to_vec()).await {
         tracing::error!(topic = %topic, error = %e, "publishing the configuration failed");
+        record_config(
+            &s,
+            &gateway,
+            Outcome::Failed,
+            &format!("the broker refused the publish: {e}"),
+            Some(&doc),
+        )
+        .await;
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             axum::Json(json!({
@@ -409,6 +507,16 @@ pub async fn put_config(
         )
             .into_response();
     }
+
+    metrics::add(&s.figures, Id::ReachabilityWarnings, warnings.len() as u64);
+    record_config(
+        &s,
+        &gateway,
+        Outcome::Accepted,
+        &format!("published revision {revision} on {topic}"),
+        Some(&doc),
+    )
+    .await;
 
     (
         StatusCode::ACCEPTED,

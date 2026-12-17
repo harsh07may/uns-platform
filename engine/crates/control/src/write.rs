@@ -22,10 +22,11 @@ use serde_json::{json, Value};
 
 use modelling::model::{Model, ModelError};
 use modelling::reach::{self, Finding};
-use modelling::schema;
+use modelling::schema::{self, Action, Audit, Outcome};
 
 use crate::auth::bearer_ok;
 use crate::http::AppState;
+use crate::metrics::{self, Id};
 
 /// The HTTP status a lifecycle refusal deserves.
 ///
@@ -46,6 +47,21 @@ pub fn status_for(e: &ModelError) -> StatusCode {
         | ModelError::Json(_)
         | ModelError::Io { .. }
         | ModelError::Corrupt { .. } => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+/// Whether a refusal was the caller's fault or ours.
+///
+/// Read straight off the status, so the two cannot disagree: anything that
+/// answers 5xx is something this service meant to do and could not, and
+/// everything else is a document or a state the caller got wrong. A trail that
+/// filed our own database failures under "refused" would make the obvious
+/// query -- what has this token been refused? -- useless.
+pub fn outcome_for(e: &ModelError) -> Outcome {
+    if status_for(e).is_server_error() {
+        Outcome::Failed
+    } else {
+        Outcome::Refused
     }
 }
 
@@ -222,13 +238,21 @@ pub(crate) fn unauthorised() -> Response {
         .into_response()
 }
 
+/// Counted as well as checked: a token being refused is the first thing to
+/// look at when a console stops working, and nothing else in this stack
+/// records it. Every authenticated route goes through here, including the
+/// read ones, so the figure covers the whole API rather than the writes.
 pub(crate) fn authorised(headers: &HeaderMap, state: &AppState) -> bool {
-    bearer_ok(
+    let ok = bearer_ok(
         headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok()),
         &state.token,
-    )
+    );
+    if !ok {
+        metrics::inc(&state.figures, Id::Unauthorised);
+    }
+    ok
 }
 
 fn refused(e: &ModelError) -> Response {
@@ -236,6 +260,70 @@ fn refused(e: &ModelError) -> Response {
         tracing::error!(error = %e, "the model write path failed");
     }
     (status_for(e), axum::Json(error_body(e))).into_response()
+}
+
+/// A refusal, with a row in the trail saying what was asked for.
+///
+/// The accepted writes record themselves inside their own transaction; a
+/// refusal has rolled that transaction back, so it is recorded here. A trail
+/// that cannot fail to log the accepted changes but loses every refused one
+/// answers "what is configured" and not "what has been attempted", and the
+/// second question is why anyone opens it.
+///
+/// If the insert itself fails the refusal still goes back unchanged: turning a
+/// caller's 409 into a 500 because our own bookkeeping broke would blame the
+/// wrong party, and the failure is in the log.
+async fn refused_recording(
+    s: &AppState,
+    action: Action,
+    subject: &str,
+    audit: Option<&Audit<'_>>,
+    e: &ModelError,
+) -> Response {
+    record_attempt(s, action, subject, outcome_for(e), &e.to_string(), audit).await;
+    refused(e)
+}
+
+/// Counts one attempt and appends its row.
+///
+/// The counting and the recording are one call because they answer the same
+/// question at two time scales -- the figure is what is happening now, the row
+/// is what happened -- and a path that moved one without the other would make
+/// them disagree, with no way to tell which was right.
+pub(crate) async fn record_attempt(
+    s: &AppState,
+    action: Action,
+    subject: &str,
+    outcome: Outcome,
+    detail: &str,
+    audit: Option<&Audit<'_>>,
+) {
+    metrics::inc(
+        &s.figures,
+        match outcome {
+            Outcome::Accepted => Id::WritesAccepted,
+            Outcome::Refused => Id::WritesRefused,
+            Outcome::Failed => Id::WritesFailed,
+        },
+    );
+    if let Err(write_failed) =
+        schema::record(&s.db, action, subject, outcome, Some(detail), audit).await
+    {
+        metrics::inc(&s.figures, Id::AuditWriteFailures);
+        tracing::error!(error = %write_failed, "the audit row could not be written");
+    }
+}
+
+/// Who this request is from, for the trail.
+///
+/// One shared token, so one label -- but the column takes a user id unchanged
+/// the day a UI has sessions, and the handlers already pass whatever this
+/// returns rather than assuming.
+pub(crate) fn actor<'a>(s: &'a AppState, document: Option<&'a Value>) -> Audit<'a> {
+    Audit {
+        actor: &s.actor,
+        document,
+    }
 }
 
 /// Parses a request body as a model document.
@@ -247,6 +335,29 @@ fn refused(e: &ModelError) -> Response {
 fn parse(body: &Bytes) -> Result<Model, String> {
     let text = std::str::from_utf8(body).map_err(|e| format!("the body is not UTF-8: {e}"))?;
     Model::from_json(text).map_err(|e| e.to_string())
+}
+
+/// The document as submitted, for the trail, whether or not it is a model.
+///
+/// A body that will not parse as a model is exactly the one worth keeping: it
+/// is what somebody tried to write. Non-JSON bodies are dropped rather than
+/// stored as a string, because the column is `jsonb` and a blob of someone's
+/// mistyped YAML helps nobody.
+pub fn submitted(body: &Bytes) -> Option<Value> {
+    serde_json::from_slice(body).ok()
+}
+
+/// The revision a submitted document names, for the trail's `subject`.
+///
+/// A document too broken to name one still gets a row: `(no revision)` is a
+/// real answer to "what was attempted", and dropping the row because the
+/// subject is unknown would hide exactly the attempts worth seeing.
+pub fn subject_of(document: Option<&Value>) -> String {
+    document
+        .and_then(|d| d.get("revision"))
+        .and_then(Value::as_str)
+        .unwrap_or("(no revision)")
+        .to_string()
 }
 
 /// The reachability findings for one model, against the stack as it stands.
@@ -267,6 +378,18 @@ fn warnings(findings: &[Finding]) -> Vec<Value> {
         .filter(|f| !f.refuses())
         .map(finding_json)
         .collect()
+}
+
+/// Counts what a caller was told, so the figure moves by four when four
+/// findings were reported. How *much* a console is being warned about is the
+/// question; how often a request carried any warning at all is not.
+fn counted<'a>(s: &AppState, found: &'a [Finding]) -> &'a [Finding] {
+    metrics::add(
+        &s.figures,
+        Id::ReachabilityWarnings,
+        found.iter().filter(|f| !f.refuses()).count() as u64,
+    );
+    found
 }
 
 fn refusals(findings: &[Finding]) -> Vec<Value> {
@@ -333,6 +456,8 @@ pub async fn get_model(
 ///
 /// For an editor checking as someone types, which is why it takes a document
 /// rather than a stored revision: the model being written does not exist yet.
+/// It writes no audit row for the same reason: a keystroke is not an attempt
+/// to change anything, and a row per keystroke would bury the ones that are.
 /// A document that will not even parse is an answer, not a failure, so this
 /// returns `200` with `valid: false` either way and reserves non-2xx for the
 /// request being wrong about something other than the model.
@@ -362,13 +487,14 @@ pub async fn validate_model(
         Ok(f) => f,
         Err(e) => return refused(&e),
     };
+    let found = counted(&s, &found);
     axum::Json(json!({
         "valid": true,
         "revision": model.revision,
         "root": model.root,
         "problems": [],
-        "warnings": warnings(&found),
-        "refusals": refusals(&found),
+        "warnings": warnings(found),
+        "refusals": refusals(found),
     }))
     .into_response()
 }
@@ -388,9 +514,26 @@ pub async fn post_model(
     if !authorised(&headers, &s) {
         return unauthorised();
     }
+    let document = submitted(&body);
+    let audit = actor(&s, document.as_ref());
     let model = match parse(&body) {
         Ok(m) => m,
         Err(problem) => {
+            // Recorded as a refusal like any other -- a body that would not
+            // parse is the commonest thing a console gets wrong, and a trail
+            // that starts only once the document is well-formed cannot show
+            // the half-hour somebody spent posting the wrong shape -- but
+            // answered 400, not 422: this one could not be read at all, and a
+            // console has no field to show the problem under.
+            record_attempt(
+                &s,
+                Action::CreateDraft,
+                &subject_of(document.as_ref()),
+                Outcome::Refused,
+                &problem,
+                Some(&audit),
+            )
+            .await;
             return (
                 StatusCode::BAD_REQUEST,
                 axum::Json(json!({ "error": problem })),
@@ -399,21 +542,23 @@ pub async fn post_model(
         }
     };
 
-    if let Err(e) = schema::store_draft(&s.db, &model, None).await {
-        return refused(&e);
+    if let Err(e) = schema::store_draft(&s.db, &model, Some(&audit)).await {
+        return refused_recording(&s, Action::CreateDraft, &model.revision, Some(&audit), &e).await;
     }
     let found = match findings(&s, &model).await {
         Ok(f) => f,
         Err(e) => return refused(&e),
     };
+    metrics::inc(&s.figures, Id::WritesAccepted);
+    let found = counted(&s, &found);
     (
         StatusCode::CREATED,
         axum::Json(json!({
             "revision": model.revision,
             "root": model.root,
             "state": "draft",
-            "warnings": warnings(&found),
-            "refusals": refusals(&found),
+            "warnings": warnings(found),
+            "refusals": refusals(found),
         })),
     )
         .into_response()
@@ -432,16 +577,37 @@ pub async fn activate_model(
     if !authorised(&headers, &s) {
         return unauthorised();
     }
+    let audit = actor(&s, None);
     let model = match schema::load_model(&s.db, &revision).await {
         Ok(Some(m)) => m,
-        Ok(None) => return refused(&ModelError::NoSuchRevision { revision }),
-        Err(e) => return refused(&e),
+        Ok(None) => {
+            let e = ModelError::NoSuchRevision {
+                revision: revision.clone(),
+            };
+            return refused_recording(&s, Action::Activate, &revision, Some(&audit), &e).await;
+        }
+        Err(e) => {
+            return refused_recording(&s, Action::Activate, &revision, Some(&audit), &e).await
+        }
     };
     let found = match findings(&s, &model).await {
         Ok(f) => f,
-        Err(e) => return refused(&e),
+        Err(e) => {
+            return refused_recording(&s, Action::Activate, &revision, Some(&audit), &e).await
+        }
     };
     if any_refusal(&found) {
+        // The one refusal that is neither a bad document nor a wrong state,
+        // so it has no `ModelError` to carry it.
+        record_attempt(
+            &s,
+            Action::Activate,
+            &revision,
+            Outcome::Refused,
+            "would collide with another line's published topics",
+            Some(&audit),
+        )
+        .await;
         return (
             StatusCode::CONFLICT,
             axum::Json(json!({
@@ -455,11 +621,14 @@ pub async fn activate_model(
             .into_response();
     }
 
-    let done = match schema::activate(&s.db, &revision, None).await {
+    let done = match schema::activate(&s.db, &revision, Some(&audit)).await {
         Ok(d) => d,
-        Err(e) => return refused(&e),
+        Err(e) => {
+            return refused_recording(&s, Action::Activate, &revision, Some(&audit), &e).await
+        }
     };
-    let mut notes = warnings(&found);
+    metrics::inc(&s.figures, Id::WritesAccepted);
+    let mut notes = warnings(counted(&s, &found));
     notes.extend(kpi_restart_warning(&model));
     axum::Json(json!({
         "revision": revision,
@@ -480,8 +649,12 @@ pub async fn delete_model(
     if !authorised(&headers, &s) {
         return unauthorised();
     }
-    match schema::delete_draft(&s.db, &revision).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => refused(&e),
+    let audit = actor(&s, None);
+    match schema::delete_draft(&s.db, &revision, Some(&audit)).await {
+        Ok(()) => {
+            metrics::inc(&s.figures, Id::WritesAccepted);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => refused_recording(&s, Action::DeleteDraft, &revision, Some(&audit), &e).await,
     }
 }

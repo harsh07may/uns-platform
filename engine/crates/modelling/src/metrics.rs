@@ -29,6 +29,13 @@ pub struct Exported {
     pub kind: Kind,
 }
 
+/// Declares a service's figures: one `Id` per figure, and an `EXPORTED` table
+/// in the same order.
+///
+/// Exported because the control API declares its own set and must not declare
+/// it a second way. What is shared is the shape and the rendering, never the
+/// figures: a counter the control API exports is not one the engine has.
+#[macro_export]
 macro_rules! figures {
     ($($id:ident => $name:literal, $kind:ident, $help:literal;)*) => {
         /// One figure's slot. The discriminant indexes [`EXPORTED`] and the
@@ -38,9 +45,13 @@ macro_rules! figures {
         #[allow(clippy::enum_variant_names)]
         pub enum Id { $($id),* }
 
-        /// Everything the engine exports, in one place.
-        pub const EXPORTED: &[Exported] = &[
-            $(Exported { name: $name, help: $help, kind: Kind::$kind }),*
+        /// Everything this service exports, in one place.
+        pub const EXPORTED: &[$crate::metrics::Exported] = &[
+            $($crate::metrics::Exported {
+                name: $name,
+                help: $help,
+                kind: $crate::metrics::Kind::$kind,
+            }),*
         ];
     };
 }
@@ -250,20 +261,86 @@ impl Metrics {
     /// The same figures in Prometheus text format, from one snapshot.
     pub fn prometheus(&self) -> String {
         let s = self.snapshot();
-        let mut out = String::new();
-        for (i, e) in EXPORTED.iter().enumerate() {
-            let kind = match e.kind {
-                Kind::Counter => "counter",
-                Kind::Gauge => "gauge",
-            };
-            out.push_str(&format!(
-                "# HELP {name} {help}\n# TYPE {name} {kind}\n{name} {value}\n",
-                name = e.name,
-                help = e.help,
-                value = s.values[i]
-            ));
+        render(EXPORTED, &s.values)
+    }
+}
+
+/// Prometheus text for one reading of one table.
+///
+/// Separate from [`Metrics`] because the control API exports its own figures
+/// and must not render them its own way: a `_total` served as a gauge makes
+/// `rate()` quietly wrong, and finding that out twice is worse than finding
+/// it out once. `values` is positional against `exported`, which is what the
+/// [`figures!`] macro guarantees.
+pub fn render(exported: &[Exported], values: &[f64]) -> String {
+    assert_eq!(
+        exported.len(),
+        values.len(),
+        "a reading with {} values cannot describe {} figures",
+        values.len(),
+        exported.len()
+    );
+    let mut out = String::new();
+    for (i, e) in exported.iter().enumerate() {
+        let kind = match e.kind {
+            Kind::Counter => "counter",
+            Kind::Gauge => "gauge",
+        };
+        out.push_str(&format!(
+            "# HELP {name} {help}\n# TYPE {name} {kind}\n{name} {value}\n",
+            name = e.name,
+            help = e.help,
+            value = values[i]
+        ));
+    }
+    out
+}
+
+/// A table of atomic figures, for a service whose set is declared by
+/// [`figures!`].
+///
+/// The engine's own [`Metrics`] is richer -- it carries a heartbeat and a
+/// readiness verdict shaped by what an engine can be wrong about -- so this is
+/// the plain part: N counters, read as one snapshot.
+#[derive(Debug)]
+pub struct Counters<const N: usize> {
+    values: [AtomicU64; N],
+}
+
+impl<const N: usize> Default for Counters<N> {
+    fn default() -> Self {
+        Self {
+            values: std::array::from_fn(|_| AtomicU64::new(0)),
         }
-        out
+    }
+}
+
+impl<const N: usize> Counters<N> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add(&self, id: usize, n: u64) {
+        self.values[id].fetch_add(n, Ordering::Relaxed);
+    }
+
+    pub fn inc(&self, id: usize) {
+        self.add(id, 1);
+    }
+
+    pub fn set(&self, id: usize, v: u64) {
+        self.values[id].store(v, Ordering::Relaxed);
+    }
+
+    pub fn get(&self, id: usize) -> u64 {
+        self.values[id].load(Ordering::Relaxed)
+    }
+
+    /// One reading of every figure, in `EXPORTED` order.
+    pub fn read(&self) -> Vec<f64> {
+        (0..N)
+            .map(|i| self.values[i].load(Ordering::Relaxed) as f64)
+            .collect()
     }
 }
 

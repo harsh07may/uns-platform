@@ -937,6 +937,91 @@ of warnings, so any active model another test left behind broke it. It now
 filters the reply to its own model, which is also what makes it correct when
 the rig's own model is loaded.
 
+#### I6.6 — The trail, the figures, and a readiness check that means something — **built**
+
+Three things a write path needs before anyone depends on it, and one of them
+was already there: the bearer token has guarded every write since I6.4. What
+this increment adds is the record of what the token did, the figures that say
+what is happening now, and a `/healthz` that can say no.
+
+**The trail: `control_audit(id, at, actor, action, subject, document, outcome,
+detail)`.** Appended by `modelling::schema::record`, and for the model
+lifecycle *inside the operation's own transaction* -- `store_draft`,
+`activate` and `delete_draft` take an `Audit` rather than a `created_by`
+string, so a stored draft with no row for it, and a row describing a change
+that rolled back, are both impossible by construction. A refusal has rolled
+that transaction back, so the handler records it afterwards; a trail holding
+only the writes that succeeded answers "what is configured" and not "what has
+been attempted", and the second question is why anyone opens it.
+
+`document` is the body exactly as submitted, which is the only reason the trail
+can answer *what did we activate on the 14th* after the revision is retired or
+the draft deleted. A body that is JSON is kept whether or not it is a model --
+that is the attempt -- and one that is not JSON is dropped rather than stored
+as a blob of somebody's mistyped YAML. A document too broken to name a
+revision is recorded under `(no revision)` rather than not at all.
+
+`outcome` separates **refused** (the caller's document or state was wrong) from
+**failed** (we meant to make the change and could not: a query that failed, a
+broker that would not take the publish). Read straight off the HTTP status, so
+the two cannot disagree. Filed under one word, neither of the queries an
+operator runs would work: *what is this token being refused?* and *what are we
+failing to do?*
+
+The gateway write path is the exception to "same transaction", because its
+change is a retained MQTT message and not a row. Its `accepted` row is written
+*after* the broker has taken the publish, so a row saying accepted is never
+stronger than what happened; the opposite gap -- a publish that succeeded and a
+row that did not -- is what `control_audit_write_failures_total` is for.
+
+**The figures.** `control::metrics` declares its own table with the engine's
+`figures!` macro, which this increment exported along with the Prometheus
+rendering, so the two services share the shape and the text format and share
+no figures. Six counters -- writes accepted, refused and failed, unauthorised
+requests, reachability warnings reported, audit rows that could not be written
+-- and three gauges read at scrape time rather than tracked: drafts
+outstanding (a query), gateways behind and gateways silent (the retained
+cache). A gauge every write path has to remember to adjust is a gauge that
+drifts, and "behind" moves without anybody writing: a gateway that reconnects
+and applies an hour-old configuration fixes it by itself. *Behind* and
+*silent* are counted apart, because a fleet of dead gateways must not read as
+a fleet of slow ones.
+
+**`/healthz` can now say no.** Ready requires that Postgres answers `SELECT 1`
+*and* that the broker connection is up, as the event loop last reported it.
+The database is probed rather than assumed: `tokio_postgres` hands back a
+client whose connection task has died exactly as readily as a live one, so
+holding a client says nothing -- which is the historian's failure, in this
+repository's own history. The probe is bounded, and a probe that does not
+answer in time is not a healthy database. The link starts *down*: a service
+that has not connected yet is not ready, and starting optimistic would report
+ready before anything was subscribed. Compose's healthcheck now acts on the
+503, like the historian's.
+
+Both `/healthz` and `/metrics` stay unauthenticated, as everywhere else in this
+stack, which is only defensible while they carry counts and verdicts. A test
+holds them to it: neither body may contain a gateway id, a source id, a root, a
+protocol or the token.
+
+**Thirty-five mutations, all caught.** Three needed new tests, and all three
+were the same kind of hole -- an assertion that could not tell two things
+apart:
+
+1. *Warnings are counted one per request.* Nothing asserted how far the figure
+   moved, so counting a request rather than its findings passed. A write with
+   two unreachable attributes now has to move it by two.
+2. *Every model counts as a draft.* The gauge was asserted as a before-and-
+   after delta, and writing two drafts moves the count of *all* models by two
+   as well. Activating one of them now has to take it out of the gauge.
+3. *A collision refusal records nothing.* The one refusal with no `ModelError`
+   behind it, so the only one whose row the handler has to remember by itself
+   -- and the only refusal no test had looked for a row for.
+
+Four more mutants that first appeared to survive were bad mutants rather than
+gaps: `let _ = record(...)` keeps the trailing `.await`, so the row was still
+written. A mutant that does nothing proves nothing, and a battery that counts
+it as a survivor sends you looking for a hole that is not there.
+
 ### I7 — Onboarding UI, with discovery
 
 The workflow the rest exists to serve: point the platform at a device, see what

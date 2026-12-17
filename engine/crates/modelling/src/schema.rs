@@ -15,6 +15,7 @@ use std::str::FromStr;
 
 use chrono::{DateTime, NaiveTime, Utc};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::Client;
 
@@ -96,6 +97,30 @@ CREATE TABLE IF NOT EXISTS model_kpis (
     UNIQUE (model_revision, path),
     CHECK (kind <> 'oee' OR ideal_cycle_time_s IS NOT NULL)
 );
+
+-- Who asked for which change, and what happened. Append-only by convention
+-- and by code: nothing in this crate updates or deletes a row, because a
+-- trail that can be edited answers nothing. The engine never reads it; it is
+-- written by the control API and read by a person.
+--
+-- `document` is the model or configuration exactly as submitted, so the trail
+-- answers `what did we activate on the 14th` after the revision is retired or
+-- the draft deleted -- the only way to answer it then.
+--
+-- `outcome` is checked because queries filter on it and it is a closed set;
+-- `action` is not, because every increment that adds an endpoint adds one.
+CREATE TABLE IF NOT EXISTS control_audit (
+    id       BIGSERIAL PRIMARY KEY,
+    at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor    TEXT NOT NULL,
+    action   TEXT NOT NULL,
+    subject  TEXT NOT NULL,
+    document JSONB,
+    outcome  TEXT NOT NULL CHECK (outcome IN ('accepted', 'refused', 'failed')),
+    detail   TEXT
+);
+CREATE INDEX IF NOT EXISTS control_audit_at ON control_audit (at DESC);
+CREATE INDEX IF NOT EXISTS control_audit_subject ON control_audit (subject, at DESC);
 ";
 
 /// How many times a lost `CREATE TABLE IF NOT EXISTS` race is retried.
@@ -732,6 +757,116 @@ async fn state_of(client: &Client, revision: &str) -> Result<Option<String>, Mod
 
 /// Stores a model as a draft: readable, not run until it is activated.
 ///
+/// What a lifecycle operation records about the person who asked for it.
+///
+/// Passed *into* the operation rather than written beside it, so the audit row
+/// lands in the same transaction as the change. The two failures that
+/// separates are both lies: a change that committed with no row to show for
+/// it, and a row describing a change that rolled back.
+#[derive(Debug, Clone, Copy)]
+pub struct Audit<'a> {
+    /// Whoever the caller can name. Today the control API's token label; a
+    /// user id fits the column unchanged once a UI has sessions.
+    pub actor: &'a str,
+    /// The document as submitted, where there was one.
+    pub document: Option<&'a Value>,
+}
+
+impl<'a> Audit<'a> {
+    pub fn by(actor: &'a str) -> Self {
+        Self {
+            actor,
+            document: None,
+        }
+    }
+
+    pub fn submitting(actor: &'a str, document: &'a Value) -> Self {
+        Self {
+            actor,
+            document: Some(document),
+        }
+    }
+}
+
+/// What was asked for. `as_str` is the stored value, and the strings are a
+/// wire contract: a query for everything that activated a revision reads
+/// them, so renaming one rewrites history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    CreateDraft,
+    Activate,
+    DeleteDraft,
+    PublishConfig,
+}
+
+impl Action {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Action::CreateDraft => "create_draft",
+            Action::Activate => "activate",
+            Action::DeleteDraft => "delete_draft",
+            Action::PublishConfig => "publish_config",
+        }
+    }
+}
+
+/// How it ended. The `CHECK` on the column holds the same three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The change was made.
+    Accepted,
+    /// The service refused it: invalid, in the wrong state, in conflict.
+    Refused,
+    /// The service meant to make it and could not -- a broker that would not
+    /// take the publish, a query that failed. Separate from `refused` because
+    /// one is the caller's problem and the other is ours.
+    Failed,
+}
+
+impl Outcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Outcome::Accepted => "accepted",
+            Outcome::Refused => "refused",
+            Outcome::Failed => "failed",
+        }
+    }
+}
+
+/// Appends one row to the trail.
+///
+/// Public because a refusal has no transaction to join: a trail holding only
+/// the writes that succeeded answers "what changed" but not "what was
+/// attempted", and the attempts are what an operator reads it for. Called on
+/// the same client inside an open transaction, it joins that transaction,
+/// which is how the lifecycle operations below use it.
+pub async fn record(
+    client: &Client,
+    action: Action,
+    subject: &str,
+    outcome: Outcome,
+    detail: Option<&str>,
+    audit: Option<&Audit<'_>>,
+) -> Result<(), ModelError> {
+    let actor = audit.map_or("unattributed", |a| a.actor);
+    let document = audit.and_then(|a| a.document);
+    client
+        .execute(
+            "INSERT INTO control_audit (actor, action, subject, document, outcome, detail)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+            &[
+                &actor,
+                &action.as_str(),
+                &subject,
+                &document,
+                &outcome.as_str(),
+                &detail,
+            ],
+        )
+        .await?;
+    Ok(())
+}
+
 /// Validation runs here rather than only in the caller, so that "the API
 /// accepted it" and "the engine will run it" cannot come apart — the same
 /// reason the control API calls `validate` and never reimplements it.
@@ -739,10 +874,16 @@ async fn state_of(client: &Client, revision: &str) -> Result<Option<String>, Mod
 /// A revision that already exists is refused in every state, including a
 /// retired one. Rewriting a revision would change the meaning of every sample
 /// already stored against it.
+///
+/// The audit row is written inside the same transaction, so a stored draft
+/// without a row for it cannot happen. A *refused* draft rolls back and
+/// records nothing here: the caller knows what it refused and records that
+/// itself, because this function is also called by the seeder, which is not a
+/// person doing something.
 pub async fn store_draft(
     client: &Client,
     model: &Model,
-    created_by: Option<&str>,
+    audit: Option<&Audit<'_>>,
 ) -> Result<(), ModelError> {
     validate(model).map_err(|problems| ModelError::Invalid {
         revision: model.revision.clone(),
@@ -755,7 +896,16 @@ pub async fn store_draft(
                 state,
             });
         }
-        write(client, model, "draft", created_by).await
+        write(client, model, "draft", audit.map(|a| a.actor)).await?;
+        record(
+            client,
+            Action::CreateDraft,
+            &model.revision,
+            Outcome::Accepted,
+            None,
+            audit,
+        )
+        .await
     })
     .await
 }
@@ -783,8 +933,9 @@ pub struct Activated {
 pub async fn activate(
     client: &Client,
     revision: &str,
-    by: Option<&str>,
+    audit: Option<&Audit<'_>>,
 ) -> Result<Activated, ModelError> {
+    let by = audit.map(|a| a.actor);
     transact(client, || async {
         let Some(row) = client
             .query_opt(
@@ -800,6 +951,18 @@ pub async fn activate(
         let root: String = row.get("root");
         let state: String = row.get("state");
         if state == "active" {
+            // Recorded even though nothing changed: a retried activation is
+            // still somebody asking for one, and a trail that silently drops
+            // the retry cannot explain the gap.
+            record(
+                client,
+                Action::Activate,
+                revision,
+                Outcome::Accepted,
+                Some("already active; nothing changed"),
+                audit,
+            )
+            .await?;
             return Ok(Activated {
                 root,
                 retired: None,
@@ -826,11 +989,25 @@ pub async fn activate(
             )
             .await;
         match activated {
-            Ok(_) => Ok(Activated {
-                root,
-                retired,
-                already_active: false,
-            }),
+            Ok(_) => {
+                record(
+                    client,
+                    Action::Activate,
+                    revision,
+                    Outcome::Accepted,
+                    Some(&match &retired {
+                        Some(r) => format!("retired {r}"),
+                        None => "no revision was running".to_string(),
+                    }),
+                    audit,
+                )
+                .await?;
+                Ok(Activated {
+                    root,
+                    retired,
+                    already_active: false,
+                })
+            }
             Err(e) if e.code() == Some(&SqlState::UNIQUE_VIOLATION) => {
                 Err(ModelError::LostTheActiveSlot { root })
             }
@@ -846,7 +1023,11 @@ pub async fn activate(
 /// carries its revision string, and deleting the row would leave those rows
 /// naming a model nothing can describe. Withdrawing a running model is
 /// activating another revision of the line, not deleting this one.
-pub async fn delete_draft(client: &Client, revision: &str) -> Result<(), ModelError> {
+pub async fn delete_draft(
+    client: &Client,
+    revision: &str,
+    audit: Option<&Audit<'_>>,
+) -> Result<(), ModelError> {
     transact(client, || async {
         match state_of(client, revision).await? {
             None => Err(ModelError::NoSuchRevision {
@@ -859,11 +1040,22 @@ pub async fn delete_draft(client: &Client, revision: &str) -> Result<(), ModelEr
                 action: "deleted",
             }),
             Some(_) => {
-                // The four child tables cascade on the foreign key.
+                // The four child tables cascade on the foreign key. The audit
+                // row does not: it is not keyed on the revision, so what was
+                // deleted stays answerable after the row is gone, which is the
+                // only reason `document` is stored.
                 client
                     .execute("DELETE FROM models WHERE revision = $1", &[&revision])
                     .await?;
-                Ok(())
+                record(
+                    client,
+                    Action::DeleteDraft,
+                    revision,
+                    Outcome::Accepted,
+                    None,
+                    audit,
+                )
+                .await
             }
         }
     })
