@@ -79,7 +79,8 @@ pub enum ModelError {
     /// revision that produced it, and rewriting one makes all of them
     /// unattributable.
     #[error(
-        "revision {revision} is already stored as a {state};          a revision's meaning must not change, so write a new revision instead"
+        "revision {revision} is already stored as a {state}; a revision's meaning \
+         must not change, so write a new revision instead"
     )]
     RevisionExists { revision: String, state: String },
     #[error("revision {revision} is not stored")]

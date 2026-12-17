@@ -702,6 +702,77 @@ forbids every root" — no list configured means the question cannot be answered
 not that every root is forbidden, because warning on everything trains people
 to ignore warnings.
 
+#### I6.4 — The model write path — **built**
+
+Two halves. `modelling::schema` gained the lifecycle operations — `lines`,
+`load_model` (any state, in a `REPEATABLE READ, READ ONLY` snapshot),
+`store_draft`, `activate`, `delete_draft` — and `control::write` is the HTTP
+over them:
+
+```
+GET    /v1/lines                      every line, its revisions, which is active
+GET    /v1/models/{revision}          the stored document, in the shape
+                                      model.schema.json describes
+POST   /v1/models                     201 {revision, state, warnings, refusals}
+POST   /v1/models:validate            200 {valid, problems, warnings, refusals}
+POST   /v1/models/{revision}/activate 200 {root, retired, already_active, warnings}
+DELETE /v1/models/{revision}          204, drafts only
+```
+
+`write.rs` keeps every HTTP decision — the status a refusal is, what its body
+says, how a finding is shaped on the wire — in pure functions, and calls
+`modelling` for everything else. `tests/write_shapes.rs` tests those functions
+with no database and no socket; `tests/write_http.rs` drives the real router
+against a real Postgres, and reads the `models` table directly rather than
+trusting the reply, because a handler that answered `201` while writing
+nothing would pass any test that only read responses.
+
+**Four calls this design left open, settled here:**
+
+1. **A topic collision warns on a draft write and refuses at activation.**
+   §6.4 said reachability warns and only a collision refuses, without saying
+   at which call. A draft publishes nothing, and may exist precisely to fix
+   the collision, so refusing it would block the repair. The refusals come
+   back in the `201` regardless, so a console can show the activation that
+   will be refused before anyone reaches for it.
+2. **`:validate` answers `200` even for a document that will not parse**,
+   with `valid: false` and the parse message as its one problem. An editor
+   checking as someone types asked a question; "this is not a model yet" is
+   the answer, not a failed request. Non-2xx there means the request was wrong
+   about something other than the document. The same call reports the problems
+   a POST would refuse with, and a test holds the two to the same list, so
+   `:validate` is a preview of the write rather than a second opinion.
+3. **An invalid model is `422`, not `400`.** The body parsed and what is wrong
+   with it is semantic, which is the distinction that lets a console put each
+   problem under the field it belongs to; a `400` means nothing could be read
+   and there is nothing to show. Each problem is its own array element,
+   because the error's own `Display` joins them with newlines and a problem
+   may contain one.
+4. **Activating a model that carries KPIs returns a `kpi_window_restarts`
+   warning.** `engine_checkpoints` is keyed on the revision string, so a newly
+   activated revision finds no checkpoint and its current window starts from
+   empty. Per §6.6 the API states this rather than solving it — §8.1 holds the
+   fix for when KPIs matter. The warning is on the activation, not the draft,
+   because the draft is not where the discontinuity happens.
+
+Database and encoding failures never reach the caller's body: those messages
+name tables, columns and filesystem paths. The log takes the detail and the
+caller is told only that something failed, which a test asserts by searching
+the response for the strings the message contained.
+
+**`--writable-root`** feeds the reachability check, because this service
+cannot read the broker's ACL file. `deploy/docker-compose.yml` sets it to
+`demo`, matching the engine's own ACL line. An empty list disables the check.
+
+Twenty-nine mutations, all caught. They include every status mapping, a
+collision that refuses the draft as well as the activation, an activation that
+reports success without activating, a delete that always answers `204`, a
+router with the token check removed, a `:validate` that calls every parseable
+document valid, and warnings and refusals swapped. A run that reported the
+reachability check against an empty active-model list — so no collision could
+ever be found — is caught by the collision test, which is the one that matters
+most, because that mutant looks like working code.
+
 ### I7 — Onboarding UI, with discovery
 
 The workflow the rest exists to serve: point the platform at a device, see what

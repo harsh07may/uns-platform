@@ -23,3 +23,7 @@ tokio-postgres = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
+[dev-dependencies]
+# The handler tests call the router directly rather than binding a port: a
+# bound port makes a test that can fail for reasons that are not the code's.
+tower = { workspace = true }

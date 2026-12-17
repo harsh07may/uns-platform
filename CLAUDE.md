@@ -67,10 +67,11 @@ with zero KPIs.
   arriving and one tag's stored history, over the read API in
   `engine/crates/control/`, but nothing on it writes. Onboarding a device is
   still a JSON file. Items E, F.
-- **The control API is half-built.** The model lifecycle exists in
-  `modelling::schema` and the HTTP endpoints over it are written but untested
-  (I6.4b — see the handoff). Gateway configuration is still a JSON file seeded
-  at boot plus a hand-published retained MQTT message.
+- **The control API writes models, not gateways.** The model lifecycle —
+  draft, validate, activate, retire, delete — is served over HTTP by
+  `engine/crates/control/`, so a line's model no longer has to be a JSON file.
+  Gateway configuration still is one, seeded at boot, plus a hand-published
+  retained MQTT message: that is I6.5.
 - **Three protocols.** OPC UA, Modbus TCP and ingest from a foreign MQTT
   broker, all behind one driver seam (`gateway/internal/driver`), with the
   registry pinned against the schema's protocol enum so a fourth cannot be
