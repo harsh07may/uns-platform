@@ -57,6 +57,15 @@ pub mod error {
 #[doc = "      \"description\": \"Revision of the configuration the service is running.\","]
 #[doc = "      \"type\": \"integer\""]
 #[doc = "    },"]
+#[doc = "    \"revisions\": {"]
+#[doc = "      \"description\": \"Model revisions this service has loaded and is running, in load order. The modelling engine adopts models when it starts and nothing restarts it from outside, so a revision marked active in the database may not be the one running; this is the only thing that says which is. Absent means the service does not answer the question -- a gateway never does, and neither does a last will, because a dead service runs nothing and a retained list would go on claiming it does. An empty array is an answer: loaded nothing.\","]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"type\": \"string\","]
+#[doc = "        \"minLength\": 1"]
+#[doc = "      },"]
+#[doc = "      \"uniqueItems\": true"]
+#[doc = "    },"]
 #[doc = "    \"sources\": {"]
 #[doc = "      \"description\": \"Per-source connection state, keyed by source id. A map, so additionalProperties carries the value schema.\","]
 #[doc = "      \"type\": \"object\","]
@@ -95,6 +104,9 @@ pub struct Health {
     #[doc = "Revision of the configuration the service is running."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub config_revision: ::std::option::Option<i64>,
+    #[doc = "Model revisions this service has loaded and is running, in load order. The modelling engine adopts models when it starts and nothing restarts it from outside, so a revision marked active in the database may not be the one running; this is the only thing that says which is. Absent means the service does not answer the question -- a gateway never does, and neither does a last will, because a dead service runs nothing and a retained list would go on claiming it does. An empty array is an answer: loaded nothing."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub revisions: ::std::option::Option<Vec<HealthRevisionsItem>>,
     #[doc = "Per-source connection state, keyed by source id. A map, so additionalProperties carries the value schema."]
     #[serde(
         default,
@@ -111,6 +123,79 @@ pub struct Health {
 impl ::std::convert::From<&Health> for Health {
     fn from(value: &Health) -> Self {
         value.clone()
+    }
+}
+#[doc = "`HealthRevisionsItem`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"minLength\": 1"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HealthRevisionsItem(::std::string::String);
+impl ::std::ops::Deref for HealthRevisionsItem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<HealthRevisionsItem> for ::std::string::String {
+    fn from(value: HealthRevisionsItem) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&HealthRevisionsItem> for HealthRevisionsItem {
+    fn from(value: &HealthRevisionsItem) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for HealthRevisionsItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for HealthRevisionsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for HealthRevisionsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HealthRevisionsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HealthRevisionsItem {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
     }
 }
 #[doc = "online: the service is running. offline: published by the service on shutdown, or by the broker as the last will."]

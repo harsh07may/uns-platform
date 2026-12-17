@@ -656,7 +656,11 @@ pub struct Line {
 }
 
 impl Line {
-    /// The revision the engine runs, if this line has one.
+    /// The revision this line is configured to run, if it has one.
+    ///
+    /// Configured, not running: the engine adopts models when it starts, so
+    /// what it has actually loaded is a separate fact, published on its health
+    /// and read by `control::engine::Loaded`.
     pub fn active(&self) -> Option<&Revision> {
         self.revisions.iter().find(|r| r.state == "active")
     }

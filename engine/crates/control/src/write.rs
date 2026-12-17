@@ -25,6 +25,7 @@ use modelling::reach::{self, Finding};
 use modelling::schema::{self, Action, Audit, Outcome};
 
 use crate::auth::bearer_ok;
+use crate::engine::Loaded;
 use crate::http::AppState;
 use crate::metrics::{self, Id};
 
@@ -400,6 +401,17 @@ fn refusals(findings: &[Finding]) -> Vec<Value> {
         .collect()
 }
 
+/// Every line, with what it is configured to run and what is actually running.
+///
+/// The two are separate facts and this is the only place they meet. `active`
+/// comes from the database, which is a decision somebody made; `running` comes
+/// from the engine's retained health, which is what that decision came to. The
+/// engine adopts models at start and this API cannot restart it, so a revision
+/// can be active and not running for as long as the process lives -- and
+/// before this reply carried both, nothing in the product said so.
+///
+/// `running` and `in_step` are `null`, not empty, when the engine has not
+/// said; `engine.why` carries the reason. See `crate::engine`.
 pub async fn lines(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     if !authorised(&headers, &s) {
         return unauthorised();
@@ -408,12 +420,15 @@ pub async fn lines(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Respon
         Ok(v) => v,
         Err(e) => return refused(&e),
     };
+    let loaded = Loaded::of(&*s.cache.read().await);
     let body: Vec<Value> = lines
         .iter()
         .map(|l| {
             json!({
                 "root": l.root,
                 "active": l.active().map(|r| r.revision.clone()),
+                "running": loaded.running(l),
+                "in_step": loaded.in_step(l),
                 "revisions": l.revisions.iter().map(|r| json!({
                     "revision": r.revision,
                     "state": r.state,
@@ -426,7 +441,14 @@ pub async fn lines(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Respon
         .collect();
     (
         [(header::CACHE_CONTROL, "no-store")],
-        axum::Json(json!({ "lines": body })),
+        axum::Json(json!({
+            "engine": {
+                "revisions": loaded.revisions(),
+                "why": loaded.why(),
+                "unaccounted": loaded.unaccounted(&lines),
+            },
+            "lines": body,
+        })),
     )
         .into_response()
 }

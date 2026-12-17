@@ -6,10 +6,16 @@
 
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use rumqttc::v5::mqttbytes::v5::{ConnectProperties, LastWill, Packet};
 use rumqttc::v5::mqttbytes::QoS;
 use rumqttc::v5::{Event, MqttOptions};
 use rumqttc::Transport;
+use serde_json::json;
+
+/// Build version, as reported in health. The binary and this module are one
+/// package, so this is the string the binary reports for itself.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The service name, used as the MQTT client id and in its meta topics. The
 /// broker's ACL is applied to the certificate's common name, which must be
@@ -86,6 +92,32 @@ pub fn health_topic() -> String {
 
 pub fn metrics_topic() -> String {
     format!("_meta/{SERVICE}/metrics")
+}
+
+/// One health message.
+///
+/// `revisions` is what the engine has actually loaded, and it is the only
+/// thing that answers "is the revision the database calls active the one
+/// running". The engine adopts models when it starts and the control API
+/// cannot restart it, so without this a console can show a revision as active
+/// for as long as the process lives while the previous one does the work.
+///
+/// `None` means the message does not answer the question, and the one message
+/// that must not answer it is the last will: the broker publishes it retained,
+/// over this same topic, for a process that is gone. A list there would be
+/// read as "still running these" by anything that looks at the retained
+/// message rather than at `status` -- so an offline message carries no list at
+/// all, and `[]` keeps its own meaning of "running, with nothing loaded".
+pub fn health_payload(status: &str, revisions: Option<&[String]>, now: DateTime<Utc>) -> Vec<u8> {
+    let mut body = json!({
+        "status": status,
+        "ts": now.to_rfc3339(),
+        "version": VERSION,
+    });
+    if let Some(revisions) = revisions {
+        body["revisions"] = json!(revisions);
+    }
+    body.to_string().into_bytes()
 }
 
 /// What an incoming topic is, by namespace.

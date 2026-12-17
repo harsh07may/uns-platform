@@ -50,6 +50,9 @@ struct Rig {
     /// The same figures the handlers count on, so a test can read what a
     /// request moved rather than trusting that it moved anything.
     figures: Arc<Figures>,
+    /// The retained cache the handlers read. A test puts the engine's health
+    /// in here to say what is actually running.
+    cache: Arc<RwLock<Cache>>,
 }
 
 impl Rig {
@@ -148,6 +151,23 @@ impl Rig {
             .collect()
     }
 
+    /// What the engine's retained health says, as if it had just published.
+    /// `None` withdraws it, which is what the cache holds before the engine
+    /// has ever answered.
+    async fn engine_says(&self, health: Option<Value>) {
+        let mut cache = self.cache.write().await;
+        match health {
+            Some(doc) => {
+                cache
+                    .health
+                    .insert(control::engine::SERVICE.to_string(), doc);
+            }
+            None => {
+                cache.health.remove(control::engine::SERVICE);
+            }
+        }
+    }
+
     /// The state the database holds for a revision, or `None` if it holds no
     /// such row. Read straight from the table: a handler that answered "draft"
     /// while writing nothing would pass every test that only read replies.
@@ -208,15 +228,15 @@ async fn rig(scope: &str, writable: &[&str], configs: &[(&str, Value)]) -> Rig {
         .iter()
         .map(|(k, v)| ((*k).to_string(), v.clone()))
         .collect();
-    let cache = Cache {
+    let cache = Arc::new(RwLock::new(Cache {
         desired,
         ..Cache::default()
-    };
+    }));
     let db = Arc::new(db);
     let figures = Arc::new(Figures::new());
     let state = Arc::new(AppState {
         db: Arc::clone(&db),
-        cache: Arc::new(RwLock::new(cache)),
+        cache: Arc::clone(&cache),
         token: TOKEN.to_string(),
         site: "plant-1".to_string(),
         horizon: Duration::seconds(30),
@@ -233,6 +253,7 @@ async fn rig(scope: &str, writable: &[&str], configs: &[(&str, Value)]) -> Rig {
         app: router(state),
         db,
         figures,
+        cache,
     }
 }
 
@@ -592,6 +613,143 @@ async fn activation_retires_the_running_revision_and_names_it() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["already_active"], true);
     assert_eq!(rig.stored_state(second).await.as_deref(), Some("active"));
+}
+
+/// Activation is a decision; running it is a separate fact. The engine adopts
+/// models at start and this API cannot restart it, so a revision can be active
+/// and not running for as long as the engine's process lives -- and before
+/// `/v1/lines` carried both, nothing in the product said so.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn a_line_reports_what_is_configured_and_what_the_engine_is_running() {
+    let rig = rig("running", &["demo"], &[gw1_collecting()]).await;
+    let root = "demo/wh/running/line1";
+    let first = "running-1";
+    let second = "running-2";
+
+    for revision in [first, second] {
+        let (status, body) = rig.post("/v1/models", &model_doc(revision, root)).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    assert_eq!(rig.activate(first).await.0, StatusCode::OK);
+
+    // Nothing has been heard from the engine. The reply must not fill that in
+    // with an empty list: "we have not heard" and "it is running nothing" send
+    // an operator to two different places.
+    rig.engine_says(None).await;
+    let line = line_in(&rig, root).await;
+    assert_eq!(line.0["active"], first);
+    assert!(
+        line.0["running"].is_null() && line.0["in_step"].is_null(),
+        "a silent engine must not be reported as running anything: {}",
+        line.0
+    );
+    assert_eq!(line.1["why"], control::engine::SILENT);
+    assert!(line.1["revisions"].is_null());
+
+    // Now it answers, and it is running what was activated.
+    rig.engine_says(Some(engine_health("online", Some(&[first]))))
+        .await;
+    let line = line_in(&rig, root).await;
+    assert_eq!(line.0["running"], json!([first]));
+    assert_eq!(line.0["in_step"], true);
+    assert_eq!(line.1["revisions"], json!([first]));
+    assert_eq!(line.1["why"], Value::Null);
+
+    // The second revision is activated. The database moves; the engine does
+    // not, because nothing restarted it. This is the gap the increment exists
+    // to make visible.
+    assert_eq!(rig.activate(second).await.0, StatusCode::OK);
+    let line = line_in(&rig, root).await;
+    assert_eq!(line.0["active"], second);
+    assert_eq!(
+        line.0["running"],
+        json!([first]),
+        "the engine is still running the retired revision: {}",
+        line.0
+    );
+    assert_eq!(
+        line.0["in_step"], false,
+        "a line configured one way and running another is not in step: {}",
+        line.0
+    );
+
+    // A dead engine's last will is retained on the same topic as its report.
+    // Reading the list without reading `status` is how its models would go on
+    // looking like they were running.
+    let mut will = engine_health("offline", None);
+    will["revisions"] = json!([first]);
+    rig.engine_says(Some(will)).await;
+    let line = line_in(&rig, root).await;
+    assert!(
+        line.0["running"].is_null(),
+        "an offline engine runs nothing, whatever its retained message lists: {}",
+        line.0
+    );
+    assert_eq!(line.1["why"], control::engine::OFFLINE);
+}
+
+/// A revision the engine runs that no stored line claims keeps publishing to
+/// the UNS tree and shows up on no line, so it is reported apart.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn a_revision_the_database_has_never_heard_of_is_reported_apart() {
+    let rig = rig("orphan", &["demo"], &[gw1_collecting()]).await;
+    let root = "demo/wh/orphan/line1";
+    let revision = "orphan-1";
+
+    assert_eq!(
+        rig.post("/v1/models", &model_doc(revision, root)).await.0,
+        StatusCode::CREATED
+    );
+    assert_eq!(rig.activate(revision).await.0, StatusCode::OK);
+    rig.engine_says(Some(engine_health(
+        "online",
+        Some(&[revision, "orphan-deleted"]),
+    )))
+    .await;
+
+    let (line, engine) = line_in(&rig, root).await;
+    assert_eq!(line["in_step"], true, "this line itself agrees: {line}");
+    let unaccounted = engine["unaccounted"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the engine block carries no unaccounted list: {engine}"));
+    assert!(
+        unaccounted.contains(&json!("orphan-deleted")),
+        "a revision no line claims must be named: {engine}"
+    );
+    assert!(
+        !unaccounted.contains(&json!(revision)),
+        "a revision a line does claim must not be: {engine}"
+    );
+}
+
+/// One line out of `GET /v1/lines`, with the reply's engine block beside it.
+async fn line_in(rig: &Rig, root: &str) -> (Value, Value) {
+    let (status, body) = rig.get("/v1/lines").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let line = body["lines"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no lines in {body}"))
+        .iter()
+        .find(|l| l["root"] == root)
+        .unwrap_or_else(|| panic!("the line {root} is missing from {body}"))
+        .clone();
+    (line, body["engine"].clone())
+}
+
+/// A health message as the modelling engine publishes it. `None` for the
+/// revisions is the last will, which carries no list at all.
+fn engine_health(status: &str, revisions: Option<&[&str]>) -> Value {
+    let mut doc = json!({
+        "status": status,
+        "ts": "2026-12-17T10:00:00Z",
+        "version": "0.1.0",
+    });
+    if let Some(revisions) = revisions {
+        doc["revisions"] = json!(revisions);
+    }
+    doc
 }
 
 /// A topic collision warns when a draft is written and refuses when it is

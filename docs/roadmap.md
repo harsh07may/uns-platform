@@ -34,9 +34,12 @@ sentence that describes connectivity. See increments I1, I4 and I5 of
 without running a query.
 
 **Built since:** the control API — the model lifecycle and the gateway
-configuration write path, both validated before anything is published
-(increments I6.1–I6.5). Configuration is no longer a JSON file and a
-hand-published retained message.
+configuration write path, both validated before anything is published, with
+every write behind a bearer token, recorded in `control_audit`, counted on
+`/metrics`, and refused by a `/healthz` that can say no. The engine publishes
+the revisions it has actually loaded, so `GET /v1/lines` reports what a line is
+configured to run against what is running (increments I6.1–I6.7). Configuration
+is no longer a JSON file and a hand-published retained message.
 
 **Still not built:** anything that writes from the UI, and device discovery.
 Every write is reachable only with `curl`.
@@ -44,8 +47,7 @@ Every write is reachable only with `curl`.
 That asymmetry is the whole of the project's risk, and it has narrowed rather
 than closed: the data plane is the part most projects of this kind get wrong
 and ours is proven; the part a buyer actually judges — a person onboarding a
-device by clicking — is still ahead (I7), with I6's operational half (audit,
-metrics, readiness) before it.
+device by clicking — is still ahead, and is now the next thing (I7).
 
 ## What changed from the old order
 

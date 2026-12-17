@@ -19,6 +19,7 @@ use tokio::sync::RwLock;
 use tokio_postgres::Client;
 
 use crate::cache::Cache;
+use crate::engine::{self, Loaded};
 use crate::gateways;
 use crate::health::{probed, Link, Readiness, DATABASE_PROBE};
 use crate::metrics::{self, Figures, Id};
@@ -127,12 +128,30 @@ async fn metrics_scrape(State(s): State<Arc<AppState>>) -> Response {
         // that are the reason to look.
         Err(e) => tracing::warn!(error = %e, "counting drafts for /metrics failed"),
     }
-    let (behind, silent) = {
+    let (behind, silent, loaded) = {
         let cache = s.cache.read().await;
-        gateways::lagging(&cache)
+        let (behind, silent) = gateways::lagging(&cache);
+        (behind, silent, Loaded::of(&cache))
     };
     metrics::set(&s.figures, Id::GatewaysBehind, behind);
     metrics::set(&s.figures, Id::GatewaysSilent, silent);
+    // Reported first, and unconditionally: a scrape that could not reach the
+    // database must still say whether the engine is answering, because "the
+    // engine went quiet" and "this service lost Postgres" are two incidents
+    // and only one of them is about the engine.
+    metrics::set(
+        &s.figures,
+        Id::EngineReporting,
+        u64::from(loaded.revisions().is_some()),
+    );
+    match modelling::schema::lines(&s.db).await {
+        Ok(lines) => metrics::set(
+            &s.figures,
+            Id::LinesOutOfStep,
+            engine::out_of_step(&lines, &loaded),
+        ),
+        Err(e) => tracing::warn!(error = %e, "reading the lines for /metrics failed"),
+    }
 
     (
         [

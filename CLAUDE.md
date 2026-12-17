@@ -73,8 +73,10 @@ with zero KPIs.
   nor a gateway's configuration has to be a JSON file any more. Every write is
   behind a bearer token, recorded in `control_audit` with the document as
   submitted, counted on `/metrics`, and refused by a `/healthz` that answers
-  503 when Postgres or the broker is not answering. What is left of I6 is I6.7:
-  the engine reporting which revisions it has actually loaded.
+  503 when Postgres or the broker is not answering. The engine publishes the
+  revisions it has actually loaded, so `GET /v1/lines` reports configured
+  against running rather than configured alone. I6 is complete; what is left is
+  the UI (I7).
 - **Three protocols.** OPC UA, Modbus TCP and ingest from a foreign MQTT
   broker, all behind one driver seam (`gateway/internal/driver`), with the
   registry pinned against the schema's protocol enum so a fourth cannot be

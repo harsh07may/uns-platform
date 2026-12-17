@@ -1022,6 +1022,73 @@ gaps: `let _ = record(...)` keeps the trailing `.await`, so the row was still
 written. A mutant that does nothing proves nothing, and a battery that counts
 it as a survivor sends you looking for a hole that is not there.
 
+#### I6.7 — The engine says which revisions it is actually running — **built**
+
+The last piece of I6, and the one that keeps the model half honest. Activating
+a revision writes a row; it does not start anything. The engine adopts models
+once, in `service::boot`, and this API cannot restart it -- so from I6.4 until
+now `GET /v1/lines` could call a revision active for as long as the engine's
+process lived while the previous one did all the work, with nothing in the
+product able to contradict it. The gateway half never had this problem: it has
+`config/<gw>/desired` against `config/<gw>/reported`, and *behind* is a number
+anyone can see. The asymmetry was indefensible, which is why this is in I6 and
+not in *Later*.
+
+**The engine publishes what it loaded.** `health.schema.json` gains
+`revisions`, a unique array of non-empty strings, and
+`broker::health_payload` fills it from `Router::revisions()` on every
+`_meta/modelling/health` report. Two properties of that field are the whole
+design and both are tested:
+
+- **Absent is not empty.** An engine that loaded nothing publishes `[]`, which
+  is an answer. A message with no list at all is a service that does not answer
+  the question -- a gateway, or an engine older than this field -- and the two
+  must not collapse, because "running nothing" sends an operator to the engine
+  and "we have not heard" sends them to the broker.
+- **The last will carries no list.** The will and the live report share one
+  retained topic, so a list in the will would outlive the process and go on
+  naming models that nothing is running. `health_payload` takes
+  `Option<&[String]>` and the will passes `None`; `control::engine::Loaded::of`
+  reads `status` first and believes a list only while it says `online`. Either
+  rule alone would leave the hole open, so both exist and a test pins each.
+
+**`GET /v1/lines` reports configured and running side by side.** Each line
+gains `running` (the revisions of *this* line the engine reports -- a list,
+because the engine's list is flat and this API is the only thing that knows
+which root a revision belongs to) and `in_step`. Both are `null`, never empty,
+when the engine has not said, and the reply's new `engine` block carries `why`:
+`control::engine` distinguishes silent, offline, no list and an unreadable
+list, and serves the reason rather than a guess. A line with no active revision
+and nothing running is *in step*: that is a retired line both sides agree on.
+
+`engine.unaccounted` names revisions the engine runs that no stored line claims
+at all -- a model deleted from the database while the engine still publishes it
+to the tree, which is the one direction a per-line answer cannot show. A
+revision a line holds as a draft or as retired is **accounted for**: the engine
+running a retired revision is the ordinary out-of-step case, which `running`
+and `in_step` already describe, and naming it twice would send somebody looking
+for a model that is right there.
+
+**Two gauges, read at scrape time.** `control_lines_out_of_step` counts lines
+configured one way and running another; `control_engine_reporting` is 1 while
+the engine's health carries a readable list. Lines whose running set is unknown
+are *not* counted as disagreements -- nothing is known to disagree -- which is
+exactly why the second gauge exists: alerting on the first alone would be
+silent for an engine that had stopped answering.
+
+**Thirty-four mutations, all caught.** One needed a new test: *only active
+revisions count as stored*, in `unaccounted`. Treating a line's retired and
+draft revisions as unknown would report the ordinary behind-the-database case
+twice, and no test distinguished "no line has this revision" from "no line has
+it active" until one loaded a retired revision and demanded it not be listed.
+
+What stays unreachable in-process, as in I6.5b: the publish itself. There is no
+broker in the container, so the retained flag and QoS on the health message are
+covered by the compose drill (`make stack-up`, then
+`mosquitto_sub -t '_meta/modelling/health' -F '%r %p'` must show `1` and a
+`revisions` list, and killing the engine must leave an `offline` message with
+no list), not by a unit test.
+
 ### I7 — Onboarding UI, with discovery
 
 The workflow the rest exists to serve: point the platform at a device, see what

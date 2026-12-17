@@ -115,8 +115,13 @@ async fn main() -> Result<()> {
     .await
     .context("boot")?;
 
+    // What the engine will say it is running, read before the router moves to
+    // the processing task.
+    let loaded: Vec<String> = router.revisions().into_iter().map(str::to_owned).collect();
+    tracing::info!(revisions = ?loaded, "loaded");
+
     let (client, eventloop) = connect_broker(&args)?;
-    tokio::spawn(report(client.clone(), metrics.clone()));
+    tokio::spawn(report(client.clone(), metrics.clone(), loaded));
 
     let (to_processor, incoming) = mpsc::unbounded_channel::<Incoming>();
     // Shutdown does not travel down the channel: queued behind a backlog it
@@ -359,25 +364,23 @@ fn connect_broker(args: &Args) -> Result<(AsyncClient, rumqttc::v5::EventLoop)> 
         ca: std::fs::read(&args.ca).with_context(|| format!("read CA {}", args.ca))?,
         cert: std::fs::read(&args.cert).with_context(|| format!("read cert {}", args.cert))?,
         key: std::fs::read(&args.key).with_context(|| format!("read key {}", args.key))?,
-        will_payload: health_payload("offline"),
+        // The will carries no revision list. It is retained on the same topic
+        // as the live report, so a list in it would outlive the process and go
+        // on naming models nothing is running; see `health_payload`.
+        will_payload: broker::health_payload("offline", None, Utc::now()),
     });
     // The processing task is what drains this, and a stall there should not
     // drop what the broker has already delivered.
     Ok(AsyncClient::new(options, 10_000))
 }
 
-fn health_payload(status: &str) -> Vec<u8> {
-    json!({
-        "status": status,
-        "ts": Utc::now().to_rfc3339(),
-        "version": VERSION,
-    })
-    .to_string()
-    .into_bytes()
-}
-
 /// report publishes health and metrics on the usual interval.
-async fn report(client: AsyncClient, metrics: Arc<Metrics>) {
+///
+/// `loaded` is fixed for the life of the process: models are adopted once, in
+/// `service::boot`, and the only way to change the set is a restart. So it is
+/// taken by value here rather than read from the router, which belongs to the
+/// processing task.
+async fn report(client: AsyncClient, metrics: Arc<Metrics>, loaded: Vec<String>) {
     let health_topic = broker::health_topic();
     let metrics_topic = broker::metrics_topic();
 
@@ -392,7 +395,7 @@ async fn report(client: AsyncClient, metrics: Arc<Metrics>) {
                 &health_topic,
                 QoS::AtLeastOnce,
                 true,
-                health_payload("online"),
+                broker::health_payload("online", Some(&loaded), Utc::now()),
             )
             .await
         {

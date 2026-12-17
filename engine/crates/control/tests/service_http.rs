@@ -39,6 +39,7 @@ struct Rig {
     app: Router,
     db: Arc<Client>,
     link: Arc<Link>,
+    cache: Arc<RwLock<Cache>>,
 }
 
 impl Rig {
@@ -59,6 +60,22 @@ impl Rig {
             .await
             .expect("read the body");
         (status, String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    /// What the modelling engine's retained health says. `None` withdraws it,
+    /// which is what the cache holds before the engine has ever answered.
+    async fn engine_says(&self, health: Option<Value>) {
+        let mut cache = self.cache.write().await;
+        match health {
+            Some(doc) => {
+                cache
+                    .health
+                    .insert(control::engine::SERVICE.to_string(), doc);
+            }
+            None => {
+                cache.health.remove(control::engine::SERVICE);
+            }
+        }
     }
 }
 
@@ -87,9 +104,10 @@ async fn rig(cache: Cache) -> (Rig, tokio::task::JoinHandle<()>) {
     let db = Arc::new(db);
     let link = Arc::new(Link::new());
     link.connected();
+    let cache = Arc::new(RwLock::new(cache));
     let state = Arc::new(AppState {
         db: Arc::clone(&db),
-        cache: Arc::new(RwLock::new(cache)),
+        cache: Arc::clone(&cache),
         token: TOKEN.to_string(),
         site: "plant-1".to_string(),
         horizon: Duration::seconds(30),
@@ -104,6 +122,7 @@ async fn rig(cache: Cache) -> (Rig, tokio::task::JoinHandle<()>) {
             app: router(state),
             db,
             link,
+            cache,
         },
         connection,
     )
@@ -277,6 +296,116 @@ async fn metrics_report_the_drafts_and_the_gateways_that_are_behind() {
         figure(&after, "control_drafts_outstanding") - drafts_before,
         1.0,
         "activating a draft did not take it out of the gauge:\n{after}"
+    );
+
+    rig.db
+        .execute(
+            "DELETE FROM models WHERE revision LIKE $1",
+            &[&format!("{SCOPE}-%")],
+        )
+        .await
+        .expect("clean up");
+}
+
+/// The engine half of the same question: what is configured against what is
+/// running. Both gauges are read at scrape time, because both move without a
+/// request reaching this service -- an engine restart changes what is running
+/// and nothing here is told.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn metrics_report_whether_the_engine_is_answering_and_what_disagrees() {
+    let (rig, _connection) = rig(Cache::default()).await;
+    let revision = format!("{SCOPE}-step");
+    let root = format!("demo/{SCOPE}/stepline");
+
+    let model = Model::from_json(
+        &json!({
+            "revision": revision,
+            "root": root,
+            "attributes": [{
+                "id": 1,
+                "path": format!("{root}/press/state/temp"),
+                "raw_topic": "raw/gw1/plc1/ns=2;s=Temp",
+                "gateway": "gw1",
+                "source": "plc1",
+                "kind": "real",
+            }],
+        })
+        .to_string(),
+    )
+    .expect("the model parses");
+    schema::store_draft(&rig.db, &model, None)
+        .await
+        .expect("store the draft");
+    schema::activate(&rig.db, &revision, None)
+        .await
+        .expect("activate it");
+
+    // Nothing has been heard from the engine. Nothing is *known* to disagree,
+    // which is not the same as agreement -- so the disagreement gauge reads
+    // zero and the reporting gauge says why.
+    rig.engine_says(None).await;
+    let (status, body) = rig.get("/metrics").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        figure(&body, "control_engine_reporting"),
+        0.0,
+        "a silent engine was reported as answering:\n{body}"
+    );
+    assert_eq!(
+        figure(&body, "control_lines_out_of_step"),
+        0.0,
+        "lines whose running revision is unknown were counted as disagreeing:\n{body}"
+    );
+
+    // Health that cannot answer the question is not an answer either.
+    for unusable in [
+        json!({"status": "offline", "ts": "2026-12-17T10:00:00Z", "version": "0.1.0"}),
+        json!({"status": "online", "ts": "2026-12-17T10:00:00Z", "version": "0.1.0"}),
+    ] {
+        rig.engine_says(Some(unusable.clone())).await;
+        let (_, body) = rig.get("/metrics").await;
+        assert_eq!(
+            figure(&body, "control_engine_reporting"),
+            0.0,
+            "{unusable} was read as a revision list:\n{body}"
+        );
+    }
+
+    // Now it answers, and it is running nothing this line configured.
+    rig.engine_says(Some(json!({
+        "status": "online",
+        "ts": "2026-12-17T10:00:00Z",
+        "version": "0.1.0",
+        "revisions": [],
+    })))
+    .await;
+    let (_, body) = rig.get("/metrics").await;
+    assert_eq!(figure(&body, "control_engine_reporting"), 1.0, "{body}");
+    // Other suites leave active rows behind, so the absolute number belongs to
+    // the table rather than to this test. What this test owns is the change.
+    let disagreeing = figure(&body, "control_lines_out_of_step");
+    assert!(
+        disagreeing >= 1.0,
+        "a line active in the database and absent from the engine is a \
+         disagreement:\n{body}"
+    );
+
+    // The engine picks it up. Exactly one line stops disagreeing: a gauge that
+    // counted lines, or active revisions, would not move at all.
+    rig.engine_says(Some(json!({
+        "status": "online",
+        "ts": "2026-12-17T10:00:00Z",
+        "version": "0.1.0",
+        "revisions": [revision],
+    })))
+    .await;
+    let (_, body) = rig.get("/metrics").await;
+    assert_eq!(
+        figure(&body, "control_lines_out_of_step"),
+        disagreeing - 1.0,
+        "the engine took up the active revision and the gauge did not \
+         follow:\n{body}"
     );
 
     rig.db

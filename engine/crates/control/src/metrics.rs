@@ -6,12 +6,14 @@
 //! shared with the engine is the declaration macro and the Prometheus
 //! rendering (`modelling::metrics`), never the figures themselves.
 //!
-//! Two of these are gauges this service cannot hold in memory: the number of
-//! drafts outstanding and the number of gateways running behind their desired
-//! revision both live in Postgres and the retained cache. They are read at
-//! scrape time, in [`crate::http::metrics`], rather than maintained by every
-//! handler that might change them -- a counter that each write path has to
-//! remember to adjust is a counter that drifts.
+//! The gauges here are not held in memory: drafts outstanding, gateways
+//! running behind, and lines running a revision other than the active one all
+//! live in Postgres and the retained cache. They are read at scrape time, in
+//! [`crate::http::metrics_scrape`], rather than maintained by every handler
+//! that might change them -- a counter that each write path has to remember to
+//! adjust is a counter that drifts, and these move with nobody writing at all:
+//! a gateway catches up on its own, and an engine restart changes what is
+//! running without a request reaching this service.
 
 use modelling::figures;
 use modelling::metrics::{render, Counters};
@@ -26,6 +28,8 @@ figures! {
     DraftsOutstanding => "control_drafts_outstanding", Gauge, "Model revisions in the draft state, read at scrape time.";
     GatewaysBehind => "control_gateways_behind", Gauge, "Gateways whose reported revision is below their desired one, read at scrape time.";
     GatewaysSilent => "control_gateways_silent", Gauge, "Gateways with a desired configuration that have never reported anything.";
+    LinesOutOfStep => "control_lines_out_of_step", Gauge, "Lines whose active revision is not what the modelling engine reports running, read at scrape time. Zero while the engine is not reporting, so alert on control_engine_reporting too.";
+    EngineReporting => "control_engine_reporting", Gauge, "1 while the modelling engine's retained health carries the revisions it has loaded; 0 when it is silent, offline, or publishing health this API cannot read.";
 }
 
 /// The figures, shared between the handlers and the scrape.
