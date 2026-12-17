@@ -54,3 +54,7 @@ user control
 topic read config/+/desired
 topic read config/+/reported
 topic read _meta/+/health
+# The one thing it publishes. `config/+/desired` and nothing else: the control
+# API must not be able to forge a gateway's report of what it is running, which
+# is the only evidence anyone has that a configuration was actually applied.
+topic write config/+/desired

@@ -213,7 +213,7 @@ pub fn any_refusal(findings: &[Finding]) -> bool {
     findings.iter().any(Finding::refuses)
 }
 
-fn unauthorised() -> Response {
+pub(crate) fn unauthorised() -> Response {
     (
         StatusCode::UNAUTHORIZED,
         [(header::WWW_AUTHENTICATE, "Bearer")],
@@ -222,7 +222,7 @@ fn unauthorised() -> Response {
         .into_response()
 }
 
-fn authorised(headers: &HeaderMap, state: &AppState) -> bool {
+pub(crate) fn authorised(headers: &HeaderMap, state: &AppState) -> bool {
     bearer_ok(
         headers
             .get(header::AUTHORIZATION)

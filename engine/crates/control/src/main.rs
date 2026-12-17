@@ -96,6 +96,10 @@ async fn main() -> Result<()> {
     let cache = Arc::new(RwLock::new(Cache::default()));
 
     let (mqtt, mut eventloop) = connect_broker(&args)?;
+    // The same client publishes desired configuration. One connection, so a
+    // write and the read of its own retained message cannot disagree about
+    // which broker they are talking to.
+    let publisher = control::publish::BrokerPublisher::shared(mqtt.clone());
     let mqtt_cache = Arc::clone(&cache);
     tokio::spawn(async move {
         loop {
@@ -135,6 +139,7 @@ async fn main() -> Result<()> {
         token: args.token,
         site: args.site,
         horizon: Duration::seconds(args.staleness_horizon_s),
+        publisher,
         writable_roots: args.writable_roots,
     });
 

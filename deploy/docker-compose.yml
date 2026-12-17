@@ -197,11 +197,12 @@ services:
   # that finds its revision already stored leaves it alone, and one that finds
   # the line already active lands as a draft, so repeating it never takes a
   # running line back to the fixture.
-  # The control API: what the console shows, plus the model lifecycle. Its
-  # broker ACL still grants it no publish at all -- an activated revision
-  # reaches the plant by the engine reading Postgres, not by this service
-  # publishing -- but it does write the `models` tables, so the drafts it
-  # stores and the revision it activates are the engine's next truth.
+  # The control API: what the console shows, the model lifecycle, and the
+  # gateway configuration write path. It writes the `models` tables, and
+  # publishes retained desired configuration -- `config/+/desired` and nothing
+  # else, so it cannot forge a gateway's report of what it is running. An
+  # activated model still reaches the plant by the engine reading Postgres,
+  # not by this service publishing.
   control:
     build:
       context: ..

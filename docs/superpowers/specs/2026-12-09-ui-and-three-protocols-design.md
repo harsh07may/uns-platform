@@ -832,6 +832,111 @@ implementations proves they agree when it has not looked. That is the failure
 mode a generated-vector guard has, and it is worth stating plainly here
 because it is invisible while every test passes.
 
+#### I6.5b — The gateway configuration endpoints — **built**
+
+Onboarding a device stops being a hand-published MQTT message. Three
+endpoints, one of which writes:
+
+| | |
+|---|---|
+| `GET /v1/gateways` | every gateway the broker knows, with `desired`, `reported` and health kept apart |
+| `GET /v1/gateways/{id}/config` | one gateway's retained desired document beside its last report, with `next_revision` and the mismatch detail |
+| `PUT /v1/gateways/{id}/config` | publishes a document retained on `config/<id>/desired` |
+
+**Retained MQTT is still authoritative, and the API does not pretend
+otherwise.** `PUT` answers `202` with the revision it published, not `200` and
+not "applied"; `"applied"` reads *"not yet: poll this gateway for the revision
+it reports"*. The service publishes and then reads its own message back
+through the same subscription every other client uses — the cache is filled by
+the read, never by the write — so `GET` can say "desired 7, reported 6, last
+report 40 s ago" instead of guessing. Holding the request open until a gateway
+answered would turn a draining gateway into an API timeout and teach whoever
+is watching that timeouts are normal. The two existing writers of that topic,
+the `rig-config` compose service and the e2e suite, keep working untouched
+because nothing here claims to own it.
+
+**The order of the checks is the design.** Authorisation, then the JSON parse
+(`400`), then `addressed_to` and `contracts::shape::validate_document`
+together (`422`, with *every* problem, not the first), then the revision floor
+(`409`), then the model warnings, and only then the publish (`503` if the
+broker refuses). Nothing reaches the broker that a gateway would refuse,
+because a published rejection is a `202` followed by silence on a topic nobody
+is watching.
+
+**The revision floor is the check that is easy to miss.** A gateway *silently
+ignores* a desired revision at or below the one it is running and publishes no
+report at all — that is the normal case on every reconnect, because the
+message is retained (`gateway/internal/config/apply.go`). So a `PUT` of a
+revision at or below either what the gateway reports running or what is
+already retained as desired would be accepted, published, and then never
+applied, with nothing anywhere saying so. `Floor::blocks` refuses it with
+both halves of the reason and the next usable number. A gateway nobody has
+heard from has no floor and the write is allowed: refusing there would make a
+never-configured gateway impossible to configure, which is the first thing
+onboarding does.
+
+**`model_warnings` runs `reach::check` from the other side.** The model write
+path checks one new model against the stored configurations; here one new
+configuration is substituted into the cache and every active model is checked
+against it. Dropping a tag an active model depends on is a warning rather than
+a refusal — the model may be about to change too — but a warning naming the
+model, the root and the attribute. Findings about *another* gateway, and the
+two findings that belong to the model rather than to any gateway (an
+unwritable root, a topic collision), are filtered out: telling whoever is
+onboarding `gw1` that `gw2` is misconfigured sends them to a file they have
+never seen.
+
+The publisher is a trait (`control::publish::Publisher`) rather than a
+`rumqttc` handle on `AppState`, so the decisions above are testable without
+Mosquitto. A test that needs a broker to find out whether a `409` is returned
+is a test that will be skipped. `NoPublisher` refuses rather than silently
+succeeding, because a write path that accepted a configuration and dropped it
+would be worse than one that was never wired up.
+
+**Mosquitto's ACL grants `control` write on `config/+/desired` and nothing
+else** — in particular not `config/+/reported`, so the service cannot forge a
+gateway's answer to its own write.
+
+**Thirty mutations, 27 caught.** Four needed new tests, and three of those
+were real gaps:
+
+1. *The published payload is rebuilt from the decoded document.* The test
+   compared parsed JSON, so a re-serialisation passed. It now sends
+   pretty-printed bytes and asserts the broker received those bytes, which is
+   what protects a field the generated types do not model from being silently
+   dropped on the way through.
+2. *Findings about other gateways are reported too*, and *a model's own faults
+   are blamed on the gateway.* Both survived because every test had one
+   gateway and one model whose root was writable. A pure test of
+   `model_warnings` now holds two models, one of them pointing at an
+   unconfigured `gw2`, with the roots outside what the deployment may publish
+   to.
+3. *Only the first active model is checked* — the same one-model test, fixed
+   by the same two-model fixture, with the warning coming from the second.
+
+**The three that survive are the three lines inside `BrokerPublisher`**:
+`QoS::AtLeastOnce`, `retain = true`, and turning the client's error into a
+string. No in-process test can reach them — there is no broker in the test
+environment, which is why the seam exists — and faking one would test the
+fake. They are covered by the compose drill: bring the stack up, `PUT` a
+configuration, then subscribe *after* publishing and see the message arrive,
+which is the only thing that proves `retain`:
+
+```
+make stack-up
+curl -sS -XPUT -H 'Authorization: Bearer $CONTROL_TOKEN' \
+  -H 'content-type: application/json' --data-binary @config.json \
+  localhost:8081/v1/gateways/gw1/config
+mosquitto_sub -h localhost -p 1883 --cafile deploy/mosquitto/certs/ca.crt \
+  -t 'config/gw1/desired' -C 1 -v
+```
+
+A fourth survivor was not a gap in the rules but in test isolation: two test
+binaries share one database, and the warning test asserted the *total* number
+of warnings, so any active model another test left behind broke it. It now
+filters the reply to its own model, which is also what makes it correct when
+the rig's own model is loaded.
+
 ### I7 — Onboarding UI, with discovery
 
 The workflow the rest exists to serve: point the platform at a device, see what

@@ -10,7 +10,13 @@ license.workspace = true
 # accepted it" and "the engine will run it" cannot come apart.
 modelling = { path = "../modelling" }
 
+# `shape::validate_document`: the gateway's own acceptance path for a desired
+# configuration. The API refuses what the gateway would refuse, which is the
+# whole reason that function exists.
+contracts = { path = "../contracts" }
+
 anyhow = { workspace = true }
+async-trait = { workspace = true }
 axum = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }

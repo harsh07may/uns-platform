@@ -19,8 +19,10 @@
 pub mod api;
 pub mod auth;
 pub mod cache;
+pub mod gateways;
 pub mod http;
 pub mod overview;
+pub mod publish;
 pub mod store;
 pub mod write;
 

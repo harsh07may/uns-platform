@@ -20,7 +20,9 @@ use tokio_postgres::Client;
 
 use crate::auth::bearer_ok;
 use crate::cache::Cache;
+use crate::gateways;
 use crate::overview::{assemble, Inputs};
+use crate::publish::Publisher;
 use crate::store;
 use crate::write;
 
@@ -30,6 +32,10 @@ pub struct AppState {
     pub token: String,
     pub site: String,
     pub horizon: Duration,
+    /// The one thing this service writes to the broker: a desired gateway
+    /// configuration. Behind a trait so the decisions around it can be tested
+    /// without one.
+    pub publisher: Arc<dyn Publisher>,
     /// The UNS topic prefixes the broker's ACL lets the engine publish to.
     /// Reachability warns about a model rooted outside them; empty means the
     /// question cannot be answered and the check is not made.
@@ -56,6 +62,13 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/v1/models/{revision}/activate",
             post(write::activate_model),
+        )
+        // The gateway half. `PUT` is the only write this service makes to the
+        // broker; everything else here reads what the broker retains.
+        .route("/v1/gateways", get(gateways::gateways))
+        .route(
+            "/v1/gateways/{gateway_id}/config",
+            get(gateways::get_config).put(gateways::put_config),
         )
         .with_state(state)
 }

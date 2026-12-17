@@ -29,6 +29,7 @@ use tower::ServiceExt;
 
 use control::cache::Cache;
 use control::http::{router, AppState};
+use control::publish::NoPublisher;
 use modelling::model::Model;
 use modelling::schema;
 
@@ -168,6 +169,10 @@ async fn rig(scope: &str, writable: &[&str], configs: &[(&str, Value)]) -> Rig {
         token: TOKEN.to_string(),
         site: "plant-1".to_string(),
         horizon: Duration::seconds(30),
+        // The model write path publishes nothing. A publisher that refuses
+        // everything turns "it quietly published something" into a failure
+        // rather than something no test would notice.
+        publisher: Arc::new(NoPublisher),
         writable_roots: writable.iter().map(|s| (*s).to_string()).collect(),
     });
     Rig {

@@ -1,0 +1,450 @@
+//! The gateway half of the control API: what each gateway was told to
+//! collect, what it says it is collecting, and the one write that changes it.
+//!
+//! **Retained MQTT is authoritative and this does not change that.** A `PUT`
+//! publishes to `config/<gw>/desired` and returns `202` with the revision
+//! published -- not `200`, and not "applied". What the gateway did with it
+//! arrives later on `config/<gw>/reported`, and `GET` answers from the cache
+//! that the subscription fills, so it can say "desired 7, reported 6, last
+//! report 40 s ago" rather than pretending. Holding the request open until a
+//! gateway answered would turn a draining gateway into an API timeout and
+//! teach whoever is watching that timeouts are normal.
+//!
+//! The decisions worth testing are pure functions at the top of this file:
+//! which revisions are already spoken for, whether a document is addressed to
+//! the gateway in the path, and what an active model would lose. The handlers
+//! gather, call them, and serialise.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use chrono::Utc;
+use serde_json::{json, Value};
+
+use modelling::model::Model;
+use modelling::reach::{self, Configs, Finding};
+use modelling::schema;
+
+use crate::http::AppState;
+use crate::overview::{health_is_current, mismatch_detail};
+use crate::write::{authorised, finding_json, unauthorised};
+
+/// The retained `desired` topic for a gateway.
+pub fn desired_topic(gateway: &str) -> String {
+    format!("config/{gateway}/desired")
+}
+
+/// The revisions a new desired configuration may not use.
+///
+/// Two of them, and both produce the same silence. A gateway **ignores a
+/// desired revision at or below the one it is running and publishes no report
+/// at all** -- that is the normal case on every reconnect, because the message
+/// is retained (`gateway/internal/config/apply.go`). And a revision at or
+/// below what is already retained as desired is a message the gateway will
+/// either have applied already or will ignore when it catches up. Either way
+/// the caller would get a `202` and watch `reported` never move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Floor {
+    /// What the gateway's health says it is running, including from its
+    /// on-disk last-good cache.
+    pub running: Option<i64>,
+    /// What is retained on `config/<gw>/desired` now.
+    pub desired: Option<i64>,
+}
+
+impl Floor {
+    pub fn of(health: Option<&Value>, desired: Option<&Value>) -> Self {
+        Self {
+            running: health
+                .and_then(|h| h.get("config_revision"))
+                .and_then(Value::as_i64),
+            desired: desired
+                .and_then(|d| d.get("revision"))
+                .and_then(Value::as_i64),
+        }
+    }
+
+    /// The highest revision already spoken for, if any.
+    pub fn highest(&self) -> Option<i64> {
+        match (self.running, self.desired) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    /// Why this revision would go unnoticed, or `None` if it would not.
+    ///
+    /// A gateway nobody has heard from has no floor, and the write is allowed:
+    /// refusing would make a gateway that has never been configured
+    /// impossible to configure, which is the first thing onboarding does.
+    pub fn blocks(&self, revision: i64) -> Option<String> {
+        let highest = self.highest()?;
+        if revision > highest {
+            return None;
+        }
+        let mut because = Vec::new();
+        if let Some(running) = self.running {
+            if revision <= running {
+                because.push(format!("the gateway reports running revision {running}"));
+            }
+        }
+        if let Some(desired) = self.desired {
+            if revision <= desired {
+                because.push(format!(
+                    "revision {desired} is already published as desired"
+                ));
+            }
+        }
+        Some(format!(
+            "revision {revision} is at or below what this gateway already has: {}. \
+             A gateway silently ignores a revision at or below the one it is running \
+             and publishes no report at all, so this would have been accepted and \
+             then never applied. Publish {} or higher.",
+            because.join(", and "),
+            highest + 1
+        ))
+    }
+}
+
+/// Whether a document is addressed to the gateway it is being written to.
+///
+/// `gateway/internal/config.Validate` refuses a document addressed elsewhere
+/// outright, so a mismatch would leave the gateway running nothing at all --
+/// not merely missing the change. Caught here because the path and the body
+/// disagreeing is a mistake a person makes while copying one gateway's
+/// configuration to another.
+pub fn addressed_to(doc: &Value, gateway: &str) -> Result<(), String> {
+    match doc.get("gateway_id").and_then(Value::as_str) {
+        Some(id) if id == gateway => Ok(()),
+        Some(id) => Err(format!(
+            "this document is addressed to gateway {id:?} but is being written to \
+             {gateway:?}; a gateway refuses a configuration that is not its own, so \
+             it would stop collecting entirely rather than apply this"
+        )),
+        None => Err("this document names no gateway_id".to_string()),
+    }
+}
+
+/// What the active models would lose if this configuration were applied.
+///
+/// The same `reach::check` the model write path runs, from the other side:
+/// there, one new model against the stored configurations; here, one new
+/// configuration against the stored models. Removing a tag an active model
+/// depends on is the mistake this catches, and it is a warning rather than a
+/// refusal because the model may be about to change too -- but it is a warning
+/// naming the model and the attribute, which is what makes it actionable.
+pub fn model_warnings(
+    proposed: &Value,
+    gateway: &str,
+    active: &[Model],
+    configs: &Configs,
+    writable: &[String],
+) -> Vec<Value> {
+    let mut with_proposal: Configs = configs.clone();
+    with_proposal.insert(gateway.to_string(), proposed.clone());
+
+    let mut out = Vec::new();
+    for model in active {
+        for finding in reach::check(model, active, &with_proposal, writable) {
+            if !about(&finding, gateway) {
+                continue;
+            }
+            let mut body = finding_json(&finding);
+            // A finding alone does not say whose model it is about, and the
+            // person writing a gateway configuration is not the person who
+            // wrote the model.
+            body["model"] = json!(model.revision);
+            body["root"] = json!(model.root);
+            out.push(body);
+        }
+    }
+    out
+}
+
+/// Whether a finding is about this gateway at all.
+///
+/// The two findings that carry no gateway -- an unwritable root and a topic
+/// collision -- are properties of the model, not of this configuration, and
+/// reporting them on a gateway write would be blaming the wrong document.
+fn about(f: &Finding, gateway: &str) -> bool {
+    match f {
+        Finding::GatewayNotConfigured { gateway: g, .. }
+        | Finding::GatewayIdMismatch { gateway: g, .. }
+        | Finding::SourceNotConfigured { gateway: g, .. }
+        | Finding::TagNotCollected { gateway: g, .. }
+        | Finding::ProtocolUnknown { gateway: g, .. } => g == gateway,
+        Finding::RootNotWritable { .. } | Finding::TopicCollision { .. } => false,
+    }
+}
+
+/// One gateway, as `GET /v1/gateways` reports it.
+///
+/// `desired`, `reported` and `health` are kept apart rather than reduced to
+/// one status, because the three disagreeing *is* the information: a gateway
+/// that rejected revision 5 reports revision 5, so the numbers agree while it
+/// runs something else.
+pub fn summarise(
+    gateway: &str,
+    desired: Option<&Value>,
+    reported: Option<&Value>,
+    health: Option<&Value>,
+    horizon: chrono::Duration,
+) -> Value {
+    let now = Utc::now();
+    let current = health.map(|h| health_is_current(h, now, horizon));
+    let floor = Floor::of(health, desired);
+    json!({
+        "gateway_id": gateway,
+        "desired_revision": floor.desired,
+        "running_revision": floor.running,
+        "next_revision": floor.highest().map(|h| h + 1),
+        "reported": reported.map(|r| json!({
+            "revision": r.get("revision"),
+            "status": r.get("status"),
+            "ts": r.get("ts"),
+            "error": r.get("error"),
+        })),
+        "health": health.map(|h| json!({
+            "status": h.get("status"),
+            "ts": h.get("ts"),
+            // Said out loud: a retained health message older than the horizon
+            // is a gateway we have not heard from, not a gateway that is up.
+            "current": current,
+        })),
+        "in_step": mismatch_detail(desired, reported).is_empty(),
+        "detail": mismatch_detail(desired, reported),
+    })
+}
+
+/// Which ids in the cache are gateways.
+///
+/// `_meta/` carries the historian's and the engine's health too, so health
+/// alone does not identify a gateway. An id is a gateway if it has published
+/// configuration or reported on some -- which is the cost the design accepted
+/// of having no gateway registry, and it is stated in `GET`'s own response.
+fn gateway_ids(state: &crate::cache::Cache) -> BTreeSet<String> {
+    state
+        .desired
+        .keys()
+        .chain(state.reported.keys())
+        .cloned()
+        .collect()
+}
+
+// --- handlers --------------------------------------------------------------
+
+pub async fn gateways(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if !authorised(&headers, &s) {
+        return unauthorised();
+    }
+    let cache = s.cache.read().await;
+    let ids = gateway_ids(&cache);
+    let list: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            summarise(
+                id,
+                cache.desired.get(id),
+                cache.reported.get(id),
+                cache.health.get(id),
+                s.horizon,
+            )
+        })
+        .collect();
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        axum::Json(json!({
+            "gateways": list,
+            "note": "A gateway appears here once it has configuration published for \
+                     it or has reported on some. There is no registry of gateways \
+                     that have never been configured.",
+        })),
+    )
+        .into_response()
+}
+
+pub async fn get_config(
+    State(s): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(gateway): Path<String>,
+) -> Response {
+    if !authorised(&headers, &s) {
+        return unauthorised();
+    }
+    let cache = s.cache.read().await;
+    let (desired, reported) = (cache.desired.get(&gateway), cache.reported.get(&gateway));
+    if desired.is_none() && reported.is_none() {
+        // Unknown rather than absent: this service knows what the broker
+        // retains, and a gateway it has never seen may still exist.
+        return (
+            StatusCode::NOT_FOUND,
+            axum::Json(json!({
+                "error": format!(
+                    "nothing is retained for gateway {gateway:?}: no desired \
+                     configuration and no report. It may never have been configured."
+                ),
+                "gateway_id": gateway,
+            })),
+        )
+            .into_response();
+    }
+    let floor = Floor::of(cache.health.get(&gateway), desired);
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        axum::Json(json!({
+            "gateway_id": gateway,
+            "desired": desired,
+            "reported": reported,
+            "next_revision": floor.highest().map(|h| h + 1).unwrap_or(1),
+            "detail": mismatch_detail(desired, reported),
+        })),
+    )
+        .into_response()
+}
+
+/// Publishes a desired configuration.
+///
+/// The order is deliberate: addressed to this gateway, then valid, then not
+/// already spoken for, and only then published. Each of those is a refusal a
+/// person can act on; publishing first and letting the gateway sort it out is
+/// the thing this endpoint exists to stop.
+pub async fn put_config(
+    State(s): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(gateway): Path<String>,
+    body: Bytes,
+) -> Response {
+    if !authorised(&headers, &s) {
+        return unauthorised();
+    }
+    let doc: Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                axum::Json(json!({ "error": format!("the body is not JSON: {e}") })),
+            )
+                .into_response();
+        }
+    };
+
+    let mut problems: Vec<String> = Vec::new();
+    if let Err(p) = addressed_to(&doc, &gateway) {
+        problems.push(p);
+    }
+    match contracts::shape::validate_document(&doc) {
+        Ok(_) => {}
+        Err(p) => problems.extend(p),
+    }
+    if !problems.is_empty() {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            axum::Json(json!({
+                "error": "this configuration is not one the gateway would accept",
+                "gateway_id": gateway,
+                "problems": problems,
+            })),
+        )
+            .into_response();
+    }
+
+    // Valid, so it has a revision and the schema has checked its type.
+    let revision = doc
+        .get("revision")
+        .and_then(Value::as_i64)
+        .expect("a valid configuration carries an integer revision");
+
+    let (floor, configs) = {
+        let cache = s.cache.read().await;
+        (
+            Floor::of(cache.health.get(&gateway), cache.desired.get(&gateway)),
+            cache.desired.clone(),
+        )
+    };
+    if let Some(why) = floor.blocks(revision) {
+        return (
+            StatusCode::CONFLICT,
+            axum::Json(json!({
+                "error": why,
+                "gateway_id": gateway,
+                "revision": revision,
+                "running_revision": floor.running,
+                "desired_revision": floor.desired,
+                "next_revision": floor.highest().map(|h| h + 1),
+            })),
+        )
+            .into_response();
+    }
+
+    let active = match schema::load_models(&s.db).await {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::error!(error = %e, "could not read the active models");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(json!({ "error": "the database did not answer" })),
+            )
+                .into_response();
+        }
+    };
+    let warnings = model_warnings(&doc, &gateway, &active, &configs, &s.writable_roots);
+
+    let topic = desired_topic(&gateway);
+    if let Err(e) = s.publisher.publish_retained(&topic, body.to_vec()).await {
+        tracing::error!(topic = %topic, error = %e, "publishing the configuration failed");
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(json!({
+                "error": "the configuration could not be published to the broker, \
+                          so nothing has changed",
+                "gateway_id": gateway,
+                "revision": revision,
+            })),
+        )
+            .into_response();
+    }
+
+    (
+        StatusCode::ACCEPTED,
+        axum::Json(json!({
+            "gateway_id": gateway,
+            "revision": revision,
+            "published": topic,
+            "applied": "not yet: poll this gateway for the revision it reports",
+            "warnings": warnings,
+        })),
+    )
+        .into_response()
+}
+
+/// Unused outside tests, but kept beside the handler it describes: the ids
+/// `GET /v1/gateways` would list for a given cache.
+pub fn listed_gateways(cache: &crate::cache::Cache) -> Vec<String> {
+    gateway_ids(cache).into_iter().collect()
+}
+
+/// Unused outside tests: the per-gateway map a summary is built from.
+pub fn summaries(
+    cache: &crate::cache::Cache,
+    horizon: chrono::Duration,
+) -> BTreeMap<String, Value> {
+    gateway_ids(cache)
+        .into_iter()
+        .map(|id| {
+            let v = summarise(
+                &id,
+                cache.desired.get(&id),
+                cache.reported.get(&id),
+                cache.health.get(&id),
+                horizon,
+            );
+            (id, v)
+        })
+        .collect()
+}

@@ -33,13 +33,19 @@ sentence that describes connectivity. See increments I1, I4 and I5 of
 **Built since:** the console's history panel, so the storage leg is visible
 without running a query.
 
-**Still not built:** the control API, a second protocol, device discovery.
-Everything that writes is still a JSON file and a hand-published retained
-message.
+**Built since:** the control API — the model lifecycle and the gateway
+configuration write path, both validated before anything is published
+(increments I6.1–I6.5). Configuration is no longer a JSON file and a
+hand-published retained message.
 
-That asymmetry is the whole of the project's risk. The data plane is the part
-most projects of this kind get wrong and ours is proven; the part a buyer
-actually judges is missing.
+**Still not built:** anything that writes from the UI, and device discovery.
+Every write is reachable only with `curl`.
+
+That asymmetry is the whole of the project's risk, and it has narrowed rather
+than closed: the data plane is the part most projects of this kind get wrong
+and ours is proven; the part a buyer actually judges — a person onboarding a
+device by clicking — is still ahead (I7), with I6's operational half (audit,
+metrics, readiness) before it.
 
 ## What changed from the old order
 
