@@ -6,13 +6,15 @@ license.workspace = true
 
 [dependencies]
 serde = { workspace = true }
+# `shape::validate_document` runs the whole acceptance path -- schema, then
+# decode, then the hand-written rules -- so both of these are needed at
+# runtime, not only by the tests. The generated types name no serde_json type
+# themselves.
+serde_json = { workspace = true }
+jsonschema = { workspace = true }
 chrono = { workspace = true }
 regress = { workspace = true }
 
 [dev-dependencies]
-# serde_json is used only by the tests: the generated types derive
-# serde but name no serde_json type.
-serde_json = { workspace = true }
-jsonschema = { workspace = true }
 url = { workspace = true }
 num-bigint = "0.4.6"

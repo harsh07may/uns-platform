@@ -7,6 +7,12 @@ pub mod health;
 pub mod metrics;
 pub mod raw_envelope;
 pub mod uns_envelope;
+
+// Hand-written, and declared here because this file is generated.
+// It holds the gateway-configuration rules the schema cannot express
+// -- the same split as the Go package, where source.go sits beside
+// the generated contracts.go. See its own module comment.
+pub mod shape;
 //
 // Modules are declared, not glob re-exported: typify emits its own
 // error module per schema, so globs would collide. Refer to types by

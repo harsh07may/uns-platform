@@ -30,7 +30,7 @@ CARGO_TYPIFY_VERSION := 0.4.3
 tools:
 	cargo install cargo-typify --version $(CARGO_TYPIFY_VERSION) --locked
 
-gen: gen-go gen-rust gen-ts gen-topic-vectors
+gen: gen-go gen-rust gen-ts gen-topic-vectors gen-gw-config-vectors
 
 # One Go file for the whole package; type names come from each schema's title.
 gen-go: $(WIRE_SCHEMAS)
@@ -73,6 +73,12 @@ gen-rust: $(WIRE_SCHEMAS)
 			mod=$$(basename $$s .schema.json | tr '-' '_'); \
 			echo "pub mod $$mod;"; \
 		done; \
+		echo ""; \
+		echo "// Hand-written, and declared here because this file is generated."; \
+		echo "// It holds the gateway-configuration rules the schema cannot express"; \
+		echo "// -- the same split as the Go package, where source.go sits beside"; \
+		echo "// the generated contracts.go. See its own module comment."; \
+		echo "pub mod shape;"; \
 		echo "//"; \
 		echo "// Modules are declared, not glob re-exported: typify emits its own"; \
 		echo "// error module per schema, so globs would collide. Refer to types by"; \
@@ -101,6 +107,14 @@ gen-ts: $(WIRE_SCHEMAS)
 gen-topic-vectors: gateway/topic/topic.go gateway/topic/vectorgen/main.go
 	@echo "  vectorgen -> testdata/topic-vectors.json"
 	@cd gateway && go run ./topic/vectorgen > ../testdata/topic-vectors.json
+
+# The gateway's validator is the contract for what a configuration may say, and
+# the control API refuses a configuration before publishing it rather than
+# letting the gateway reject it seconds later on a topic nobody is watching. So
+# there are two implementations, and this file is what keeps them in step.
+gen-gw-config-vectors: gateway/internal/contracts/source.go gateway/internal/contracts/vectorgen/main.go
+	@echo "  vectorgen -> testdata/gateway-config-vectors.json"
+	@cd gateway && go run ./internal/contracts/vectorgen > ../testdata/gateway-config-vectors.json
 
 COMPOSE := docker compose -f deploy/docker-compose.yml
 
@@ -221,8 +235,9 @@ test-go:
 	cd gateway && go vet ./... && go test ./...
 	# Go's test cache keys on a package's own files, so a test that reads
 	# anything outside its tree can pass from cache after that thing changed.
-	# These three do: internal/contracts reads ../../../schemas,
-	# internal/publish reads ../../../deploy/certs/out, and topic reads
+	# These three do: internal/contracts reads ../../../schemas and
+	# ../../../testdata/gateway-config-vectors.json, internal/publish reads
+	# ../../../deploy/certs/out, and topic reads
 	# ../../testdata/topic-vectors.json. Adding model.schema.json found this
 	# the hard way -- `make test` went green while an uncached run failed.
 	# Re-run exactly those, uncached.
