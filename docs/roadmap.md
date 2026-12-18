@@ -47,15 +47,23 @@ and has a lines view that shows what each line is configured to run against
 what the engine reports running (increment I7.1). The dev proxy no longer
 injects the token, so dev and production take the same path.
 
-**Still not built:** anything that writes from the UI, and device discovery.
-Every write is still reachable only with `curl`.
+**Built since:** the gateway onboarding form (increment I7.2). A gateway is
+configured from the console on any of the three protocols, the form prevents
+by construction what the schema cannot express, and the screen waits for the
+gateway's own report rather than treating a `202` as applied. Finding that
+required fixing the write path itself: `PUT .../config` answered `202` with
+the broker down, because `AsyncClient::publish` queues and returns `Ok`, so a
+publish is now confirmed by reading it back off the subscription.
+
+**Still not built:** the model editor and device discovery. Drafting,
+validating and activating a line's model is still `curl`-only, and tags must
+be known and typed by hand.
 
 That asymmetry is the whole of the project's risk, and it has narrowed rather
 than closed: the data plane is the part most projects of this kind get wrong
 and ours is proven; the part a buyer actually judges — a person onboarding a
-device by clicking — is still ahead, and is now the thing under way (I7: the
-token and the lines view are in, the onboarding form, discovery and the model
-editor are not).
+device by clicking — is now half shipped (I7: the token, the lines view and
+the gateway onboarding form are in; discovery and the model editor are not).
 
 ## What changed from the old order
 

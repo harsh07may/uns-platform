@@ -1161,6 +1161,26 @@ discriminator", which `contracts::shape` enforces in Rust. The form enforces it
 by construction -- one protocol, one set of fields -- and the API remains the
 authority.
 
+*As built.* Two things turned out differently from this sketch.
+
+The 422's `problems` **carry no paths**: `jsonschema`'s `ValidationError`
+renders as `"endpoint" is a required property` with nothing saying which
+source it belongs to, so a form that only showed them in place could not. The
+schema's own constraints are therefore restated in `lib/gatewayDraft.ts` as
+field problems -- ids, URL schemes, numeric bounds, the Modbus address span --
+and the API's sentences are shown as it wrote them for what only it knows: a
+topic filter that could match `raw/`, the revision floor, the reachability
+warnings on an accepted publish. More of the API's refusals than planned are
+prevented rather than displayed, because the pairings it checks (bit area to
+`bool`, `word_order` to a multi-word type, `pointer` to `json_pointer`,
+`type` to a JSON payload) are all expressible as what the form offers.
+
+The 503 **did not exist**. `PUT .../config` answered 202 with the broker down,
+because `AsyncClient::publish` queues the request and returns `Ok` regardless.
+`BrokerPublisher` now refuses when the link is down and otherwise confirms by
+reading its own retained document back off the subscription; see the I7.2
+section of `docs/handoff-2026-12-10.md`.
+
 #### I7.3 — Discovery
 
 The gateway holds the device connection, so the control API cannot browse

@@ -117,7 +117,15 @@ async fn main() -> Result<()> {
     // The same client publishes desired configuration. One connection, so a
     // write and the read of its own retained message cannot disagree about
     // which broker they are talking to.
-    let publisher = control::publish::BrokerPublisher::shared(mqtt.clone());
+    // The cache and the link, because a publish is not confirmed by the call
+    // returning: `AsyncClient::publish` queues and returns Ok with the broker
+    // down. The publisher waits for its own document to come back through the
+    // subscription below.
+    let publisher = control::publish::BrokerPublisher::shared(
+        mqtt.clone(),
+        Arc::clone(&cache),
+        Arc::clone(&link),
+    );
     let mqtt_cache = Arc::clone(&cache);
     let mqtt_link = Arc::clone(&link);
     tokio::spawn(async move {

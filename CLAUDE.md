@@ -63,13 +63,15 @@ with zero KPIs.
 
 ## Known gaps against the intent
 
-- **The UI is read-only.** `web/` shows the gateways, the tree, the values
-  arriving, one tag's stored history, and — since I7.1 — each line's
-  configured revision against the one the engine reports running, all over the
-  read API in `engine/crates/control/`. It now asks for the bearer token and
-  keeps it in `sessionStorage`, so the write path is reachable from the
-  browser, but nothing on the screen writes yet. Onboarding a device is still
-  a JSON file. Items E, F; increments I7.2–I7.4.
+- **The UI writes gateway configuration and nothing else.** `web/` shows the
+  tree, the values arriving, one tag's stored history, each line's configured
+  revision against the one the engine reports running, and the gateways — and
+  since I7.2 it configures a gateway on any of the three protocols over
+  `PUT /v1/gateways/{id}/config`, waiting for the gateway's own report rather
+  than calling a `202` applied. Onboarding a device is no longer a JSON file.
+  A line's model still is: drafting, validating and activating it is
+  `curl`-only. Items E, F; increments I7.3 (discovery) and I7.4 (the model
+  editor).
 - **The control API writes, but only `curl` calls it.** The model lifecycle —
   draft, validate, activate, retire, delete — and gateway configuration are
   both served over HTTP by `engine/crates/control/`, so neither a line's model
@@ -79,8 +81,8 @@ with zero KPIs.
   503 when Postgres or the broker is not answering. The engine publishes the
   revisions it has actually loaded, so `GET /v1/lines` reports configured
   against running rather than configured alone. I6 is complete; the console
-  authenticates and displays that comparison (I7.1), and what is left is the
-  onboarding form, discovery and the model editor (I7.2–I7.4).
+  authenticates, displays that comparison (I7.1) and configures a gateway
+  (I7.2). What is left is discovery and the model editor (I7.3, I7.4).
 - **Three protocols.** OPC UA, Modbus TCP and ingest from a foreign MQTT
   broker, all behind one driver seam (`gateway/internal/driver`), with the
   registry pinned against the schema's protocol enum so a fourth cannot be

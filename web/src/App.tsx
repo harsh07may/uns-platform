@@ -1,8 +1,11 @@
 import { useMemo, useState } from "react";
+import { useConfigEditor } from "./data/useConfigEditor";
+import { useGateways } from "./data/useGateways";
 import { useLines } from "./data/useLines";
 import { useOverview } from "./data/useOverview";
 import { useToken } from "./data/useToken";
 import { buildTree, leavesUnder, nodeAt } from "./lib/tree";
+import { Gateways } from "./components/Gateways";
 import { Lines } from "./components/Lines";
 import { Namespace } from "./components/Namespace";
 import { PanelStrip } from "./components/PanelStrip";
@@ -11,14 +14,15 @@ import { Sources } from "./components/Sources";
 import { TagDetail } from "./components/TagDetail";
 import { TokenGate } from "./components/TokenGate";
 
-/** The two things the console shows. Lines is new: see `components/Lines`. */
-type Tab = "tree" | "lines";
+/** The three things the console shows. Gateways is the only one that writes. */
+type Tab = "tree" | "lines" | "gateways";
 
 /** Labelled "Namespace tree" rather than "Namespace", which is the mark in
  *  the header strip: one word meaning two things on one screen. */
 const TABS: [Tab, string][] = [
   ["tree", "Namespace tree"],
   ["lines", "Lines"],
+  ["gateways", "Gateways"],
 ];
 
 export default function App() {
@@ -28,6 +32,8 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("tree");
   const snapshot = useOverview(token.token, token.reject);
   const lines = useLines(token.token, token.reject);
+  const gateways = useGateways(token.token, token.reject);
+  const editor = useConfigEditor(token.token, token.reject);
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
   // Open on the first line with tags under it, so the console shows data on
@@ -73,6 +79,9 @@ export default function App() {
             {id === "lines" && lines.view && lines.view.attention > 0 ? (
               <span className="tabs__count">{lines.view.attention}</span>
             ) : null}
+            {id === "gateways" && gateways.view && gateways.view.attention > 0 ? (
+              <span className="tabs__count">{gateways.view.attention}</span>
+            ) : null}
           </button>
         ))}
       </nav>
@@ -88,7 +97,10 @@ export default function App() {
         </p>
       ) : null}
 
-      {mismatched.map((g) => (
+      {/* Not on the Gateways tab: that tab says the same thing per gateway,
+          with the revision it was asked for beside the one it reports, and
+          two copies of one sentence read as two problems. */}
+      {(tab === "gateways" ? [] : mismatched).map((g) => (
         <p className="notice" key={g.gateway_id}>
           <span className="notice__bar" aria-hidden="true" />
           <span>
@@ -108,6 +120,10 @@ export default function App() {
       ))}
 
       {tab === "lines" ? <Lines view={lines.view} failure={lines.failure} /> : null}
+
+      {tab === "gateways" ? (
+        <Gateways view={gateways.view} failure={gateways.failure} editor={editor} />
+      ) : null}
 
       {/* Rendered conditionally rather than hidden: `.shell` sets `display`,
           which beats the `hidden` attribute, so a hidden shell was drawn

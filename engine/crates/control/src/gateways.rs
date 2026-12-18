@@ -499,8 +499,13 @@ pub async fn put_config(
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             axum::Json(json!({
-                "error": "the configuration could not be published to the broker, \
-                          so nothing has changed",
+                // The publisher's own reason, not a paraphrase: "the broker
+                // connection is down" and "the broker did not hand it back"
+                // are different situations, and the second leaves a person
+                // with a configuration that may or may not be on the broker.
+                "error": format!(
+                    "the configuration was not published, so nothing has changed: {e}"
+                ),
                 "gateway_id": gateway,
                 "revision": revision,
             })),

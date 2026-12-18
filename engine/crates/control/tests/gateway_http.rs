@@ -789,12 +789,15 @@ async fn a_broker_that_refuses_the_publish_is_not_a_202() {
 
     let (status, body) = rig.put("gw1", &good_config("gw1", 4)).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    let error = body["error"].as_str().unwrap();
+    assert!(error.contains("nothing has changed"), "{body}");
+    // And *why*. "the broker connection is down" and "the broker did not hand
+    // it back within 3s" leave a person in different situations -- the second
+    // one does not know whether the configuration is on the broker -- so the
+    // reply carries the publisher's own sentence rather than a paraphrase.
     assert!(
-        body["error"]
-            .as_str()
-            .unwrap()
-            .contains("nothing has changed"),
-        "{body}"
+        error.contains("the client is disconnected"),
+        "the refusal does not say why the publish failed: {body}"
     );
     assert!(recorder.published().is_empty());
 }

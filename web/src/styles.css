@@ -871,3 +871,213 @@ body {
   color: var(--paper);
   background: var(--warn);
 }
+
+/* --- the gateway configuration form -------------------------------------
+   The first screen in this console that writes. It reads as a form on an
+   engraved panel rather than a web form: labels above, monospace wherever the
+   value goes on the wire, and every refusal shown under the field it is
+   about. */
+
+.gw__new {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  border-top: 1px solid var(--rule-faint);
+}
+
+.gw__form {
+  border-top: 2px solid var(--rule);
+  margin-top: 10px;
+}
+
+.form { padding: 0 20px 24px; }
+
+.form__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px 16px;
+  margin: 12px 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.field__label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.field__input {
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  padding: 5px 7px;
+  min-width: 0;
+  width: 100%;
+}
+
+.field__input--mono { font-family: var(--mono); }
+.field__input:focus-visible { outline: 2px solid var(--info); outline-offset: -1px; }
+.field__input[readonly] { background: var(--panel); color: var(--ink-soft); }
+
+.field__hint { font-size: 11px; color: var(--ink-soft); }
+
+.field__problem {
+  font-size: 11px;
+  color: var(--fault);
+  display: block;
+}
+
+.field--bad .field__input { border-color: var(--fault); }
+
+.form__source {
+  border: 1px solid var(--rule);
+  padding: 4px 14px 14px;
+  margin: 16px 0;
+  background: color-mix(in srgb, var(--panel) 40%, transparent);
+}
+
+.form__legend {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  padding: 0 6px;
+}
+
+.form__tags { margin-top: 12px; }
+
+.form__tags-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  border-bottom: 1px solid var(--rule-faint);
+  padding-bottom: 4px;
+}
+
+.form__tag {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.form__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: 6px;
+}
+
+.form__table th {
+  text-align: left;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  font-weight: 500;
+  padding: 4px 6px 4px 0;
+}
+
+.form__table td {
+  padding: 3px 6px 3px 0;
+  vertical-align: top;
+}
+
+.form__na { color: var(--ink-soft); }
+
+.form__add,
+.form__cancel,
+.form__remove-source {
+  font: inherit;
+  font-size: 11px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.form__add:hover,
+.form__cancel:hover,
+.form__remove-source:hover { background: var(--panel-deep); }
+
+.form__remove-source { margin-top: 12px; color: var(--fault); }
+
+.form__remove {
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--ink-soft);
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 3px 7px;
+  cursor: pointer;
+}
+
+.form__remove:hover { color: var(--fault); border-color: var(--rule); }
+
+.form__publish {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--paper);
+  background: var(--ink);
+  border: 1px solid var(--ink);
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.form__publish:hover { background: var(--ink-soft); border-color: var(--ink-soft); }
+.form__publish:disabled { opacity: 0.6; cursor: default; }
+
+.form__actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule-faint);
+}
+
+.form__count { font-size: 11px; color: var(--ink-soft); }
+.form__count code { font-family: var(--mono); }
+
+.form__note,
+.form__warn {
+  font-size: 11px;
+  color: var(--ink-soft);
+  margin: 10px 0 0;
+  max-width: 68ch;
+}
+
+.form__warn { color: var(--warn); }
+.form__warn code { font-family: var(--mono); }
+
+/* The gateway verdicts. Same vocabulary as the line verdicts above: a word
+   per column, coloured by IEC 60073, with the API's sentence beneath it. */
+.verdict--rejected,
+.verdict--failed { color: var(--fault); }
+.verdict--behind,
+.verdict--silent,
+.verdict--unconfigured { color: var(--warn); }
+.verdict--offline { color: var(--ink-soft); }
+
+.notice--good .notice__bar { background: var(--normal); }
+.notice--waiting .notice__bar { background: var(--info); }
