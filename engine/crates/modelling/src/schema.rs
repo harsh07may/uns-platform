@@ -801,6 +801,10 @@ pub enum Action {
     Activate,
     DeleteDraft,
     PublishConfig,
+    /// A browse of a device: not a change to anything, but an outward action
+    /// this service caused -- a session opened on somebody's PLC, with
+    /// credentials -- so it leaves the same trail a write does.
+    Discover,
 }
 
 impl Action {
@@ -810,6 +814,7 @@ impl Action {
             Action::Activate => "activate",
             Action::DeleteDraft => "delete_draft",
             Action::PublishConfig => "publish_config",
+            Action::Discover => "discover",
         }
     }
 }

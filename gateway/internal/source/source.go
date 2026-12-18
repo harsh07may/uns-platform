@@ -104,7 +104,8 @@ func Run(
 	// the retry loop it would be indistinguishable from an unreachable server:
 	// the deploy would sit out connectWait and then be reported failed, with
 	// the actual reason only in the log.
-	if err := insecureRefusal(cfg, allowInsecure); err != nil {
+	conn := connectionOf(cfg)
+	if err := insecureRefusal(conn, allowInsecure); err != nil {
 		return err
 	}
 
@@ -112,7 +113,7 @@ func Run(
 	// per attempt would churn a real server's trust list.
 	var certDER []byte
 	var key *rsa.PrivateKey
-	if needsCertificate(cfg) {
+	if needsCertificate(conn) {
 		var err error
 		certDER, key, err = selfSignedCert(string(cfg.SourceId))
 		if err != nil {
@@ -186,7 +187,7 @@ func session(
 ) (bool, error) {
 	sourceID := string(cfg.SourceId)
 
-	opts, err := clientOptions(ctx, cfg, allowInsecure, certDER, key)
+	opts, err := clientOptions(ctx, connectionOf(cfg), allowInsecure, certDER, key)
 	if err != nil {
 		return false, err
 	}
@@ -399,9 +400,70 @@ func queueSize(cfg contracts.Source) int {
 	return cfg.Opcua.QueueSize
 }
 
-func needsCertificate(cfg contracts.Source) bool {
-	return cfg.Opcua.SecurityPolicy != contracts.OpcuaSettingsSecurityPolicyNone ||
-		cfg.Opcua.SecurityMode != contracts.OpcuaSettingsSecurityModeNone
+// connection is how to reach an OPC UA server, with nothing in it about what
+// to collect once there.
+//
+// It exists because two things need to open a session: collection, from a
+// configured source, and discovery, from a DiscoveryRequest that deliberately
+// carries no tag list. Everything below the session -- endpoint matching,
+// certificates, authentication, and above all the refusal of an unencrypted
+// session -- is identical for both, and giving browse its own copy of that
+// path would be giving it its own copy of the one check that stops a
+// configuration turning encryption off for itself.
+type connection struct {
+	// what to call it in an error a person reads
+	sourceID    string
+	endpoint    string
+	policy      string
+	mode        string
+	username    string
+	passwordEnv string
+}
+
+func connectionOf(cfg contracts.Source) connection {
+	c := connection{
+		sourceID: string(cfg.SourceId),
+		endpoint: string(cfg.Opcua.Endpoint),
+		policy:   string(cfg.Opcua.SecurityPolicy),
+		mode:     string(cfg.Opcua.SecurityMode),
+	}
+	if cfg.Opcua.Username != nil {
+		c.username = *cfg.Opcua.Username
+	}
+	if cfg.Opcua.PasswordEnv != nil {
+		c.passwordEnv = *cfg.Opcua.PasswordEnv
+	}
+	return c
+}
+
+// connectionOfRequest reads the same connection out of a discovery request.
+//
+// The two spellings of these fields -- gateway-config's opcua_settings and
+// discovery-request's opcua_connection -- meet here, and TestConnectionFields
+// holds them to each other so a field added to one and not the other is caught
+// at build time rather than by a browse that quietly ignores a username.
+func connectionOfRequest(req contracts.DiscoveryRequest) connection {
+	if req.Opcua == nil {
+		return connection{sourceID: req.SourceId}
+	}
+	c := connection{
+		sourceID: req.SourceId,
+		endpoint: string(req.Opcua.Endpoint),
+		policy:   string(req.Opcua.SecurityPolicy),
+		mode:     string(req.Opcua.SecurityMode),
+	}
+	if req.Opcua.Username != nil {
+		c.username = *req.Opcua.Username
+	}
+	if req.Opcua.PasswordEnv != nil {
+		c.passwordEnv = *req.Opcua.PasswordEnv
+	}
+	return c
+}
+
+func needsCertificate(c connection) bool {
+	return c.policy != string(contracts.OpcuaSettingsSecurityPolicyNone) ||
+		c.mode != string(contracts.OpcuaSettingsSecurityModeNone)
 }
 
 // insecureRefusal reports why an unencrypted session may not be opened, or
@@ -409,19 +471,17 @@ func needsCertificate(cfg contracts.Source) bool {
 //
 // Either half being None drops protection, so the two are checked together
 // rather than letting a mixed pair pass whichever branch it is not caught by.
-func insecureRefusal(cfg contracts.Source, allowInsecure bool) error {
+func insecureRefusal(c connection, allowInsecure bool) error {
 	if allowInsecure {
 		return nil
 	}
-	policy := cfg.Opcua.SecurityPolicy
-	mode := cfg.Opcua.SecurityMode
-	if policy != contracts.OpcuaSettingsSecurityPolicyNone &&
-		mode != contracts.OpcuaSettingsSecurityModeNone {
+	if c.policy != string(contracts.OpcuaSettingsSecurityPolicyNone) &&
+		c.mode != string(contracts.OpcuaSettingsSecurityModeNone) {
 		return nil
 	}
 	return fmt.Errorf(
 		"source %s: security_policy %q with security_mode %q is unencrypted "+
-			"and GW_ALLOW_INSECURE is not set", cfg.SourceId, policy, mode)
+			"and GW_ALLOW_INSECURE is not set", c.sourceID, c.policy, c.mode)
 }
 
 // clientOptions builds the gopcua options for one attempt. Security is taken
@@ -429,28 +489,28 @@ func insecureRefusal(cfg contracts.Source, allowInsecure bool) error {
 // server's certificate, which only endpoint discovery supplies.
 func clientOptions(
 	ctx context.Context,
-	cfg contracts.Source,
+	c connection,
 	allowInsecure bool,
 	certDER []byte,
 	key *rsa.PrivateKey,
 ) ([]opcua.Option, error) {
-	sourceID := string(cfg.SourceId)
-	policy := string(cfg.Opcua.SecurityPolicy)
-	mode := string(cfg.Opcua.SecurityMode)
+	sourceID, policy, mode := c.sourceID, c.policy, c.mode
 
 	// Checked again here, not only in Run: clientOptions is what hands the
 	// security settings to the client, so the refusal belongs next to the
-	// place it would otherwise be bypassed.
-	if err := insecureRefusal(cfg, allowInsecure); err != nil {
+	// place it would otherwise be bypassed. Discovery reaches the client
+	// through this function too, and through no other, which is what keeps a
+	// browse from being a way around the gateway-wide switch.
+	if err := insecureRefusal(c, allowInsecure); err != nil {
 		return nil, err
 	}
 
-	authOpt, tokenType, err := authOption(cfg)
+	authOpt, tokenType, err := authOption(c)
 	if err != nil {
 		return nil, err
 	}
 
-	endpoints, err := opcua.GetEndpoints(ctx, string(cfg.Opcua.Endpoint))
+	endpoints, err := opcua.GetEndpoints(ctx, c.endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("source %s: get endpoints: %w", sourceID, err)
 	}
@@ -476,20 +536,20 @@ func clientOptions(
 	return opts, nil
 }
 
-func authOption(cfg contracts.Source) (opcua.Option, ua.UserTokenType, error) {
-	if cfg.Opcua.Username == nil || *cfg.Opcua.Username == "" {
+func authOption(c connection) (opcua.Option, ua.UserTokenType, error) {
+	if c.username == "" {
 		return opcua.AuthAnonymous(), ua.UserTokenTypeAnonymous, nil
 	}
-	if cfg.Opcua.PasswordEnv == nil || *cfg.Opcua.PasswordEnv == "" {
+	if c.passwordEnv == "" {
 		return nil, 0, fmt.Errorf("source %s: username %q without password_env",
-			cfg.SourceId, *cfg.Opcua.Username)
+			c.sourceID, c.username)
 	}
-	password := os.Getenv(*cfg.Opcua.PasswordEnv)
+	password := os.Getenv(c.passwordEnv)
 	if password == "" {
 		return nil, 0, fmt.Errorf("source %s: %s is not set in the environment",
-			cfg.SourceId, *cfg.Opcua.PasswordEnv)
+			c.sourceID, c.passwordEnv)
 	}
-	return opcua.AuthUsername(*cfg.Opcua.Username, password), ua.UserTokenTypeUserName, nil
+	return opcua.AuthUsername(c.username, password), ua.UserTokenTypeUserName, nil
 }
 
 // securityMode maps a configured mode name onto the OPC UA enum.

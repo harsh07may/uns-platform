@@ -49,6 +49,16 @@ pub struct AppState {
     pub figures: Arc<Figures>,
     /// Whether the broker connection is up, as the event loop last saw it.
     pub link: Arc<Link>,
+    /// Browses this service has published and is still waiting to hear back
+    /// about.
+    ///
+    /// Discovery is the one request/response exchange in this stack: every
+    /// other write publishes and then reads what the broker retains back. A
+    /// browse cannot work that way -- its answer is not state, it is an
+    /// answer to one question -- so the correlation id has to be matched up
+    /// here, between the handler that asked and the event loop that hears
+    /// the reply.
+    pub pending: Arc<crate::discover::Pending>,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -81,6 +91,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/v1/gateways/{gateway_id}/config",
             get(gateways::get_config).put(gateways::put_config),
+        )
+        // Discovery. `POST` because it makes the gateway do something, even
+        // though it stores nothing: a browse dials a device and reads its
+        // address space, which is neither safe nor idempotent in the sense
+        // `GET` promises.
+        .route(
+            "/v1/gateways/{gateway_id}/discover",
+            post(crate::discover::post_discover),
         )
         .with_state(state)
 }

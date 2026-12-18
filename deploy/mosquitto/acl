@@ -9,6 +9,8 @@ topic write raw/gw1/#
 topic write _meta/gw1/#
 topic read config/gw1/desired
 topic write config/gw1/reported
+topic read discover/gw1/request
+topic write discover/gw1/response
 
 # The rig gateway, which feeds the demo line. Same least privilege as gw1: its
 # own raw namespace, its own health, its own configuration.
@@ -17,6 +19,8 @@ topic write raw/gw_lab_1/#
 topic write _meta/gw_lab_1/#
 topic read config/gw_lab_1/desired
 topic write config/gw_lab_1/reported
+topic read discover/gw_lab_1/request
+topic write discover/gw_lab_1/response
 
 # The historian stores everything, so it reads the whole tree, and writes only
 # its own health and metrics.
@@ -58,3 +62,12 @@ topic read _meta/+/health
 # API must not be able to forge a gateway's report of what it is running, which
 # is the only evidence anyone has that a configuration was actually applied.
 topic write config/+/desired
+# Discovery, the one request/response exchange in this stack. The control API
+# asks and the gateway answers, so the grants are the mirror image of a
+# gateway's: it writes every gateway's request and reads every gateway's
+# answer. Neither topic is retained, and the pairing is per gateway on the
+# gateway's side, so a gateway still cannot answer a browse addressed to
+# another gateway -- the reason the handler checks the topic against the body
+# as well.
+topic write discover/+/request
+topic read discover/+/response

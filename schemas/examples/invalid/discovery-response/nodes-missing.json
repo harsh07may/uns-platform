@@ -1,0 +1,8 @@
+{
+  "gateway_id": "gw_lab_1",
+  "correlation_id": "0f8c2a4b6d1e3f50",
+  "source_id": "rig_plc",
+  "protocol": "opcua",
+  "status": "ok",
+  "ts": "2026-12-18T09:14:02.117Z"
+}

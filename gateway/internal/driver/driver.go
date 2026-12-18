@@ -88,25 +88,52 @@ type Driver interface {
 
 // Browser is a driver that can enumerate what a source offers, for the
 // onboarding UI. Optional: Modbus has no discovery to speak of -- a register
-// map is a document, not something on the wire -- so its driver will not
+// map is a document, not something on the wire -- so its driver does not
 // implement this, and the UI asks for a tag list instead.
+//
+// It takes a DiscoveryRequest, not a Source. A Source requires a tag list with
+// at least one entry, which is right -- a source with no tags collects nothing
+// -- but it means a device nobody has chosen tags on yet cannot be expressed
+// as one, and that device is the entire reason discovery exists. The request
+// carries a connection, which is strictly less than a source.
+//
+// Browsing must not change what the gateway is collecting. A Browse call is
+// a separate, short-lived connection; it never touches the running
+// configuration, and TestBrowseDoesNotTouchTheRunningConfiguration holds it to
+// that.
 type Browser interface {
-	Browse(ctx context.Context, cfg contracts.Source, path string) ([]Node, error)
+	Browse(ctx context.Context, req contracts.DiscoveryRequest) ([]Node, error)
 }
 
 // Node is one entry in a source's address space.
+//
+// This is the seam's own shape, kept in plain strings so a driver can fill it
+// in without reaching for generated enum types. internal/discover translates
+// it into contracts.DiscoveredNode for the wire, and that translation is where
+// DataType is checked against the platform's vocabulary: a driver that
+// reported a type nobody else knows has it dropped there rather than published.
 type Node struct {
 	// Address in the protocol's own spelling, ready to be put in a tag list.
 	Address string
 	// What to show a person.
 	Name string
-	// DataType in the platform's vocabulary, empty when the source does not
-	// say or the type has no representation here.
+	// DataType in the platform's vocabulary, as raw-envelope.schema.json
+	// spells it. Empty when the source does not say, or when the type has no
+	// representation here -- an OPC UA structure, say.
 	DataType string
 	// Whether this node has children worth asking for.
 	HasChildren bool
 	// Whether this node carries a value, as opposed to being only a folder.
 	Readable bool
+	// Sample is a value seen at this address while discovering, as text.
+	//
+	// Only discovery by observation produces one. A browse of an address space
+	// deliberately does not read values: on some OPC UA servers a read has
+	// side effects, and on all of them it is work nobody asked for.
+	Sample string
+	// Seen is how many messages arrived at this address during an observation
+	// window, and is zero for every other kind of discovery.
+	Seen int
 }
 
 // Registry is the set of protocols a gateway can actually collect from, keyed

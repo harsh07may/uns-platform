@@ -19,6 +19,7 @@ anyhow = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true }
 chrono = { workspace = true }
+getrandom = { workspace = true }
 clap = { workspace = true }
 rumqttc = { workspace = true }
 serde = { workspace = true }

@@ -2,6 +2,8 @@
 //! Message contracts generated from schemas/*.schema.json.
 
 pub mod config_reported;
+pub mod discovery_request;
+pub mod discovery_response;
 pub mod gateway_config;
 pub mod health;
 pub mod metrics;
@@ -9,9 +11,10 @@ pub mod raw_envelope;
 pub mod uns_envelope;
 
 // Hand-written, and declared here because this file is generated.
-// It holds the gateway-configuration rules the schema cannot express
-// -- the same split as the Go package, where source.go sits beside
-// the generated contracts.go. See its own module comment.
+// They hold the rules the schemas cannot express -- the same split
+// as the Go package, where source.go and discovery.go sit beside
+// the generated contracts.go. See their own module comments.
+pub mod discovery;
 pub mod shape;
 //
 // Modules are declared, not glob re-exported: typify emits its own

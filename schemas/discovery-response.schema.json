@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "discovery-response.schema.json",
+  "title": "DiscoveryResponse",
+  "description": "What a gateway found, published once to discover/<gateway-id>/response. NOT retained, for the same reason the request is not: an address space is a point-in-time answer, and a retained one would hand the next asker a device's shape as it was before someone rewired it.\n\nOne `nodes` array for every protocol, rather than a per-protocol result block. An OPC UA node and an observed MQTT topic are the same thing to the person reading them -- something collectable, with an address, a name, maybe a declared type and maybe a current value -- and the one field that made them look different, a sample payload, is simply absent for OPC UA. `protocol` stays, to say how the list was obtained, which is what the UI explains to the person; it does not select a different shape.\n\nThe pairing that matters is `status` against `error`: a successful discovery carries no error, an unsuccessful one carries one and finds nothing. As everywhere in this repository, that pairing is NOT written with oneOf or if/then -- see gateway-config.schema.json -- and is enforced by hand in contracts.ValidateDiscoveryResponse.\n\n`nodes` is REQUIRED, and an empty array is the answer when nothing was found, rather than the field being absent. That is a generator constraint, not a preference: for an optional array go-jsonschema emits `omitempty` and cargo-typify emits `skip_serializing_if = \"Vec::is_empty\"`, so an empty list and an absent field serialise identically. A rule of the form \"present when status is ok\" would therefore be violated by the gateway's own correct message about an empty folder -- the same class of silent generator defect as the oneOf one, recorded in CLAUDE.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["gateway_id", "correlation_id", "source_id", "protocol", "status", "ts", "nodes"],
+  "properties": {
+    "gateway_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$",
+      "description": "Which gateway answered."
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Copied from the request. An asker ignores a response whose id it is not waiting for."
+    },
+    "source_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$",
+      "description": "Copied from the request, so an editor can show the answer against the right card."
+    },
+    "protocol": {
+      "description": "Copied from the request. How the list was obtained: opcua by browsing the address space, mqtt by observing a filter, modbus_tcp not at all.",
+      "enum": ["opcua", "modbus_tcp", "mqtt"]
+    },
+    "status": {
+      "description": "ok: the gateway reached the device and `nodes` is what it found, which may legitimately be empty. refused: this gateway will not do this, and never would -- modbus_tcp has no discovery, and an insecure connection without the gateway-wide opt-in cannot succeed. failed: it tried and could not, which is worth retrying.",
+      "enum": ["ok", "refused", "failed"]
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the gateway finished discovering."
+    },
+    "path": {
+      "type": "string",
+      "description": "The path actually browsed, echoed so a UI assembling a tree knows which level it just received even if the request's `path` was empty and the gateway substituted the Objects folder."
+    },
+    "error": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Why, in words meant for the person onboarding the device. Present when status is refused or failed, absent when it is ok."
+    },
+    "truncated": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether `nodes` was cut short at the gateway's own limit. A folder with a hundred thousand children is a real thing on a large server, and a browse that returned all of them would be a message no broker should carry; saying so is better than a list that silently stops."
+    },
+    "nodes": {
+      "type": "array",
+      "maxItems": 5000,
+      "description": "What was found, in the order the device reported it. Empty when status is refused or failed, and legitimately empty when status is ok: a folder with no children, or a filter on which nothing was published during the window. Required, never absent -- see this schema's own description for why an optional array could not express that.",
+      "items": { "$ref": "#/$defs/discovered_node" }
+    }
+  },
+  "$defs": {
+    "discovered_node": {
+      "title": "DiscoveredNode",
+      "description": "One thing a source offers.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address", "name", "has_children", "readable"],
+      "properties": {
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The address in the protocol's own spelling -- an OPC UA node id, an MQTT topic -- ready to be put in a tag list unchanged. The same string a raw topic would carry, so what a person picks here is what lineage will show later."
+        },
+        "name": {
+          "type": "string",
+          "description": "What to show a person. The OPC UA browse name or display name; for MQTT, the topic. May be empty if the device offers nothing better than the address."
+        },
+        "data_type": {
+          "description": "The platform's own type vocabulary, as raw-envelope.schema.json spells it. Absent when the source does not declare one, or declares one this platform has no representation for -- an OPC UA structure, say. A node with no type can still be collected; the gateway will report whatever arrives.",
+          "enum": [
+            "Boolean",
+            "SByte",
+            "Byte",
+            "Int16",
+            "UInt16",
+            "Int32",
+            "UInt32",
+            "Int64",
+            "UInt64",
+            "Float",
+            "Double",
+            "String",
+            "DateTime"
+          ]
+        },
+        "has_children": {
+          "type": "boolean",
+          "description": "Whether browsing this address would return more. Lets a UI draw an expandable tree without a speculative browse of every leaf."
+        },
+        "readable": {
+          "type": "boolean",
+          "description": "Whether this node carries a value, as opposed to being only a folder. A node can be both: an OPC UA object with a Value attribute and children under it."
+        },
+        "sample": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "A value seen at this address while discovering, as text, truncated. Present only for discovery by observation -- MQTT -- where the payload is the only evidence of what a topic carries. Absent for OPC UA, where browsing reads the address space and not the values: a browse must not read a device's process values, because on some servers a read has side effects and on all of them it is work nobody asked for."
+        },
+        "seen": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many messages arrived at this address during the observation window. Present only with `sample`. A topic seen once in three seconds and one seen four hundred times are different things to someone choosing what to collect."
+        }
+      }
+    }
+  }
+}

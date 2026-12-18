@@ -1,0 +1,12 @@
+{
+  "gateway_id": "gw_lab_1",
+  "correlation_id": "0f8c2a4b6d1e3f50",
+  "source_id": "rig_plc",
+  "protocol": "opcua",
+  "recursive": true,
+  "opcua": {
+    "endpoint": "opc.tcp://testserver:4840",
+    "security_policy": "Basic256Sha256",
+    "security_mode": "SignAndEncrypt"
+  }
+}

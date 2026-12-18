@@ -1,0 +1,31 @@
+{
+  "gateway_id": "gw_lab_1",
+  "correlation_id": "0f8c2a4b6d1e3f50",
+  "source_id": "rig_plc",
+  "protocol": "opcua",
+  "status": "ok",
+  "ts": "2026-12-18T09:14:02Z",
+  "path": "i=85",
+  "nodes": [
+    {
+      "address": "ns=2;s=MagazineA",
+      "name": "MagazineA",
+      "has_children": true,
+      "readable": false
+    },
+    {
+      "address": "ns=2;s=Conveyor.SpeedRaw",
+      "name": "SpeedRaw",
+      "data_type": "Int32",
+      "has_children": false,
+      "readable": true
+    },
+    {
+      "address": "ns=2;s=Conveyor.Running",
+      "name": "Running",
+      "data_type": "Boolean",
+      "has_children": false,
+      "readable": true
+    }
+  ]
+}

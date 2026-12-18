@@ -1,0 +1,11 @@
+{
+  "gateway_id": "gw_site_b",
+  "correlation_id": "browse-7f2a91c4-0b",
+  "source_id": "line_plc",
+  "protocol": "opcua",
+  "status": "failed",
+  "ts": "2026-12-18T09:15:22Z",
+  "path": "ns=2;s=MagazineA",
+  "error": "source line_plc: connect: dial tcp 10.3.0.14:4840: i/o timeout",
+  "nodes": []
+}

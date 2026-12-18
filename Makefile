@@ -75,9 +75,10 @@ gen-rust: $(WIRE_SCHEMAS)
 		done; \
 		echo ""; \
 		echo "// Hand-written, and declared here because this file is generated."; \
-		echo "// It holds the gateway-configuration rules the schema cannot express"; \
-		echo "// -- the same split as the Go package, where source.go sits beside"; \
-		echo "// the generated contracts.go. See its own module comment."; \
+		echo "// They hold the rules the schemas cannot express -- the same split"; \
+		echo "// as the Go package, where source.go and discovery.go sit beside"; \
+		echo "// the generated contracts.go. See their own module comments."; \
+		echo "pub mod discovery;"; \
 		echo "pub mod shape;"; \
 		echo "//"; \
 		echo "// Modules are declared, not glob re-exported: typify emits its own"; \

@@ -334,3 +334,13 @@ func (s *sourceStates) snapshot() map[string]health.SourceState {
 	}
 	return out
 }
+
+// Drivers is the set of protocols this gateway can speak.
+//
+// Exposed for discovery, which dispatches on protocol exactly as the
+// supervisor does and must agree with it: a protocol that can be collected
+// from should be browsable, and one that cannot be collected from must not be
+// offered as browsable. Two registries would let those drift.
+func (s *supervisor) Drivers() driver.Registry {
+	return s.drivers
+}

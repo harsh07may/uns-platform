@@ -116,6 +116,7 @@ async fn rig(cache: Cache) -> (Rig, tokio::task::JoinHandle<()>) {
         actor: "test-token".to_string(),
         figures: Arc::new(Figures::new()),
         link: Arc::clone(&link),
+        pending: Default::default(),
     });
     (
         Rig {

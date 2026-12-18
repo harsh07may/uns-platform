@@ -76,6 +76,16 @@ pub fn classify(topic: &str) -> TopicKind {
     if topic.starts_with("config/") {
         return TopicKind::Ignore;
     }
+    // Discovery, like configuration, is control traffic rather than history.
+    // This subscription is `#`, so a browse arrives here, and without this
+    // line it would fall through to the UNS branch below and be counted as a
+    // malformed UNS envelope -- one decode error per browse, for a message
+    // that was never history. Nothing is lost by dropping it: what a browse
+    // found is recorded in `control_audit`, which keeps the document as the
+    // gateway answered it.
+    if topic.starts_with("discover/") {
+        return TopicKind::Ignore;
+    }
     if let Some(rest) = topic.strip_prefix("_meta/") {
         // _meta/<service>/health and _meta/<service>/metrics.
         return match rest.split_once('/') {

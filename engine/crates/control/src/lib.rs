@@ -19,6 +19,7 @@
 pub mod api;
 pub mod auth;
 pub mod cache;
+pub mod discover;
 pub mod engine;
 pub mod gateways;
 pub mod health;

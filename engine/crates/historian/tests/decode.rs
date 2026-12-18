@@ -18,6 +18,12 @@ fn classify_sorts_topics_by_namespace() {
     assert_eq!(classify("_meta/historian/metrics"), TopicKind::MetaMetrics);
     assert_eq!(classify("config/gw1/desired"), TopicKind::Ignore);
     assert_eq!(classify("config/gw1/reported"), TopicKind::Ignore);
+    // Discovery is control traffic. This subscription is `#`, so if it were
+    // not ignored it would be decoded as a UNS envelope and counted as a
+    // malformed one -- a decode error per browse, on a message that is not
+    // history.
+    assert_eq!(classify("discover/gw1/request"), TopicKind::Ignore);
+    assert_eq!(classify("discover/gw1/response"), TopicKind::Ignore);
     assert_eq!(classify("demo/lab/press1/temperature"), TopicKind::Uns);
 }
 

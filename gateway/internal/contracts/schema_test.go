@@ -171,6 +171,14 @@ func decoders() map[string]func([]byte) (any, error) {
 		"metrics":         func(b []byte) (any, error) { v := &Metrics{}; return v, json.Unmarshal(b, v) },
 		"gateway-config":  func(b []byte) (any, error) { v := &GatewayConfig{}; return v, json.Unmarshal(b, v) },
 		"config-reported": func(b []byte) (any, error) { v := &ConfigReported{}; return v, json.Unmarshal(b, v) },
+		"discovery-request": func(b []byte) (any, error) {
+			v := &DiscoveryRequest{}
+			return v, json.Unmarshal(b, v)
+		},
+		"discovery-response": func(b []byte) (any, error) {
+			v := &DiscoveryResponse{}
+			return v, json.Unmarshal(b, v)
+		},
 	}
 }
 

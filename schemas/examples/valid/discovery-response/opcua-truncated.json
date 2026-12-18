@@ -1,0 +1,19 @@
+{
+  "gateway_id": "gw_lab_1",
+  "correlation_id": "0f8c2a4b6d1e3f50",
+  "source_id": "rig_plc",
+  "protocol": "opcua",
+  "status": "ok",
+  "ts": "2026-12-18T09:14:02Z",
+  "path": "ns=3;s=DB_Everything",
+  "truncated": true,
+  "nodes": [
+    {
+      "address": "ns=3;s=DB_Everything.Tag0001",
+      "name": "Tag0001",
+      "data_type": "Double",
+      "has_children": false,
+      "readable": true
+    }
+  ]
+}

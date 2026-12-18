@@ -12,6 +12,7 @@ use anyhow::{Context, Result};
 use chrono::Duration;
 use clap::Parser;
 use control::cache::{Cache, FILTERS};
+use control::discover::{Pending, RESPONSE_FILTER};
 use control::http::{router, AppState};
 use control::overview::DEFAULT_STALENESS_HORIZON;
 use control::SERVICE;
@@ -126,8 +127,13 @@ async fn main() -> Result<()> {
         Arc::clone(&cache),
         Arc::clone(&link),
     );
+    // Shared with the HTTP handler: it registers a correlation id before
+    // publishing, the event loop below hands the answer back by that id.
+    let pending = Arc::new(Pending::default());
+
     let mqtt_cache = Arc::clone(&cache);
     let mqtt_link = Arc::clone(&link);
+    let mqtt_pending = Arc::clone(&pending);
     tokio::spawn(async move {
         loop {
             match eventloop.poll().await {
@@ -139,16 +145,30 @@ async fn main() -> Result<()> {
                     // `should_subscribe` exists for, and the same one here
                     // would leave the console showing a configuration frozen
                     // at whenever the connection dropped.
-                    for f in FILTERS {
+                    // Discovery answers go on the same subscription set, so
+                    // a reconnection restores them too. They are not
+                    // retained: a browse that was in flight when the
+                    // connection dropped is lost, and the handler's timeout
+                    // is what reports that.
+                    for f in FILTERS.iter().copied().chain([RESPONSE_FILTER]) {
                         if let Err(e) = mqtt.subscribe(f, QoS::AtLeastOnce).await {
                             tracing::error!(filter = f, error = %e, "subscribe failed");
                         }
                     }
-                    tracing::info!("subscribed to retained configuration and health");
+                    tracing::info!(
+                        "subscribed to retained configuration and health, and to discovery answers"
+                    );
                 }
                 Ok(Event::Incoming(Packet::Publish(p))) => {
                     let topic = String::from_utf8_lossy(&p.topic).to_string();
-                    if mqtt_cache.write().await.apply(&topic, &p.payload) {
+                    // A discovery answer is not cache state, so it is offered
+                    // to the waiting handler first and only falls through if
+                    // nobody is waiting for it -- which happens whenever a
+                    // browse has already timed out, or when another control
+                    // replica asked. `apply` ignores the topic either way.
+                    if mqtt_pending.deliver(&topic, &p.payload).await {
+                        tracing::debug!(topic = %topic, "discovery answer delivered");
+                    } else if mqtt_cache.write().await.apply(&topic, &p.payload) {
                         tracing::debug!(topic = %topic, "retained state updated");
                     }
                 }
@@ -176,6 +196,7 @@ async fn main() -> Result<()> {
         actor: args.actor,
         figures,
         link,
+        pending,
     });
 
     let listener = tokio::net::TcpListener::bind(&args.listen)

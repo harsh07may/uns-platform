@@ -132,14 +132,15 @@ func TestHalfInsecureIsStillInsecure(t *testing.T) {
 				Tags:           []string{"ns=2;s=A"},
 			},
 		}
-		err := insecureRefusal(cfg, false)
+		conn := connectionOf(cfg)
+		err := insecureRefusal(conn, false)
 		if tc.refuse && err == nil {
 			t.Errorf("policy %s with mode %s must be refused", tc.policy, tc.mode)
 		}
 		if !tc.refuse && err != nil {
 			t.Errorf("policy %s with mode %s is encrypted: %v", tc.policy, tc.mode, err)
 		}
-		if err := insecureRefusal(cfg, true); err != nil {
+		if err := insecureRefusal(conn, true); err != nil {
 			t.Errorf("policy %s with mode %s must be allowed by the opt-in: %v",
 				tc.policy, tc.mode, err)
 		}

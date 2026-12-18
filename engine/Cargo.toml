@@ -37,3 +37,7 @@ tower = { version = "0.5.3", features = ["util"] }
 # One trait with an async method, for the publish seam in control.
 async-trait = "0.1.89"
 url = "2.5.4"
+# The system random source, for correlation ids. Already in the tree as a
+# transitive dependency of several crates; named here so the one place that
+# needs unpredictable bytes asks for them rather than improvising from a clock.
+getrandom = "0.4.3"

@@ -176,6 +176,7 @@ async fn rig(cache: Cache, recorder: Arc<Recorder>) -> Rig {
         actor: ACTOR.to_string(),
         figures: Arc::clone(&figures),
         link: Arc::new(Link::new()),
+        pending: Default::default(),
     });
     Rig {
         app: router(state),

@@ -181,6 +181,16 @@ fn exactly_one_settings_block(s: &Source, problems: &mut Vec<String>) {
 /// matches `raw/x`, and `raw` with no slash matches only the topic `raw`,
 /// which is not inside the namespace at all. Comparing prefixes as text gets
 /// every one of those wrong.
+///
+/// Public, and named rather than copied, because discovery asks the same
+/// question of a filter somebody typed into a browse. Two implementations of
+/// "could this reach our own namespaces" would be two chances to get the
+/// wildcard cases wrong, and the one in the browse path is the one nobody
+/// would think to test.
+pub fn matches_reserved_filter(filter: &str) -> Option<&'static str> {
+    matches_reserved(filter)
+}
+
 fn matches_reserved(filter: &str) -> Option<&'static str> {
     RESERVED
         .iter()

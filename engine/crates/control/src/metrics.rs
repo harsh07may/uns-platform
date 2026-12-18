@@ -25,6 +25,8 @@ figures! {
     Unauthorised => "control_unauthorised_total", Counter, "Requests refused for a missing or wrong bearer token.";
     ReachabilityWarnings => "control_reachability_warnings_total", Counter, "Reachability findings reported to a caller, over every write and validation.";
     AuditWriteFailures => "control_audit_write_failures_total", Counter, "Audit rows that could not be written. Any value above zero means the trail has holes.";
+    DiscoveriesRequested => "control_discoveries_requested_total", Counter, "Device browses asked for, whatever came of them.";
+    DiscoveriesUnanswered => "control_discoveries_unanswered_total", Counter, "Browses where the gateway never answered in time. A rising share of requested means gateways that are offline, overloaded, or not subscribed to their own discover topic.";
     DraftsOutstanding => "control_drafts_outstanding", Gauge, "Model revisions in the draft state, read at scrape time.";
     GatewaysBehind => "control_gateways_behind", Gauge, "Gateways whose reported revision is below their desired one, read at scrape time.";
     GatewaysSilent => "control_gateways_silent", Gauge, "Gateways with a desired configuration that have never reported anything.";

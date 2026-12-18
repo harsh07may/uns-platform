@@ -19,6 +19,7 @@ import (
 	"uns/gateway/internal/bootstrap"
 	"uns/gateway/internal/buffer"
 	"uns/gateway/internal/config"
+	"uns/gateway/internal/discover"
 	"uns/gateway/internal/health"
 	"uns/gateway/internal/publish"
 	"uns/gateway/internal/raw"
@@ -125,12 +126,23 @@ func run() error {
 	// message, which the broker sends as soon as the subscription is made, is
 	// not missed.
 	deploys := newDeployHandler()
+	discoveries := newDiscoverHandler()
 
 	willTopic, willPayload := health.Will(settings.GatewayID)
 	opts := brokerOptions(settings, settings.GatewayID,
 		&mqtt.Will{Topic: willTopic, Payload: willPayload})
-	opts.Subscriptions = []string{config.DesiredTopic(settings.GatewayID)}
-	opts.OnMessage = deploys.handle
+	opts.Subscriptions = []string{
+		config.DesiredTopic(settings.GatewayID),
+		discover.RequestTopic(settings.GatewayID),
+	}
+	// One callback for both subscriptions, because the client has one. Each
+	// handler ignores a topic that is not its own, so the dispatch is the
+	// topic check they already do rather than a table here that could disagree
+	// with them.
+	opts.OnMessage = func(topic string, payload []byte) {
+		deploys.handle(topic, payload)
+		discoveries.handle(topic, payload)
+	}
 	client, err := mqtt.Connect(ctx, opts)
 	if err != nil {
 		return err
@@ -230,6 +242,11 @@ func run() error {
 	// is redelivered on every reconnect and HandleDesired ignores a revision
 	// at or below the one running.
 	deploys.init(ctx, client, settings, sup, states)
+	// Discovery is ready as soon as the client is. It reads no configuration
+	// and changes none, so unlike a deploy there is nothing for it to wait
+	// for: a gateway with no configuration at all can still be asked what a
+	// device offers, which is exactly the state someone onboarding one is in.
+	discoveries.init(ctx, client, settings, sup.Drivers())
 
 	<-ctx.Done()
 	slog.Info("stopping")

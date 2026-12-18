@@ -36,6 +36,22 @@ pub trait Publisher: Send + Sync {
     /// configuration that could not be published has not been applied, and
     /// saying otherwise is the failure this codebase keeps meeting.
     async fn publish_retained(&self, topic: &str, payload: Vec<u8>) -> Result<(), String>;
+
+    /// Publishes `payload` on `topic` without retaining it.
+    ///
+    /// For messages whose whole value is being current: a discovery request,
+    /// which a gateway must not be handed again on its next reconnect, and
+    /// which nobody subscribing later should be given as though it were a
+    /// question still being asked.
+    ///
+    /// Returns `Ok` once the broker has taken the message, which is less than
+    /// `publish_retained` promises and is all that can be promised here.
+    /// Retained confirmation works by reading one's own message back out of
+    /// the retained cache; there is nothing to read back for a message that is
+    /// not retained, so the connection being up is the strongest statement
+    /// available. What confirms a discovery request is the answer to it, and
+    /// the caller is already waiting for that.
+    async fn publish_unretained(&self, topic: &str, payload: Vec<u8>) -> Result<(), String>;
 }
 
 /// How long the broker gets to hand a published configuration back.
@@ -169,6 +185,26 @@ impl Publisher for BrokerPublisher {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     }
+
+    async fn publish_unretained(&self, topic: &str, payload: Vec<u8>) -> Result<(), String> {
+        // The same first check as the retained path, and here it is the only
+        // one there can be: `AsyncClient::publish` queues and returns Ok with
+        // the broker down, and an unretained message cannot be read back to
+        // find out whether it ever left. Without this, a request published
+        // into a dead connection would be answered with a 25-second wait and
+        // "the gateway did not answer", pointing the person at a gateway that
+        // was never asked.
+        if !self.link.is_up() {
+            return Err("the broker connection is down".to_string());
+        }
+        // QoS 1, so the broker acknowledges it, and not retained: a gateway
+        // that is offline now must not be handed this question when it
+        // returns. See discovery-request.schema.json.
+        self.client
+            .publish(topic, QoS::AtLeastOnce, false, payload)
+            .await
+            .map_err(|e| e.to_string())
+    }
 }
 
 /// A publisher that refuses everything, for a service started without a
@@ -181,6 +217,10 @@ pub struct NoPublisher;
 #[async_trait]
 impl Publisher for NoPublisher {
     async fn publish_retained(&self, _topic: &str, _payload: Vec<u8>) -> Result<(), String> {
+        Err("this service has no broker connection".to_string())
+    }
+
+    async fn publish_unretained(&self, _topic: &str, _payload: Vec<u8>) -> Result<(), String> {
         Err("this service has no broker connection".to_string())
     }
 }
@@ -225,6 +265,22 @@ impl Publisher for Recorder {
         if let Some(why) = &self.refuse {
             return Err(why.clone());
         }
+        self.published
+            .lock()
+            .expect("recorder lock")
+            .push((topic.to_string(), payload));
+        Ok(())
+    }
+
+    async fn publish_unretained(&self, topic: &str, payload: Vec<u8>) -> Result<(), String> {
+        if let Some(why) = &self.refuse {
+            return Err(why.clone());
+        }
+        // Recorded in the same list, deliberately. A test asserting what was
+        // published cares about the topic and the bytes; whether the retain
+        // flag was set is asserted by the handler tests that read it, and
+        // keeping two lists would let a handler publish to the wrong one
+        // without any test noticing.
         self.published
             .lock()
             .expect("recorder lock")

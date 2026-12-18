@@ -85,6 +85,458 @@ func (j *ConfigReported) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// One thing a source offers.
+type DiscoveredNode struct {
+	// The address in the protocol's own spelling -- an OPC UA node id, an MQTT topic
+	// -- ready to be put in a tag list unchanged. The same string a raw topic would
+	// carry, so what a person picks here is what lineage will show later.
+	Address string `json:"address"`
+
+	// The platform's own type vocabulary, as raw-envelope.schema.json spells it.
+	// Absent when the source does not declare one, or declares one this platform has
+	// no representation for -- an OPC UA structure, say. A node with no type can
+	// still be collected; the gateway will report whatever arrives.
+	DataType *DiscoveredNodeDataType `json:"data_type,omitempty"`
+
+	// Whether browsing this address would return more. Lets a UI draw an expandable
+	// tree without a speculative browse of every leaf.
+	HasChildren bool `json:"has_children"`
+
+	// What to show a person. The OPC UA browse name or display name; for MQTT, the
+	// topic. May be empty if the device offers nothing better than the address.
+	Name string `json:"name"`
+
+	// Whether this node carries a value, as opposed to being only a folder. A node
+	// can be both: an OPC UA object with a Value attribute and children under it.
+	Readable bool `json:"readable"`
+
+	// A value seen at this address while discovering, as text, truncated. Present
+	// only for discovery by observation -- MQTT -- where the payload is the only
+	// evidence of what a topic carries. Absent for OPC UA, where browsing reads the
+	// address space and not the values: a browse must not read a device's process
+	// values, because on some servers a read has side effects and on all of them it
+	// is work nobody asked for.
+	Sample *string `json:"sample,omitempty"`
+
+	// How many messages arrived at this address during the observation window.
+	// Present only with `sample`. A topic seen once in three seconds and one seen
+	// four hundred times are different things to someone choosing what to collect.
+	Seen *int `json:"seen,omitempty"`
+}
+
+type DiscoveredNodeDataType string
+
+const DiscoveredNodeDataTypeBoolean DiscoveredNodeDataType = "Boolean"
+const DiscoveredNodeDataTypeByte DiscoveredNodeDataType = "Byte"
+const DiscoveredNodeDataTypeDateTime DiscoveredNodeDataType = "DateTime"
+const DiscoveredNodeDataTypeDouble DiscoveredNodeDataType = "Double"
+const DiscoveredNodeDataTypeFloat DiscoveredNodeDataType = "Float"
+const DiscoveredNodeDataTypeInt16 DiscoveredNodeDataType = "Int16"
+const DiscoveredNodeDataTypeInt32 DiscoveredNodeDataType = "Int32"
+const DiscoveredNodeDataTypeInt64 DiscoveredNodeDataType = "Int64"
+const DiscoveredNodeDataTypeSByte DiscoveredNodeDataType = "SByte"
+const DiscoveredNodeDataTypeString DiscoveredNodeDataType = "String"
+const DiscoveredNodeDataTypeUInt16 DiscoveredNodeDataType = "UInt16"
+const DiscoveredNodeDataTypeUInt32 DiscoveredNodeDataType = "UInt32"
+const DiscoveredNodeDataTypeUInt64 DiscoveredNodeDataType = "UInt64"
+
+var enumValues_DiscoveredNodeDataType = []interface{}{
+	"Boolean",
+	"SByte",
+	"Byte",
+	"Int16",
+	"UInt16",
+	"Int32",
+	"UInt32",
+	"Int64",
+	"UInt64",
+	"Float",
+	"Double",
+	"String",
+	"DateTime",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DiscoveredNodeDataType) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_DiscoveredNodeDataType {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_DiscoveredNodeDataType, v)
+	}
+	*j = DiscoveredNodeDataType(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DiscoveredNode) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["address"]; raw != nil && !ok {
+		return fmt.Errorf("field address in DiscoveredNode: required")
+	}
+	if _, ok := raw["has_children"]; raw != nil && !ok {
+		return fmt.Errorf("field has_children in DiscoveredNode: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in DiscoveredNode: required")
+	}
+	if _, ok := raw["readable"]; raw != nil && !ok {
+		return fmt.Errorf("field readable in DiscoveredNode: required")
+	}
+	type Plain DiscoveredNode
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if len(plain.Address) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "address", 1)
+	}
+	if plain.Sample != nil && len(*plain.Sample) > 512 {
+		return fmt.Errorf("field %s length: must be <= %d", "sample", 512)
+	}
+	if plain.Seen != nil && 1 > *plain.Seen {
+		return fmt.Errorf("field %s: must be >= %v", "seen", 1)
+	}
+	*j = DiscoveredNode(plain)
+	return nil
+}
+
+// Asks a gateway what a device offers, published to discover/<gateway-id>/request.
+// NOT retained: an address space is a point-in-time answer about a device that may
+// be reconfigured between asks, and a retained request would be redelivered to a
+// gateway on every reconnect, so a browse nobody asked for would run after each
+// outage. The gateway answers once on discover/<gateway-id>/response, carrying the
+// same correlation_id.
+//
+// This carries a connection, not a source. A source is what
+// gateway-config.schema.json defines, and its tag list is required with minItems 1
+// -- correctly, since a source with no tags collects nothing -- so a device nobody
+// has chosen tags on yet cannot be expressed as one. What is needed to browse is
+// strictly less than what is needed to collect, and that is the boundary here. The
+// connection fields are therefore spelled twice, once per schema;
+// discovery_parity_test.go holds the two spellings to each other, so a field added
+// to one and not the other fails the build rather than drifting.
+//
+// The settings block is chosen by `protocol`, the same discriminated-sibling shape
+// gateway-config uses, and for the same reason: neither go-jsonschema nor
+// cargo-typify can express a union. Here there are only two blocks, because
+// modbus_tcp has no discovery -- see the response schema.
+type DiscoveryRequest struct {
+	// Echoed in the response. The asker matches answers by it and ignores any it is
+	// not waiting for, which is what makes two people browsing two devices at once
+	// safe.
+	CorrelationId string `json:"correlation_id"`
+
+	// Which gateway is being asked. Present although the topic already names it, so a
+	// request that reached the wrong gateway is refused rather than answered: the
+	// same reason gateway-config carries one.
+	GatewayId string `json:"gateway_id"`
+
+	// Mqtt corresponds to the JSON schema field "mqtt".
+	Mqtt *MqttConnection `json:"mqtt,omitempty"`
+
+	// Opcua corresponds to the JSON schema field "opcua".
+	Opcua *OpcuaConnection `json:"opcua,omitempty"`
+
+	// Where to browse from. An OPC UA node id, empty or absent for the Objects
+	// folder. Meaningless for the other protocols, which return a flat list.
+	Path *string `json:"path,omitempty"`
+
+	// Which driver would collect from this source, and which settings object applies.
+	Protocol DiscoveryRequestProtocol `json:"protocol"`
+
+	// The source id this connection would be configured under. Carried so the answer
+	// can be shown against the right card in an editor; the gateway does not look it
+	// up in the configuration it is running, and discovery never touches that
+	// configuration.
+	SourceId string `json:"source_id"`
+}
+
+type DiscoveryRequestProtocol string
+
+const DiscoveryRequestProtocolModbusTcp DiscoveryRequestProtocol = "modbus_tcp"
+const DiscoveryRequestProtocolMqtt DiscoveryRequestProtocol = "mqtt"
+const DiscoveryRequestProtocolOpcua DiscoveryRequestProtocol = "opcua"
+
+var enumValues_DiscoveryRequestProtocol = []interface{}{
+	"opcua",
+	"modbus_tcp",
+	"mqtt",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DiscoveryRequestProtocol) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_DiscoveryRequestProtocol {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_DiscoveryRequestProtocol, v)
+	}
+	*j = DiscoveryRequestProtocol(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DiscoveryRequest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["correlation_id"]; raw != nil && !ok {
+		return fmt.Errorf("field correlation_id in DiscoveryRequest: required")
+	}
+	if _, ok := raw["gateway_id"]; raw != nil && !ok {
+		return fmt.Errorf("field gateway_id in DiscoveryRequest: required")
+	}
+	if _, ok := raw["protocol"]; raw != nil && !ok {
+		return fmt.Errorf("field protocol in DiscoveryRequest: required")
+	}
+	if _, ok := raw["source_id"]; raw != nil && !ok {
+		return fmt.Errorf("field source_id in DiscoveryRequest: required")
+	}
+	type Plain DiscoveryRequest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]+$`, string(plain.CorrelationId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "CorrelationId", `^[A-Za-z0-9_-]+$`)
+	}
+	if len(plain.CorrelationId) < 8 {
+		return fmt.Errorf("field %s length: must be >= %d", "correlation_id", 8)
+	}
+	if len(plain.CorrelationId) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "correlation_id", 64)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.GatewayId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "GatewayId", `^[a-z0-9_]+$`)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.SourceId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "SourceId", `^[a-z0-9_]+$`)
+	}
+	*j = DiscoveryRequest(plain)
+	return nil
+}
+
+// What a gateway found, published once to discover/<gateway-id>/response. NOT
+// retained, for the same reason the request is not: an address space is a
+// point-in-time answer, and a retained one would hand the next asker a device's
+// shape as it was before someone rewired it.
+//
+// One `nodes` array for every protocol, rather than a per-protocol result block.
+// An OPC UA node and an observed MQTT topic are the same thing to the person
+// reading them -- something collectable, with an address, a name, maybe a declared
+// type and maybe a current value -- and the one field that made them look
+// different, a sample payload, is simply absent for OPC UA. `protocol` stays, to
+// say how the list was obtained, which is what the UI explains to the person; it
+// does not select a different shape.
+//
+// The pairing that matters is `status` against `error`: a successful discovery
+// carries no error, an unsuccessful one carries one and finds nothing. As
+// everywhere in this repository, that pairing is NOT written with oneOf or if/then
+// -- see gateway-config.schema.json -- and is enforced by hand in
+// contracts.ValidateDiscoveryResponse.
+//
+// `nodes` is REQUIRED, and an empty array is the answer when nothing was found,
+// rather than the field being absent. That is a generator constraint, not a
+// preference: for an optional array go-jsonschema emits `omitempty` and
+// cargo-typify emits `skip_serializing_if = "Vec::is_empty"`, so an empty list and
+// an absent field serialise identically. A rule of the form "present when status
+// is ok" would therefore be violated by the gateway's own correct message about an
+// empty folder -- the same class of silent generator defect as the oneOf one,
+// recorded in CLAUDE.md.
+type DiscoveryResponse struct {
+	// Copied from the request. An asker ignores a response whose id it is not waiting
+	// for.
+	CorrelationId string `json:"correlation_id"`
+
+	// Why, in words meant for the person onboarding the device. Present when status
+	// is refused or failed, absent when it is ok.
+	Error *string `json:"error,omitempty"`
+
+	// Which gateway answered.
+	GatewayId string `json:"gateway_id"`
+
+	// What was found, in the order the device reported it. Empty when status is
+	// refused or failed, and legitimately empty when status is ok: a folder with no
+	// children, or a filter on which nothing was published during the window.
+	// Required, never absent -- see this schema's own description for why an optional
+	// array could not express that.
+	Nodes []DiscoveredNode `json:"nodes"`
+
+	// The path actually browsed, echoed so a UI assembling a tree knows which level
+	// it just received even if the request's `path` was empty and the gateway
+	// substituted the Objects folder.
+	Path *string `json:"path,omitempty"`
+
+	// Copied from the request. How the list was obtained: opcua by browsing the
+	// address space, mqtt by observing a filter, modbus_tcp not at all.
+	Protocol DiscoveryResponseProtocol `json:"protocol"`
+
+	// Copied from the request, so an editor can show the answer against the right
+	// card.
+	SourceId string `json:"source_id"`
+
+	// ok: the gateway reached the device and `nodes` is what it found, which may
+	// legitimately be empty. refused: this gateway will not do this, and never would
+	// -- modbus_tcp has no discovery, and an insecure connection without the
+	// gateway-wide opt-in cannot succeed. failed: it tried and could not, which is
+	// worth retrying.
+	Status DiscoveryResponseStatus `json:"status"`
+
+	// Whether `nodes` was cut short at the gateway's own limit. A folder with a
+	// hundred thousand children is a real thing on a large server, and a browse that
+	// returned all of them would be a message no broker should carry; saying so is
+	// better than a list that silently stops.
+	Truncated bool `json:"truncated,omitempty"`
+
+	// When the gateway finished discovering.
+	Ts time.Time `json:"ts"`
+}
+
+type DiscoveryResponseProtocol string
+
+const DiscoveryResponseProtocolModbusTcp DiscoveryResponseProtocol = "modbus_tcp"
+const DiscoveryResponseProtocolMqtt DiscoveryResponseProtocol = "mqtt"
+const DiscoveryResponseProtocolOpcua DiscoveryResponseProtocol = "opcua"
+
+var enumValues_DiscoveryResponseProtocol = []interface{}{
+	"opcua",
+	"modbus_tcp",
+	"mqtt",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DiscoveryResponseProtocol) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_DiscoveryResponseProtocol {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_DiscoveryResponseProtocol, v)
+	}
+	*j = DiscoveryResponseProtocol(v)
+	return nil
+}
+
+type DiscoveryResponseStatus string
+
+const DiscoveryResponseStatusFailed DiscoveryResponseStatus = "failed"
+const DiscoveryResponseStatusOk DiscoveryResponseStatus = "ok"
+const DiscoveryResponseStatusRefused DiscoveryResponseStatus = "refused"
+
+var enumValues_DiscoveryResponseStatus = []interface{}{
+	"ok",
+	"refused",
+	"failed",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DiscoveryResponseStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_DiscoveryResponseStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_DiscoveryResponseStatus, v)
+	}
+	*j = DiscoveryResponseStatus(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DiscoveryResponse) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["correlation_id"]; raw != nil && !ok {
+		return fmt.Errorf("field correlation_id in DiscoveryResponse: required")
+	}
+	if _, ok := raw["gateway_id"]; raw != nil && !ok {
+		return fmt.Errorf("field gateway_id in DiscoveryResponse: required")
+	}
+	if _, ok := raw["nodes"]; raw != nil && !ok {
+		return fmt.Errorf("field nodes in DiscoveryResponse: required")
+	}
+	if _, ok := raw["protocol"]; raw != nil && !ok {
+		return fmt.Errorf("field protocol in DiscoveryResponse: required")
+	}
+	if _, ok := raw["source_id"]; raw != nil && !ok {
+		return fmt.Errorf("field source_id in DiscoveryResponse: required")
+	}
+	if _, ok := raw["status"]; raw != nil && !ok {
+		return fmt.Errorf("field status in DiscoveryResponse: required")
+	}
+	if _, ok := raw["ts"]; raw != nil && !ok {
+		return fmt.Errorf("field ts in DiscoveryResponse: required")
+	}
+	type Plain DiscoveryResponse
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]+$`, string(plain.CorrelationId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "CorrelationId", `^[A-Za-z0-9_-]+$`)
+	}
+	if len(plain.CorrelationId) < 8 {
+		return fmt.Errorf("field %s length: must be >= %d", "correlation_id", 8)
+	}
+	if len(plain.CorrelationId) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "correlation_id", 64)
+	}
+	if plain.Error != nil && len(*plain.Error) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "error", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.GatewayId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "GatewayId", `^[a-z0-9_]+$`)
+	}
+	if len(plain.Nodes) > 5000 {
+		return fmt.Errorf("field %s length: must be <= %d", "nodes", 5000)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.SourceId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "SourceId", `^[a-z0-9_]+$`)
+	}
+	if v, ok := raw["truncated"]; !ok || v == nil {
+		plain.Truncated = false
+	}
+	*j = DiscoveryResponse(plain)
+	return nil
+}
+
 // The product configuration a gateway runs, delivered retained on
 // config/<gateway-id>/desired.
 type GatewayConfig struct {
@@ -540,6 +992,73 @@ func (j *ModbusTcpSettings) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// A foreign broker to observe. Discovery here is observation, not enumeration:
+// MQTT has no way to ask a broker what topics exist, so the gateway subscribes to
+// the filter for a bounded window and reports what actually arrived. A topic that
+// is quiet during the window is not discovered, which is a property of the
+// protocol and is said plainly in the UI rather than worked around.
+type MqttConnection struct {
+	// Foreign broker URL. mqtt:// sends any credentials in the clear and is accepted
+	// only when the gateway runs with GW_ALLOW_INSECURE=1.
+	BrokerUrl string `json:"broker_url"`
+
+	// How long to listen. Bounded at both ends: too short discovers nothing on a slow
+	// line, and an unbounded window would let one request hold a subscription on a
+	// foreign broker indefinitely. The ceiling is set below the gateway's own
+	// discovery budget (discover.Budget) so that connecting and observing together
+	// still fit inside it, and that budget is in turn below the asker's timeout -- so
+	// the gateway answers, rather than the asker giving up on a browse that was still
+	// going to succeed.
+	ObserveMs int `json:"observe_ms,omitempty"`
+
+	// Name of the environment variable holding that password.
+	PasswordEnv *string `json:"password_env,omitempty"`
+
+	// What to subscribe to while observing. Subject to the same reserved-namespace
+	// rule as a configured source: a filter that can reach raw/, _meta/ or config/ is
+	// refused, because observing this platform's own traffic is not device discovery.
+	TopicFilter string `json:"topic_filter"`
+
+	// Username for the foreign broker.
+	Username *string `json:"username,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MqttConnection) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["broker_url"]; raw != nil && !ok {
+		return fmt.Errorf("field broker_url in MqttConnection: required")
+	}
+	if _, ok := raw["topic_filter"]; raw != nil && !ok {
+		return fmt.Errorf("field topic_filter in MqttConnection: required")
+	}
+	type Plain MqttConnection
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^mqtts?://`, string(plain.BrokerUrl)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "BrokerUrl", `^mqtts?://`)
+	}
+	if v, ok := raw["observe_ms"]; !ok || v == nil {
+		plain.ObserveMs = 3000.0
+	}
+	if 15000 < plain.ObserveMs {
+		return fmt.Errorf("field %s: must be <= %v", "observe_ms", 15000)
+	}
+	if 250 > plain.ObserveMs {
+		return fmt.Errorf("field %s: must be >= %v", "observe_ms", 250)
+	}
+	if len(plain.TopicFilter) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "topic_filter", 1)
+	}
+	*j = MqttConnection(plain)
+	return nil
+}
+
 // A foreign MQTT broker to collect from. Outbound only: the gateway subscribes to
 // someone else's broker and republishes what it finds into raw/.
 type MqttSettings struct {
@@ -675,6 +1194,115 @@ func (j *MqttSettings) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s length: must be >= %d", "topic_filter", 1)
 	}
 	*j = MqttSettings(plain)
+	return nil
+}
+
+// Enough of an OPC UA server to open a read-only session and browse it. The
+// collection settings -- tags, sampling_interval_ms, queue_size -- are
+// deliberately absent: nothing is being collected.
+type OpcuaConnection struct {
+	// OPC UA endpoint URL.
+	Endpoint string `json:"endpoint"`
+
+	// Name of the environment variable holding that user's password. The password
+	// itself never appears in a request, which is also why a request may be published
+	// to a broker and logged.
+	PasswordEnv *string `json:"password_env,omitempty"`
+
+	// None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
+	SecurityMode OpcuaConnectionSecurityMode `json:"security_mode"`
+
+	// None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
+	SecurityPolicy OpcuaConnectionSecurityPolicy `json:"security_policy"`
+
+	// OPC UA user for the read-only session.
+	Username *string `json:"username,omitempty"`
+}
+
+type OpcuaConnectionSecurityMode string
+
+const OpcuaConnectionSecurityModeNone OpcuaConnectionSecurityMode = "None"
+const OpcuaConnectionSecurityModeSignAndEncrypt OpcuaConnectionSecurityMode = "SignAndEncrypt"
+
+var enumValues_OpcuaConnectionSecurityMode = []interface{}{
+	"SignAndEncrypt",
+	"None",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *OpcuaConnectionSecurityMode) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_OpcuaConnectionSecurityMode {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_OpcuaConnectionSecurityMode, v)
+	}
+	*j = OpcuaConnectionSecurityMode(v)
+	return nil
+}
+
+type OpcuaConnectionSecurityPolicy string
+
+const OpcuaConnectionSecurityPolicyBasic256Sha256 OpcuaConnectionSecurityPolicy = "Basic256Sha256"
+const OpcuaConnectionSecurityPolicyNone OpcuaConnectionSecurityPolicy = "None"
+
+var enumValues_OpcuaConnectionSecurityPolicy = []interface{}{
+	"Basic256Sha256",
+	"None",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *OpcuaConnectionSecurityPolicy) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_OpcuaConnectionSecurityPolicy {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_OpcuaConnectionSecurityPolicy, v)
+	}
+	*j = OpcuaConnectionSecurityPolicy(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *OpcuaConnection) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["endpoint"]; raw != nil && !ok {
+		return fmt.Errorf("field endpoint in OpcuaConnection: required")
+	}
+	if _, ok := raw["security_mode"]; raw != nil && !ok {
+		return fmt.Errorf("field security_mode in OpcuaConnection: required")
+	}
+	if _, ok := raw["security_policy"]; raw != nil && !ok {
+		return fmt.Errorf("field security_policy in OpcuaConnection: required")
+	}
+	type Plain OpcuaConnection
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^opc\.tcp://`, string(plain.Endpoint)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Endpoint", `^opc\.tcp://`)
+	}
+	*j = OpcuaConnection(plain)
 	return nil
 }
 

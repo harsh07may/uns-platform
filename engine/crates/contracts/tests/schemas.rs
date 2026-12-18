@@ -150,6 +150,8 @@ fn round_trip(name: &str, raw: &str) -> Result<String, String> {
         "metrics" => rt::<contracts::metrics::Metrics>(raw),
         "gateway-config" => rt::<contracts::gateway_config::GatewayConfig>(raw),
         "config-reported" => rt::<contracts::config_reported::ConfigReported>(raw),
+        "discovery-request" => rt::<contracts::discovery_request::DiscoveryRequest>(raw),
+        "discovery-response" => rt::<contracts::discovery_response::DiscoveryResponse>(raw),
         other => Err(format!("no type registered for schema {other:?}")),
     }
 }
