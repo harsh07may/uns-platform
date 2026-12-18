@@ -15,12 +15,15 @@ import { Trend } from "./Trend";
 export function TagDetail({
   reading,
   onClose,
+  token,
 }: {
   reading: Reading;
   onClose: () => void;
+  /** Passed down rather than read here: one place holds the token. */
+  token: string | null;
 }) {
   const [seconds, setSeconds] = useState(WINDOWS[1].seconds);
-  const history = useHistory(reading.path, reading, seconds);
+  const history = useHistory(reading.path, reading, seconds, token);
 
   const relative = reading.path.split("/").slice(-3).join("/");
 

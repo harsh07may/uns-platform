@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Quality, Reading } from "../types/api";
 import type { Origin } from "./useOverview";
+import { send } from "./client";
 import { rawFixture } from "./fixture.generated";
 import { invent } from "./invent";
 
@@ -59,6 +60,7 @@ export function useHistory(
   path: string | null,
   reading: Reading | null,
   seconds: number,
+  token: string | null = null,
 ): History | null {
   const [history, setHistory] = useState<History | null>(null);
 
@@ -77,15 +79,14 @@ export function useHistory(
         from: from.toISOString(),
         to: to.toISOString(),
       });
-      try {
-        const res = await fetch(`/v1/history?${query}`, {
-          headers: { accept: "application/json" },
-        });
-        if (!res.ok) throw new Error(`the read API answered ${res.status}`);
-        const body = (await res.json()) as Omit<History, "origin" | "error">;
-        if (live) setHistory({ ...body, origin: "api", error: null });
-      } catch {
-        if (!live) return;
+      const result = await send<Omit<History, "origin" | "error">>({
+        path: `/v1/history?${query}`,
+        token,
+      });
+      if (!live) return;
+      if (result.ok) {
+        setHistory({ ...result.data, origin: "api", error: null });
+      } else {
         setHistory({
           topic: path,
           from: from.toISOString(),
@@ -110,7 +111,7 @@ export function useHistory(
     // reading.value is deliberately not a dependency: it changes on every
     // poll and would refetch the window each time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, seconds]);
+  }, [path, seconds, token]);
 
   return history;
 }

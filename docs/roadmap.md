@@ -41,13 +41,21 @@ the revisions it has actually loaded, so `GET /v1/lines` reports what a line is
 configured to run against what is running (increments I6.1–I6.7). Configuration
 is no longer a JSON file and a hand-published retained message.
 
+**Built since:** the console authenticates. It asks for the bearer token, keeps
+it in `sessionStorage` only, routes every request through one client module,
+and has a lines view that shows what each line is configured to run against
+what the engine reports running (increment I7.1). The dev proxy no longer
+injects the token, so dev and production take the same path.
+
 **Still not built:** anything that writes from the UI, and device discovery.
-Every write is reachable only with `curl`.
+Every write is still reachable only with `curl`.
 
 That asymmetry is the whole of the project's risk, and it has narrowed rather
 than closed: the data plane is the part most projects of this kind get wrong
 and ours is proven; the part a buyer actually judges — a person onboarding a
-device by clicking — is still ahead, and is now the next thing (I7).
+device by clicking — is still ahead, and is now the thing under way (I7: the
+token and the lines view are in, the onboarding form, discovery and the model
+editor are not).
 
 ## What changed from the old order
 

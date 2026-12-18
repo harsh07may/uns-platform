@@ -695,3 +695,179 @@ body {
 }
 
 .trend__table { margin: 0; }
+
+/* --- the token gate ------------------------------------------------------
+   A strip, not a modal. The console renders the bundled fixture without a
+   token — that is how it is opened the first time — and a wall across the
+   page would hide the thing somebody came to look at. */
+
+.gate {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 9px 20px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--warn) 13%, var(--paper));
+  border-bottom: 1px solid color-mix(in srgb, var(--warn) 35%, var(--rule));
+}
+
+.gate--held {
+  background: color-mix(in srgb, var(--normal) 10%, var(--paper));
+  border-bottom-color: color-mix(in srgb, var(--normal) 30%, var(--rule));
+}
+
+.gate__bar {
+  width: 3px;
+  align-self: stretch;
+  background: var(--normal);
+  flex: 0 0 auto;
+}
+
+.gate__bar--warn { background: var(--warn); }
+
+.gate__text { flex: 1 1 320px; }
+.gate b { font-weight: 600; }
+.gate code { font-family: var(--mono); font-size: 11px; }
+
+.gate__input {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 4px 8px;
+  min-width: 220px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+}
+
+.gate__input:focus-visible { outline: 2px solid var(--info); outline-offset: -1px; }
+
+.gate__submit,
+.gate__forget {
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 5px 12px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  cursor: pointer;
+}
+
+.gate__submit:hover,
+.gate__forget:hover { background: var(--panel-deep); }
+
+.gate__rejected {
+  flex: 1 1 100%;
+  color: var(--fault);
+  font-family: var(--mono);
+}
+
+/* --- tabs ---------------------------------------------------------------- */
+
+.tabs {
+  display: flex;
+  gap: 1px;
+  padding: 0 20px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--rule);
+}
+
+.tabs__tab {
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 8px 14px;
+  color: var(--ink-soft);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.tabs__tab--on {
+  color: var(--ink);
+  border-bottom-color: var(--info);
+}
+
+/* --- the lines table -----------------------------------------------------
+   Configured and running, side by side. Two columns because that is the whole
+   point: activating a revision writes a row and starts nothing until the
+   engine next starts, and one column is the screen that hid it. */
+
+.lines { padding-bottom: 24px; }
+
+.lines__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.lines__table th {
+  text-align: left;
+  font-family: var(--sans);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  font-weight: 600;
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.lines__table td {
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--rule-faint);
+  vertical-align: top;
+}
+
+.lines__row--attention { background: color-mix(in srgb, var(--warn) 8%, transparent); }
+
+.lines__root,
+.lines__rev { font-family: var(--mono); }
+
+.lines__unknown { color: var(--ink-soft); font-style: italic; }
+
+.lines__detail {
+  margin-top: 3px;
+  color: var(--ink-soft);
+  max-width: 62ch;
+  line-height: 1.5;
+}
+
+.lines__empty { padding: 14px 20px; color: var(--ink-soft); font-size: 12px; }
+
+.verdict {
+  font-family: var(--sans);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-weight: 600;
+  padding: 2px 7px;
+  border: 1px solid currentColor;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.verdict--running { color: var(--normal); }
+.verdict--retired { color: var(--ink-soft); }
+.verdict--behind,
+.verdict--not-running,
+.verdict--unclaimed { color: var(--warn); }
+.verdict--conflict { color: var(--fault); }
+.verdict--unknown { color: var(--info); }
+
+.head__fact--warn b { color: var(--warn); }
+
+.tabs__count {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--paper);
+  background: var(--warn);
+}

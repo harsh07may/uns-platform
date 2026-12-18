@@ -1,14 +1,33 @@
 import { useMemo, useState } from "react";
+import { useLines } from "./data/useLines";
 import { useOverview } from "./data/useOverview";
+import { useToken } from "./data/useToken";
 import { buildTree, leavesUnder, nodeAt } from "./lib/tree";
+import { Lines } from "./components/Lines";
 import { Namespace } from "./components/Namespace";
 import { PanelStrip } from "./components/PanelStrip";
 import { Schedule } from "./components/Schedule";
 import { Sources } from "./components/Sources";
 import { TagDetail } from "./components/TagDetail";
+import { TokenGate } from "./components/TokenGate";
+
+/** The two things the console shows. Lines is new: see `components/Lines`. */
+type Tab = "tree" | "lines";
+
+/** Labelled "Namespace tree" rather than "Namespace", which is the mark in
+ *  the header strip: one word meaning two things on one screen. */
+const TABS: [Tab, string][] = [
+  ["tree", "Namespace tree"],
+  ["lines", "Lines"],
+];
 
 export default function App() {
-  const snapshot = useOverview();
+  // One place holds the token, and both data hooks are handed it. A hook that
+  // read it for itself would be a second place to get the 401 handling wrong.
+  const token = useToken();
+  const [tab, setTab] = useState<Tab>("tree");
+  const snapshot = useOverview(token.token, token.reject);
+  const lines = useLines(token.token, token.reject);
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
   // Open on the first line with tags under it, so the console shows data on
@@ -35,6 +54,28 @@ export default function App() {
   return (
     <>
       <PanelStrip site={snapshot.site} gateways={snapshot.gateways} freshness={snapshot.freshness} />
+
+      <TokenGate state={token} live={snapshot.origin === "api"} />
+
+      <nav className="tabs">
+        {TABS.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={tab === id ? "tabs__tab tabs__tab--on" : "tabs__tab"}
+            aria-current={tab === id}
+            onClick={() => setTab(id)}
+          >
+            {label}
+            {/* The count is on the tab because the reason to open it is that
+                something disagrees, and nobody opens a tab to find out that
+                nothing is wrong. */}
+            {id === "lines" && lines.view && lines.view.attention > 0 ? (
+              <span className="tabs__count">{lines.view.attention}</span>
+            ) : null}
+          </button>
+        ))}
+      </nav>
 
       {snapshot.origin === "fixture" ? (
         <p className="notice">
@@ -66,54 +107,64 @@ export default function App() {
         </p>
       ))}
 
-      <div className="shell">
-        <Namespace nodes={tree} selected={selected} onSelect={setSelected} />
+      {tab === "lines" ? <Lines view={lines.view} failure={lines.failure} /> : null}
 
-        <main className="main">
-          <div className="head">
-            <div className="head__path">{selected || "—"}</div>
-            <div className="head__facts">
-              <span className="head__fact">
-                <b>{readings.length}</b> tags
-              </span>
-              <span className="head__fact">
-                <b>{counts.good}</b> good
-              </span>
-              {counts.stale > 0 ? (
+      {/* Rendered conditionally rather than hidden: `.shell` sets `display`,
+          which beats the `hidden` attribute, so a hidden shell was drawn
+          underneath the lines table. The tab's state lives up here, so
+          unmounting it loses nothing. */}
+      {tab === "tree" ? (
+        <div className="shell">
+          <Namespace nodes={tree} selected={selected} onSelect={setSelected} />
+
+          <main className="main">
+            <div className="head">
+              <div className="head__path">{selected || "—"}</div>
+              <div className="head__facts">
                 <span className="head__fact">
-                  <b>{counts.stale}</b> stale
+                  <b>{readings.length}</b> tags
                 </span>
-              ) : null}
-              {counts.bad > 0 ? (
                 <span className="head__fact">
-                  <b>{counts.bad}</b> bad
+                  <b>{counts.good}</b> good
                 </span>
-              ) : null}
-              {model ? (
-                <span className="head__fact">
-                  model <b>{model.revision}</b>
-                </span>
-              ) : null}
-              {model ? (
-                <span className="head__fact">
-                  <b>{model.rule_count}</b> rules producing {model.events.join(", ")}
-                </span>
-              ) : null}
+                {counts.stale > 0 ? (
+                  <span className="head__fact">
+                    <b>{counts.stale}</b> stale
+                  </span>
+                ) : null}
+                {counts.bad > 0 ? (
+                  <span className="head__fact">
+                    <b>{counts.bad}</b> bad
+                  </span>
+                ) : null}
+                {model ? (
+                  <span className="head__fact">
+                    model <b>{model.revision}</b>
+                  </span>
+                ) : null}
+                {model ? (
+                  <span className="head__fact">
+                    <b>{model.rule_count}</b> rules producing {model.events.join(", ")}
+                  </span>
+                ) : null}
+              </div>
             </div>
-          </div>
 
-          <Schedule
-            readings={readings}
-            root={node?.path ?? selected}
-            selected={openTag}
-            onSelect={(path) => setOpenTag((cur) => (cur === path ? null : path))}
-          />
+            <Schedule
+              readings={readings}
+              root={node?.path ?? selected}
+              selected={openTag}
+              onSelect={(path) => setOpenTag((cur) => (cur === path ? null : path))}
+            />
 
-          {open ? <TagDetail reading={open} onClose={() => setOpenTag(null)} /> : null}
+            {open ? (
+              <TagDetail reading={open} onClose={() => setOpenTag(null)} token={token.token} />
+            ) : null}
 
-          <Sources gateways={snapshot.gateways} />
-        </main>
-      </div>
+            <Sources gateways={snapshot.gateways} />
+          </main>
+        </div>
+      ) : null}
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { GatewaySummary, ModelSummary, Overview, Reading } from "../types/api";
+import { send, shouldRaiseGate } from "./client";
 import { rawFixture } from "./fixture.generated";
 
 export type Origin = "api" | "fixture";
@@ -101,22 +102,28 @@ function materialise(): Snapshot {
  * When the read API exists this keeps its shape; only `origin` stops being
  * "fixture".
  */
-export function useOverview(pollMs = 2000): Snapshot {
+export function useOverview(
+  token: string | null,
+  onUnauthorised: () => void,
+  pollMs = 2000,
+): Snapshot {
   const [snapshot, setSnapshot] = useState<Snapshot>(materialise);
 
   useEffect(() => {
     let live = true;
     const load = async () => {
-      try {
-        const res = await fetch("/v1/overview", { headers: { accept: "application/json" } });
-        if (!res.ok) throw new Error(String(res.status));
-        const body = (await res.json()) as Omit<Snapshot, "origin">;
-        if (live) setSnapshot({ ...body, origin: "api" });
-      } catch {
-        // No API yet. Re-stamp the fixture so ages advance rather than freeze,
-        // and keep saying where the numbers came from.
-        if (live) setSnapshot(materialise());
+      const result = await send<Omit<Snapshot, "origin">>({ path: "/v1/overview", token });
+      if (!live) return;
+      if (result.ok) {
+        setSnapshot({ ...result.data, origin: "api" });
+        return;
       }
+      // A token the API refuses is the one failure a person can fix, so it is
+      // reported rather than absorbed into the fallback.
+      if (shouldRaiseGate(result.failure)) onUnauthorised();
+      // Re-stamp the fixture so ages advance rather than freeze, and keep
+      // saying on the page where the numbers came from.
+      setSnapshot(materialise());
     };
     void load();
     const timer = setInterval(() => void load(), pollMs);
@@ -124,7 +131,7 @@ export function useOverview(pollMs = 2000): Snapshot {
       live = false;
       clearInterval(timer);
     };
-  }, [pollMs]);
+  }, [token, onUnauthorised, pollMs]);
 
   return snapshot;
 }

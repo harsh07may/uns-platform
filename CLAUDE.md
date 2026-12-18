@@ -64,9 +64,12 @@ with zero KPIs.
 ## Known gaps against the intent
 
 - **The UI is read-only.** `web/` shows the gateways, the tree, the values
-  arriving and one tag's stored history, over the read API in
-  `engine/crates/control/`, but nothing on it writes. Onboarding a device is
-  still a JSON file. Items E, F.
+  arriving, one tag's stored history, and — since I7.1 — each line's
+  configured revision against the one the engine reports running, all over the
+  read API in `engine/crates/control/`. It now asks for the bearer token and
+  keeps it in `sessionStorage`, so the write path is reachable from the
+  browser, but nothing on the screen writes yet. Onboarding a device is still
+  a JSON file. Items E, F; increments I7.2–I7.4.
 - **The control API writes, but only `curl` calls it.** The model lifecycle —
   draft, validate, activate, retire, delete — and gateway configuration are
   both served over HTTP by `engine/crates/control/`, so neither a line's model
@@ -75,8 +78,9 @@ with zero KPIs.
   submitted, counted on `/metrics`, and refused by a `/healthz` that answers
   503 when Postgres or the broker is not answering. The engine publishes the
   revisions it has actually loaded, so `GET /v1/lines` reports configured
-  against running rather than configured alone. I6 is complete; what is left is
-  the UI (I7).
+  against running rather than configured alone. I6 is complete; the console
+  authenticates and displays that comparison (I7.1), and what is left is the
+  onboarding form, discovery and the model editor (I7.2–I7.4).
 - **Three protocols.** OPC UA, Modbus TCP and ingest from a foreign MQTT
   broker, all behind one driver seam (`gateway/internal/driver`), with the
   registry pinned against the schema's protocol enum so a fourth cannot be

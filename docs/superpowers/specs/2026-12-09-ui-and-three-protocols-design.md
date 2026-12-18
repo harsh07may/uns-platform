@@ -1105,6 +1105,83 @@ it offers, pick tags, give them addresses and units, activate.
 **This is the increment at which the intent's four verbs — onboard, collect,
 store, see — are all true through a UI.**
 
+I7 is four sub-increments. The split follows the one thing the console cannot
+do at all today — send an authenticated write — and then adds the three
+workflows in the order a person meets them.
+
+#### I7.1 — The token, the client, and the lines view
+
+Nothing in the console writes, and the reason is not the forms: it is that the
+browser has no way to authenticate. The dev proxy in `vite.config.ts` injects
+the bearer token and its comment defers the production answer to I6. I6 shipped
+and deliberately did not bring sessions: one shared token, one actor in the
+trail. So the answer is now due, and it is this:
+
+**The console asks for the token and keeps it in `sessionStorage`.** There is
+nobody to sign in as, so "signing in" is pasting the shared token, and the gate
+says exactly that rather than dressing it up as a login. `sessionStorage` and
+not `localStorage`: it dies with the tab, which is the weakest promise that is
+still true. The token is never compiled into the bundle. The dev proxy stops
+injecting the header, so development and production take the same path and the
+authenticated path is the one that gets exercised.
+
+What this is not: a sign-in. Per-user identity, revocation and a trail that
+names a person rather than a token are still ahead, and `control_audit`'s
+`actor` column already takes a user id unchanged for when they arrive.
+
+**One client module**, `src/data/client.ts`, is the only thing that talks to
+the API. It attaches the token, and it turns a reply into a discriminated
+result read from the API's own shapes -- `error`, `problems`, `warnings`,
+`next_revision` -- so a form renders a refusal rather than "request failed". A
+401 clears the stored token and raises the gate: a token that stopped working
+and a token that was never given are the same thing to a person.
+
+**And the lines view**, because I6.7 published configured-against-running and
+nothing displays it. It is the cheapest proof that the authenticated read path
+works end to end, and it is the screen an operator needs before they trust an
+activation button.
+
+The console's test runner is `node --test` over `.ts` files with no DOM, which
+is a constraint worth keeping: decisions go in plain modules with tests and the
+`.tsx` stays thin, exactly as the HTTP handlers stay thin over `overview`,
+`gateways` and `engine`.
+
+#### I7.2 — Gateway onboarding
+
+A form that writes `config/<gw>/desired` through `PUT /v1/gateways/{id}/config`:
+gateway id, the revision taken from `next_revision` rather than typed, sources
+with the fields their protocol actually has, and tags. Every refusal the
+endpoint can give is a thing the form shows in place: 422 with `problems`, 409
+with the revision floor and what is running, 503 when the broker would not take
+it and nothing changed.
+
+The shape rules are already generated into `web/src/types/gateway-config.d.ts`;
+what is not generated is "exactly one protocol object, matching the
+discriminator", which `contracts::shape` enforces in Rust. The form enforces it
+by construction -- one protocol, one set of fields -- and the API remains the
+authority.
+
+#### I7.3 — Discovery
+
+The gateway holds the device connection, so the control API cannot browse
+anything by itself. This needs a request/response channel: `discover/<gw>/request`
+and `discover/<gw>/response` with a correlation id, a new `discovery.schema.json`,
+and `POST /v1/gateways/{id}/discover` that publishes and waits with a bounded
+timeout. Per the table above: OPC UA browses its address space, MQTT ingest
+lists the topics it has actually seen with a sample payload each, and Modbus
+answers with a refusal the form shows as the reason it does -- probing a
+register range blind reads arbitrary memory on a live PLC.
+
+A timeout is an answer here, not an error: a gateway that is offline cannot
+browse, and the form says so and falls back to manual entry.
+
+#### I7.4 — From chosen tags to a running model
+
+The selected tags become a model document -- paths, units, kinds -- posted as a
+draft, validated, shown with its reachability warnings, and activated. The
+lifecycle endpoints exist and are tested; what is missing is the editor over
+them and the screen that shows a draft against the revision it would replace.
+
 ## What is left to the builder
 
 - Endpoint paths, payload shapes and pagination for the read API.
