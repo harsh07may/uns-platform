@@ -2,7 +2,9 @@ import { useMemo, useState } from "react";
 import { useConfigEditor } from "./data/useConfigEditor";
 import { useDiscovery } from "./data/useDiscovery";
 import { useGateways } from "./data/useGateways";
+import { useGatewayConfigs } from "./data/useGatewayConfigs";
 import { useLines } from "./data/useLines";
+import { useModelEditor } from "./data/useModelEditor";
 import { useOverview } from "./data/useOverview";
 import { useToken } from "./data/useToken";
 import { buildTree, leavesUnder, nodeAt } from "./lib/tree";
@@ -36,6 +38,8 @@ export default function App() {
   const gateways = useGateways(token.token, token.reject);
   const editor = useConfigEditor(token.token, token.reject);
   const discovery = useDiscovery(token.token, token.reject);
+  const models = useModelEditor(token.token, token.reject);
+  const gatewayConfigs = useGatewayConfigs(token.token, token.reject);
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
   // Open on the first line with tags under it, so the console shows data on
@@ -121,7 +125,16 @@ export default function App() {
         </p>
       ))}
 
-      {tab === "lines" ? <Lines view={lines.view} failure={lines.failure} /> : null}
+      {tab === "lines" ? (
+        <Lines
+          view={lines.view}
+          failure={lines.failure}
+          editor={models}
+          configs={gatewayConfigs.configs}
+          onNeedConfig={gatewayConfigs.need}
+          gateways={(gateways.view?.rows ?? []).map((r) => r.gateway_id)}
+        />
+      ) : null}
 
       {tab === "gateways" ? (
         <Gateways

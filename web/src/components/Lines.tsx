@@ -1,6 +1,8 @@
 import type { Failure } from "../data/client";
 import { lines as failureLines } from "../data/client";
+import type { ModelEditor } from "../data/useModelEditor";
 import type { Row, View } from "../lib/lines";
+import { ModelForm, type ModelFormProps } from "./ModelForm";
 
 const SHORT: Record<Row["verdict"], string> = {
   running: "running",
@@ -21,7 +23,21 @@ const SHORT: Record<Row["verdict"], string> = {
  * configured one way and running another for as long as that process lives.
  * One column would have been the screen that hid it.
  */
-export function Lines({ view, failure }: { view: View | null; failure: Failure | null }) {
+export function Lines({
+  view,
+  failure,
+  editor,
+  configs,
+  onNeedConfig,
+  gateways,
+}: {
+  view: View | null;
+  failure: Failure | null;
+  editor: ModelEditor;
+  configs: ModelFormProps["configs"];
+  onNeedConfig: ModelFormProps["onNeedConfig"];
+  gateways: string[];
+}) {
   return (
     <section className="lines">
       <div className="head">
@@ -104,6 +120,7 @@ export function Lines({ view, failure }: { view: View | null; failure: Failure |
               <th>Configured</th>
               <th>Running</th>
               <th>State</th>
+              <th />
             </tr>
           </thead>
           <tbody>
@@ -132,10 +149,50 @@ export function Lines({ view, failure }: { view: View | null; failure: Failure |
                   </span>
                   <div className="lines__detail">{row.detail}</div>
                 </td>
+                <td>
+                  {/* Editing opens a *copy*: the stored revision stays, and
+                      this gets a new one. Two revisions publishing to the
+                      same topics is what the engine refuses at boot, so the
+                      editor never offers to overwrite one in place. */}
+                  <button
+                    type="button"
+                    className="form__add"
+                    onClick={() => editor.open(row.active ?? row.revisions[0]?.revision ?? "")}
+                    disabled={row.revisions.length === 0}
+                  >
+                    Edit a copy
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
+      ) : null}
+
+      {editor.draft === null && !editor.loading ? (
+        <div className="lines__new">
+          <button type="button" className="form__publish" onClick={() => editor.create("")}>
+            Model a new line
+          </button>
+        </div>
+      ) : null}
+
+      {editor.loading ? <p className="lines__empty">Reading that revision…</p> : null}
+
+      {editor.draft !== null ? (
+        <section className="lines__editor">
+          <div className="head">
+            <div className="head__path">
+              {editor.base === null ? "A new model" : `From ${editor.base.revision}`}
+            </div>
+          </div>
+          <ModelForm
+            editor={editor}
+            configs={configs}
+            onNeedConfig={onNeedConfig}
+            gateways={gateways}
+          />
+        </section>
       ) : null}
     </section>
   );

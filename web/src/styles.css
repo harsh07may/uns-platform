@@ -1204,3 +1204,89 @@ body {
   font-size: 10px;
   color: var(--ink-soft);
 }
+
+/* --- the model editor --------------------------------------------------- */
+
+.lines__new {
+  margin-top: 16px;
+}
+
+.lines__editor {
+  margin-top: 18px;
+  border-top: 2px solid var(--rule);
+  padding-top: 4px;
+}
+
+.model__import {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--rule-faint);
+}
+
+.model__attr {
+  border: 1px solid var(--rule-faint);
+  border-radius: 2px;
+  padding: 10px 12px 12px;
+  margin-top: 12px;
+}
+
+.model__transform {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  align-items: flex-start;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--rule-faint);
+}
+
+.model__codes {
+  flex: 1 1 100%;
+}
+
+.model__code {
+  display: grid;
+  grid-template-columns: 8ch 1fr auto;
+  gap: 6px;
+  margin-top: 4px;
+  align-items: start;
+}
+
+.model__diff {
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--rule-faint);
+}
+
+.model__change {
+  font-size: 12px;
+  margin: 4px 0;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+/* A word, not a colour alone: red and green are the two people most often
+   cannot tell apart, and this is the screen that says what activating does. */
+.model__mark {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  min-width: 7ch;
+}
+
+.model__change--add .model__mark {
+  color: var(--normal);
+}
+
+.model__change--remove .model__mark {
+  color: var(--fault);
+}
+
+/* A field whose value is only meaningful read whole: a path, a raw topic.
+   Truncated in a third of a row, every attribute looks like every other. */
+.field--wide {
+  grid-column: 1 / -1;
+}

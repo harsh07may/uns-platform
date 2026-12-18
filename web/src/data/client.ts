@@ -49,6 +49,17 @@ export interface Failure {
   withoutToken: boolean;
   /** The request never reached the API, or its reply was not JSON. */
   unreachable: boolean;
+  /**
+   * The refusal's whole body, for the fields only one endpoint has.
+   *
+   * `error`, `problems` and `next_revision` are read above because every
+   * endpoint may send them. A few send more: activation answers 409 with the
+   * `warnings` naming the paths another line already publishes to, which is
+   * the one thing a person needs in order to fix it. Reading those here, as
+   * named fields, would be a client that grew a field per endpoint; handing
+   * the body over lets the caller that knows the endpoint read its own.
+   */
+  body: unknown;
 }
 
 export type Result<T> =
@@ -104,6 +115,7 @@ export function interpret<T>(
         unauthorised: false,
         withoutToken: false,
         unreachable: true,
+        body,
       },
     };
   }
@@ -124,6 +136,7 @@ export function interpret<T>(
       unauthorised: status === 401,
       withoutToken,
       unreachable: false,
+      body,
     },
   };
 }

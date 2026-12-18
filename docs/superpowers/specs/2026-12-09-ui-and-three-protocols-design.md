@@ -1241,6 +1241,45 @@ draft, validated, shown with its reachability warnings, and activated. The
 lifecycle endpoints exist and are tested; what is missing is the editor over
 them and the screen that shows a draft against the revision it would replace.
 
+*As built.* Four pieces, three of them plain modules with tests because the web
+runner has no DOM:
+
+- `web/src/lib/rawTopic.ts` is the **third** implementation of the gateway's
+  topic encoding, after Go and Rust, and like the Rust one it is held to
+  `testdata/topic-vectors.json` -- all 276 encode vectors -- rather than to a
+  reading of the rule. It walks UTF-8 *bytes*, not characters, which is what
+  the vectors catch. On top of it, `collectedTags` turns a gateway's retained
+  configuration into the tags a model could address: a node id for OPC UA, a
+  tag *name* for Modbus, the foreign topic for MQTT ingest. A source
+  subscribed to a wildcard filter yields nothing, deliberately -- it publishes
+  whatever arrives and no configuration can enumerate it, so the editor says
+  so in those words and points at the Gateways tab.
+- `web/src/lib/modelDraft.ts` holds every rule the screen enforces, restated
+  from `modelling::model::validate`: unique ids and paths, the
+  `<root>/<asset>/state/<name>` shape, `raw/<gateway>/<source>/` prefixes, and
+  the per-kind constraints on transforms. It also holds `suggestPath` (a guess
+  at what the plant calls a thing, always editable) and `diff`, which compares
+  a draft against the revision it was copied from **by path, not by id**,
+  because a renumbered id publishes to the same topic.
+- `web/src/data/verdict.ts` reads what the API said. It exists because the
+  three replies that carry findings -- validate's 200, create's 201 and
+  activate's **409** -- all spell them `warnings` and `refusals`, and reading
+  the wrong key is silent: the screen shows an empty list and reads as
+  "nothing to report" on the one reply that refused. That bug was written and
+  then caught by driving the editor against a stub shaped like `write.rs`.
+- `web/src/components/ModelForm.tsx` draws it, in the Lines tab. Three buttons
+  in one order -- **Check** asks without writing, **Save draft** writes
+  something that publishes nothing, **Activate** starts values flowing -- and
+  activate appears only once a draft is stored and is disabled while any
+  refusal stands, because the API can refuse on grounds no editor can check.
+  Editing an existing line opens a *copy* with a blank revision: two revisions
+  publishing to one topic is what the engine refuses at boot, so the editor
+  never offers to overwrite one in place.
+
+The editor carries `rules`, `kpis`, `shifts` and `sealing_fallback_s` through
+untouched. Saving a model from this screen must not delete a line's event
+rules because the screen cannot draw them.
+
 ## What is left to the builder
 
 - Endpoint paths, payload shapes and pagination for the read API.

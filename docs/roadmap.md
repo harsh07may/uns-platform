@@ -65,15 +65,29 @@ with a correlation id the control API mints, behind
 `POST /v1/gateways/{id}/discover`, and every browse is recorded in
 `control_audit` -- a browse dials somebody's PLC.
 
-**Still not built:** the model editor. Drafting, validating and activating a
-line's model is still `curl`-only.
+**Built since:** the model editor (increment I7.4), which closes I7. A line's
+model is drafted, checked, saved and activated from the console. The tags a
+gateway is configured to collect are turned into attributes with a suggested
+path each, the console reimplements the gateway's raw-topic encoding in
+TypeScript and is held to the same vectors as the Rust one, and editing an
+existing line opens a copy with a blank revision because two revisions
+publishing to one topic is what the engine refuses at boot. The draft is shown
+against the revision it would replace, by path rather than by id. Three
+buttons in one order — check, save, activate — and activate is disabled while
+the API's refusals stand.
 
-That asymmetry is the whole of the project's risk, and it has narrowed rather
-than closed: the data plane is the part most projects of this kind get wrong
-and ours is proven; the part a buyer actually judges — a person onboarding a
-device by clicking — is now most of the way there (I7: the token, the lines
-view, the gateway onboarding form and discovery are in; the model editor is
-not).
+**Still not built:** nothing in I7. What a person cannot yet do from the
+console is edit a line's event rules or its KPIs; the editor carries both
+through untouched rather than drawing them, so saving a model from the screen
+does not delete them.
+
+That asymmetry was the whole of the project's risk, and it is now closed for
+the onboarding path: the data plane is the part most projects of this kind get
+wrong and ours is proven; the part a buyer actually judges — a person
+onboarding a device by clicking, and giving its tags a place in the tree — is
+in (I7.1 the token and the lines view, I7.2 the gateway form, I7.3 discovery,
+I7.4 the model editor). What remains against MaestroHub and Litmus is breadth
+of connectors and standards-based models, not the absence of a control plane.
 
 ## What changed from the old order
 

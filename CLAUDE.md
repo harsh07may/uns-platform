@@ -63,16 +63,17 @@ with zero KPIs.
 
 ## Known gaps against the intent
 
-- **The UI writes gateway configuration and nothing else.** `web/` shows the
-  tree, the values arriving, one tag's stored history, each line's configured
-  revision against the one the engine reports running, and the gateways — and
-  since I7.2 it configures a gateway on any of the three protocols over
-  `PUT /v1/gateways/{id}/config`, waiting for the gateway's own report rather
-  than calling a `202` applied. Since I7.3 it also asks the gateway what a
-  device has, instead of requiring node ids to be typed from a document.
-  Onboarding a device is no longer a JSON file. A line's model still is:
-  drafting, validating and activating it is `curl`-only. Items E, F;
-  increment I7.4 (the model editor).
+- **The UI writes.** `web/` shows the tree, the values arriving, one tag's
+  stored history, each line's configured revision against the one the engine
+  reports running, and the gateways. Since I7.2 it configures a gateway on any
+  of the three protocols over `PUT /v1/gateways/{id}/config`, waiting for the
+  gateway's own report rather than calling a `202` applied; since I7.3 it asks
+  the gateway what a device has instead of requiring node ids typed from a
+  document; and since I7.4 it drafts, checks, saves and activates a line's
+  model, turning the tags a gateway collects into attributes with a suggested
+  path each. Neither a device nor a line is a JSON file any more. What it
+  still cannot draw is a line's event rules or its KPIs — the editor carries
+  both through untouched rather than deleting what it cannot show.
 - **The control API writes, but only `curl` calls it.** The model lifecycle —
   draft, validate, activate, retire, delete — and gateway configuration are
   both served over HTTP by `engine/crates/control/`, so neither a line's model
@@ -81,9 +82,9 @@ with zero KPIs.
   submitted, counted on `/metrics`, and refused by a `/healthz` that answers
   503 when Postgres or the broker is not answering. The engine publishes the
   revisions it has actually loaded, so `GET /v1/lines` reports configured
-  against running rather than configured alone. I6 is complete; the console
-  authenticates, displays that comparison (I7.1), configures a gateway (I7.2)
-  and browses a device (I7.3). What is left is the model editor (I7.4).
+  against running rather than configured alone. I6 is complete, and so is I7:
+  the console authenticates, displays that comparison (I7.1), configures a
+  gateway (I7.2), browses a device (I7.3) and edits a line's model (I7.4).
 - **Three protocols.** OPC UA, Modbus TCP and ingest from a foreign MQTT
   broker, all behind one driver seam (`gateway/internal/driver`), with the
   registry pinned against the schema's protocol enum so a fourth cannot be
@@ -134,6 +135,13 @@ and shows the Modbus refusal as the reason it asks for a register map.
   `--struct-name-from-title` applies to the root schema only, so
   `$defs/node` generates a type called `Node` in both languages however the
   title reads. Name the key what the type should be called.
+- **Where a reply carries findings, the key is a decision with a test.**
+  `POST /v1/models:validate`, `POST /v1/models` and a refused
+  `POST /v1/models/{rev}/activate` all answer with `warnings` and `refusals`,
+  and reading the wrong one fails silently: an empty list renders as "nothing
+  to report" on the one reply that refused. So reply-reading lives in a plain
+  module with tests (`web/src/data/verdict.ts`), never inline in a hook or a
+  component where the web runner — which has no DOM — cannot reach it.
 - Mutation testing is the acceptance criterion: a test that cannot fail is not
   a test. `docs/handoff-2026-12-09.md` lists the specific ways tests in this
   repo have proved unable to fail.
