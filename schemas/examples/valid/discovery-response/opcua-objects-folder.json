@@ -8,20 +8,20 @@
   "path": "i=85",
   "nodes": [
     {
-      "address": "ns=2;s=MagazineA",
-      "name": "MagazineA",
+      "address": "ns=2;s=Press1",
+      "name": "Press1",
       "has_children": true,
       "readable": false
     },
     {
-      "address": "ns=2;s=Conveyor.SpeedRaw",
+      "address": "ns=2;s=Press1.SpeedRaw",
       "name": "SpeedRaw",
       "data_type": "Int32",
       "has_children": false,
       "readable": true
     },
     {
-      "address": "ns=2;s=Conveyor.Running",
+      "address": "ns=2;s=Press1.Running",
       "name": "Running",
       "data_type": "Boolean",
       "has_children": false,

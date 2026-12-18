@@ -218,12 +218,12 @@ func TestAnAbsentPathBrowsesTheObjectsFolder(t *testing.T) {
 }
 
 func TestAGivenPathIsBrowsedAsGiven(t *testing.T) {
-	got, err := browseRoot(contracts.DiscoveryRequest{Path: strPtr(" ns=2;s=MagazineA ")})
+	got, err := browseRoot(contracts.DiscoveryRequest{Path: strPtr(" ns=2;s=Press1 ")})
 	if err != nil {
 		t.Fatalf("a string node id: %v", err)
 	}
-	if got.String() != "ns=2;s=MagazineA" {
-		t.Errorf("browsed %s, want ns=2;s=MagazineA", got)
+	if got.String() != "ns=2;s=Press1" {
+		t.Errorf("browsed %s, want ns=2;s=Press1", got)
 	}
 }
 
@@ -281,10 +281,10 @@ func TestATypeThisPlatformCannotRepresentIsNotNamed(t *testing.T) {
 
 func TestDisplayNameFallsBackToTheBrowseName(t *testing.T) {
 	withDisplay := &ua.ReferenceDescription{
-		DisplayName: &ua.LocalizedText{Text: "Magazine A"},
-		BrowseName:  &ua.QualifiedName{Name: "MagazineA"},
+		DisplayName: &ua.LocalizedText{Text: "Press 1"},
+		BrowseName:  &ua.QualifiedName{Name: "Press1"},
 	}
-	if got := displayName(withDisplay); got != "Magazine A" {
+	if got := displayName(withDisplay); got != "Press 1" {
 		t.Errorf("got %q, want the display name", got)
 	}
 
@@ -292,9 +292,9 @@ func TestDisplayNameFallsBackToTheBrowseName(t *testing.T) {
 	// one is a server saying nothing rather than saying "".
 	blankDisplay := &ua.ReferenceDescription{
 		DisplayName: &ua.LocalizedText{Text: ""},
-		BrowseName:  &ua.QualifiedName{Name: "MagazineA"},
+		BrowseName:  &ua.QualifiedName{Name: "Press1"},
 	}
-	if got := displayName(blankDisplay); got != "MagazineA" {
+	if got := displayName(blankDisplay); got != "Press1" {
 		t.Errorf("got %q, want the browse name", got)
 	}
 

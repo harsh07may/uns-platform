@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useConfigEditor } from "./data/useConfigEditor";
+import { useDiscovery } from "./data/useDiscovery";
 import { useGateways } from "./data/useGateways";
 import { useLines } from "./data/useLines";
 import { useOverview } from "./data/useOverview";
@@ -34,6 +35,7 @@ export default function App() {
   const lines = useLines(token.token, token.reject);
   const gateways = useGateways(token.token, token.reject);
   const editor = useConfigEditor(token.token, token.reject);
+  const discovery = useDiscovery(token.token, token.reject);
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
   // Open on the first line with tags under it, so the console shows data on
@@ -122,7 +124,12 @@ export default function App() {
       {tab === "lines" ? <Lines view={lines.view} failure={lines.failure} /> : null}
 
       {tab === "gateways" ? (
-        <Gateways view={gateways.view} failure={gateways.failure} editor={editor} />
+        <Gateways
+          view={gateways.view}
+          failure={gateways.failure}
+          editor={editor}
+          discovery={discovery}
+        />
       ) : null}
 
       {/* Rendered conditionally rather than hidden: `.shell` sets `display`,

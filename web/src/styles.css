@@ -1081,3 +1081,126 @@ body {
 
 .notice--good .notice__bar { background: var(--normal); }
 .notice--waiting .notice__bar { background: var(--info); }
+
+/* --- the browse panel --------------------------------------------------- */
+
+.browse {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--rule-faint);
+}
+
+.browse__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.browse__hint {
+  font-size: 11px;
+  color: var(--ink-soft);
+  max-width: 72ch;
+  display: block;
+  margin: 6px 0 0;
+}
+
+.browse__note {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ink-soft);
+  margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px dashed var(--rule-faint);
+  max-width: 76ch;
+}
+
+.browse__trail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.browse__path {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.browse__up,
+.browse__into {
+  font: inherit;
+  font-size: 11px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 1px 7px;
+  cursor: pointer;
+}
+
+.browse__up:hover,
+.browse__into:hover {
+  background: var(--panel-deep);
+}
+
+.browse__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: 8px;
+}
+
+.browse__table th {
+  text-align: left;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  font-weight: 500;
+  padding: 4px 6px 4px 0;
+  border-bottom: 1px solid var(--rule-faint);
+}
+
+.browse__table td {
+  padding: 4px 6px 4px 0;
+  vertical-align: top;
+  border-bottom: 1px solid var(--rule-faint);
+}
+
+.browse__row--chosen {
+  background: var(--panel);
+}
+
+.browse__name {
+  display: block;
+}
+
+/* The address is what actually goes into the configuration, so it is shown
+   under every name rather than on hover: two nodes can display the same name
+   in one folder, and the node id is the thing a person has to recognise. */
+.browse__address,
+.browse__sample {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.browse__seen {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+}
+
+.browse__take {
+  margin-top: 10px;
+}
+
+.browse__why {
+  display: block;
+  font-size: 10px;
+  color: var(--ink-soft);
+}

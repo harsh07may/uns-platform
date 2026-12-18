@@ -1195,6 +1195,45 @@ register range blind reads arbitrary memory on a live PLC.
 A timeout is an answer here, not an error: a gateway that is offline cannot
 browse, and the form says so and falls back to manual entry.
 
+*As built.* Four things turned out differently from this sketch.
+
+**Two schemas, not one.** `discovery.schema.json` would have had to describe a
+request and an answer in one document, and they share no field but the
+addressing. `discovery-request.schema.json` and
+`discovery-response.schema.json` are separate, and the request carries a
+**connection**, not a source: `gateway-config.schema.json#/$defs/source`
+requires `opcua.tags` with `minItems: 1`, so a device nobody has chosen tags on
+yet -- the only device worth browsing -- cannot be expressed as one. The two
+spellings of an OPC UA connection are held together by a reflection parity test
+(`TestTheTwoSpellingsOfAnOpcuaConnectionAgree`) rather than a `$ref`, because
+`cargo typify` panics outright on an external reference:
+`external references are not supported`.
+
+**`nodes` is required, and that is load-bearing.** An *optional array*
+serialises identically whether it is empty or absent -- `go-jsonschema` emits
+`omitempty`, `cargo typify` emits `skip_serializing_if = "Vec::is_empty"` --
+so the rule "nodes is present when status is `ok`" would have been broken by a
+gateway's own correct message about an empty folder. This is the third
+generation defect this repository has had to design around, and it is now a
+working agreement in `CLAUDE.md`.
+
+**One `nodes` array for every protocol**, which is the open question at the
+end of this document ("How `Node` is shaped for `Browser` ... should not make
+MQTT's observed-topics case awkward") answered: adding optional `sample` and
+`seen` to a found node makes an observed topic the same shape as a browsed
+variable, so the console draws one table with two extra columns rather than
+two panels.
+
+**Three nested bounds**, so that the innermost party who can explain a cut-off
+is the one that fires: the MQTT observation window is capped at 15s by the
+schema, the gateway's own budget is 20s, and the control API waits 25s. A
+timeout is `504` with `"answered": false` and a sentence saying the tags can
+still be entered by hand.
+
+Also found and fixed along the way: the historian subscribes to `#`, so
+without `discover/` in its ignore list it counted one malformed-UNS-envelope
+decode error per browse.
+
 #### I7.4 — From chosen tags to a running model
 
 The selected tags become a model document -- paths, units, kinds -- posted as a
@@ -1209,7 +1248,9 @@ them and the screen that shows a draft against the revision it would replace.
 - Which Go Modbus library, after the due diligence in I4 — or the decision to
   write it.
 - How `Node` is shaped for `Browser`, which only has to serve OPC UA at first
-  but should not make MQTT's observed-topics case awkward.
+  but should not make MQTT's observed-topics case awkward. *Settled in I7.3:
+  one array of found nodes for every protocol, with optional `sample` and
+  `seen`.*
 - Whether I4 and I5 swap order. I5 is cheaper and I4 proves more of the seam;
   either first is defensible.
 

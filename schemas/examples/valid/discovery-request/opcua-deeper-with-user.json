@@ -3,7 +3,7 @@
   "correlation_id": "browse-7f2a91c4-0b",
   "source_id": "line_plc",
   "protocol": "opcua",
-  "path": "ns=2;s=MagazineA",
+  "path": "ns=2;s=Press1",
   "opcua": {
     "endpoint": "opc.tcp://plc.site-b.example:4840",
     "security_policy": "Basic256Sha256",

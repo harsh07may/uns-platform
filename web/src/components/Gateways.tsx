@@ -1,6 +1,7 @@
 import type { Failure } from "../data/client";
 import { lines as failureLines } from "../data/client";
 import type { Editor } from "../data/useConfigEditor";
+import type { Discovery } from "../data/useDiscovery";
 import { landed, type Row, type View } from "../lib/gateways";
 import { GatewayForm } from "./GatewayForm";
 
@@ -95,10 +96,12 @@ export function Gateways({
   view,
   failure,
   editor,
+  discovery,
 }: {
   view: View | null;
   failure: Failure | null;
   editor: Editor;
+  discovery: Discovery;
 }) {
   const rows = view?.rows ?? [];
   const publishedRow = editor.published
@@ -238,6 +241,7 @@ export function Gateways({
             sending={editor.sending}
             failure={editor.failure}
             warnings={editor.warnings}
+            discovery={discovery}
           />
         </div>
       ) : null}

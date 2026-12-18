@@ -68,10 +68,11 @@ with zero KPIs.
   revision against the one the engine reports running, and the gateways — and
   since I7.2 it configures a gateway on any of the three protocols over
   `PUT /v1/gateways/{id}/config`, waiting for the gateway's own report rather
-  than calling a `202` applied. Onboarding a device is no longer a JSON file.
-  A line's model still is: drafting, validating and activating it is
-  `curl`-only. Items E, F; increments I7.3 (discovery) and I7.4 (the model
-  editor).
+  than calling a `202` applied. Since I7.3 it also asks the gateway what a
+  device has, instead of requiring node ids to be typed from a document.
+  Onboarding a device is no longer a JSON file. A line's model still is:
+  drafting, validating and activating it is `curl`-only. Items E, F;
+  increment I7.4 (the model editor).
 - **The control API writes, but only `curl` calls it.** The model lifecycle —
   draft, validate, activate, retire, delete — and gateway configuration are
   both served over HTTP by `engine/crates/control/`, so neither a line's model
@@ -81,8 +82,8 @@ with zero KPIs.
   503 when Postgres or the broker is not answering. The engine publishes the
   revisions it has actually loaded, so `GET /v1/lines` reports configured
   against running rather than configured alone. I6 is complete; the console
-  authenticates, displays that comparison (I7.1) and configures a gateway
-  (I7.2). What is left is discovery and the model editor (I7.3, I7.4).
+  authenticates, displays that comparison (I7.1), configures a gateway (I7.2)
+  and browses a device (I7.3). What is left is the model editor (I7.4).
 - **Three protocols.** OPC UA, Modbus TCP and ingest from a foreign MQTT
   broker, all behind one driver seam (`gateway/internal/driver`), with the
   registry pinned against the schema's protocol enum so a fourth cannot be
@@ -92,8 +93,12 @@ with zero KPIs.
 - **No standards-based models.** MaestroHub is sold on OPC Companion Specs,
   CESMII and AAS. We have our own tree and envelope. Not on the roadmap yet,
   and arguably should be.
-- **No device discovery.** Tags must be known and typed by hand; OPC UA address
-  space browsing is item E.
+
+Device discovery closed with I7.3: a browse travels on
+`discover/<gw>/request` and `discover/<gw>/response` behind
+`POST /v1/gateways/{id}/discover`, and the console's gateway form has a panel
+that browses an OPC UA address space, listens for a foreign broker's topics,
+and shows the Modbus refusal as the reason it asks for a register map.
 
 ## Working agreements
 
@@ -110,6 +115,25 @@ with zero KPIs.
   discriminator" in hand-written validation, as `modelling::model::validate`
   does for the model schema. The evidence is in
   `docs/superpowers/specs/2026-12-09-ui-and-three-protocols-design.md`.
+- **A generated schema may not express a rule about an optional array being
+  present.** An optional array serialises identically whether it is empty or
+  absent: `go-jsonschema` emits `omitempty` and `cargo typify` emits
+  `skip_serializing_if = "Vec::is_empty"`, so `[]` and "not there" are the
+  same bytes on the wire and the receiving side cannot tell them apart. A rule
+  of the form "this array is present when the status is ok" is therefore
+  unenforceable and will be broken by a correct message about an empty result.
+  Make the array **required** instead. Found writing
+  `discovery-response.schema.json` in I7.3.
+- **A generated schema may not use a cross-file `$ref`.** `cargo typify`
+  panics: `external references are not supported: a.schema.json#/$defs/thing`.
+  Two schemas that must agree on a shape spell it out twice and are held
+  together by a test, as `TestTheTwoSpellingsOfAnOpcuaConnectionAgree` holds
+  `gateway-config`'s OPC UA settings against `discovery-request`'s OPC UA
+  connection.
+- **A `$defs` entry is named from its key, not its `title`.**
+  `--struct-name-from-title` applies to the root schema only, so
+  `$defs/node` generates a type called `Node` in both languages however the
+  title reads. Name the key what the type should be called.
 - Mutation testing is the acceptance criterion: a test that cannot fail is not
   a test. `docs/handoff-2026-12-09.md` lists the specific ways tests in this
   repo have proved unable to fail.

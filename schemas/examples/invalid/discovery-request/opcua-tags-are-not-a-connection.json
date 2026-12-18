@@ -7,6 +7,6 @@
     "endpoint": "opc.tcp://testserver:4840",
     "security_policy": "Basic256Sha256",
     "security_mode": "SignAndEncrypt",
-    "tags": ["ns=2;s=MagazineA.PartPresent"]
+    "tags": ["ns=2;s=Press1.PartPresent"]
   }
 }

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Failure, Warning } from "../data/client";
+import type { Discovery } from "../data/useDiscovery";
 import { lines as failureLines } from "../data/client";
 import {
   AREAS,
@@ -23,6 +24,7 @@ import {
   type Protocol,
   type SourceDraft,
 } from "../lib/gatewayDraft";
+import { BrowsePanel } from "./BrowsePanel";
 
 /** Everything the form needs that is not the draft itself. */
 export interface FormProps {
@@ -37,6 +39,15 @@ export interface FormProps {
   failure: Failure | null;
   /** Reachability findings on an accepted publish. Not errors. */
   warnings: Warning[];
+  /**
+   * Asking a gateway what a device has.
+   *
+   * Passed in rather than held here for the same reason the editor is: a
+   * browse is a request, and this file is drawing. It is also one browse for
+   * the whole form, because a browse opens a session on somebody's PLC and
+   * four source cards must not become four sessions.
+   */
+  discovery: Discovery;
 }
 
 /** One labelled control, with whatever is wrong with it underneath. */
@@ -569,6 +580,8 @@ function SourceCard({
   onChange,
   onRemove,
   removable,
+  gateway,
+  discovery,
 }: {
   source: SourceDraft;
   index: number;
@@ -576,6 +589,8 @@ function SourceCard({
   onChange: (s: SourceDraft) => void;
   onRemove: () => void;
   removable: boolean;
+  gateway: string;
+  discovery: Discovery;
 }) {
   const at = `sources.${index}`;
   return (
@@ -619,6 +634,14 @@ function SourceCard({
         <MqttFields source={source} at={at} problems={problems} onChange={onChange} />
       ) : null}
 
+      <BrowsePanel
+        source={source}
+        index={index}
+        gateway={gateway}
+        discovery={discovery}
+        onChange={onChange}
+      />
+
       {removable ? (
         <button type="button" className="form__remove-source" onClick={onRemove}>
           Remove this source
@@ -646,6 +669,7 @@ export function GatewayForm({
   sending,
   failure,
   warnings,
+  discovery,
 }: FormProps) {
   const problems = useMemo(() => problemsOf(draft), [draft]);
   // Held back until the first attempt: a form that reddens every field before
@@ -715,6 +739,8 @@ export function GatewayForm({
             onChange({ ...draft, sources: draft.sources.filter((_, j) => j !== i) })
           }
           removable={draft.sources.length > 1}
+          gateway={draft.gateway_id}
+          discovery={discovery}
         />
       ))}
 

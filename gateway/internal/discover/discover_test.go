@@ -177,8 +177,8 @@ func TestARefusalFromADriverIsRefusedAndAnythingElseFailed(t *testing.T) {
 
 func TestASuccessfulBrowseCarriesWhatWasFound(t *testing.T) {
 	d := &browsing{protocol: "opcua", nodes: []driver.Node{
-		{Address: "ns=2;s=MagazineA", Name: "MagazineA", HasChildren: true},
-		{Address: "ns=2;s=Conveyor.Running", Name: "Running", DataType: "Boolean", Readable: true},
+		{Address: "ns=2;s=Press1", Name: "Press1", HasChildren: true},
+		{Address: "ns=2;s=Press1.Running", Name: "Running", DataType: "Boolean", Readable: true},
 	}}
 	req := request(contracts.DiscoveryRequestProtocolOpcua)
 	path := "ns=2;s=Line1"

@@ -55,15 +55,25 @@ required fixing the write path itself: `PUT .../config` answered `202` with
 the broker down, because `AsyncClient::publish` queues and returns `Ok`, so a
 publish is now confirmed by reading it back off the subscription.
 
-**Still not built:** the model editor and device discovery. Drafting,
-validating and activating a line's model is still `curl`-only, and tags must
-be known and typed by hand.
+**Built since:** device discovery (increment I7.3). A person onboarding a
+device asks the gateway what it has rather than typing node ids from a
+document: OPC UA browses its address space a folder at a time, MQTT ingest
+listens and reports the topics that carried a message with a sample of each,
+and Modbus answers with a refusal the form shows as the reason it asks for a
+register map. It travels on `discover/<gw>/request` and `discover/<gw>/response`
+with a correlation id the control API mints, behind
+`POST /v1/gateways/{id}/discover`, and every browse is recorded in
+`control_audit` -- a browse dials somebody's PLC.
+
+**Still not built:** the model editor. Drafting, validating and activating a
+line's model is still `curl`-only.
 
 That asymmetry is the whole of the project's risk, and it has narrowed rather
 than closed: the data plane is the part most projects of this kind get wrong
 and ours is proven; the part a buyer actually judges — a person onboarding a
-device by clicking — is now half shipped (I7: the token, the lines view and
-the gateway onboarding form are in; discovery and the model editor are not).
+device by clicking — is now most of the way there (I7: the token, the lines
+view, the gateway onboarding form and discovery are in; the model editor is
+not).
 
 ## What changed from the old order
 
