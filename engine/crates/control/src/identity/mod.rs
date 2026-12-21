@@ -6,3 +6,4 @@
 //! `Principal`, and each handler names the one `Permission` it needs.
 
 pub mod role;
+pub mod secret;

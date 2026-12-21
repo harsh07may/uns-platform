@@ -41,3 +41,8 @@ url = "2.5.4"
 # transitive dependency of several crates; named here so the one place that
 # needs unpredictable bytes asks for them rather than improvising from a clock.
 getrandom = "0.4.3"
+# Identity: Argon2id password hashes, SHA-256 digests of session and API
+# token secrets, and the base64url those secrets travel in.
+argon2 = "0.5"
+sha2 = "0.10"
+base64 = "0.22"
