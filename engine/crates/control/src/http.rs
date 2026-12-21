@@ -77,6 +77,17 @@ pub fn router(state: Arc<AppState>) -> Router {
         // The model lifecycle. `models:validate` is a literal path, not a
         // capture: axum captures with braces, so the colon is just a
         // character, and this reads as the sub-resource it is.
+        // Identity. Setup and sign-in are the only /v1 routes that take no
+        // credential: they are how one is obtained.
+        .route(
+            "/v1/setup",
+            get(crate::identity::http::get_setup).post(crate::identity::http::post_setup),
+        )
+        .route(
+            "/v1/session",
+            post(crate::identity::http::post_session).delete(crate::identity::http::delete_session),
+        )
+        .route("/v1/me", get(crate::identity::http::get_me))
         .route("/v1/lines", get(write::lines))
         .route("/v1/models", post(write::post_model))
         .route("/v1/models:validate", post(write::validate_model))

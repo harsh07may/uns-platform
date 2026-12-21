@@ -165,3 +165,23 @@ pub async fn call(
         body: String::from_utf8_lossy(&bytes).into_owned(),
     }
 }
+
+/// A second, independent connection onto the same isolated schema, for tests
+/// that need two sessions to genuinely overlap.
+pub async fn second_connection(t: &Isolated) -> Client {
+    let c = connect().await;
+    c.batch_execute(&format!("SET search_path TO {}, public", t.schema))
+        .await
+        .expect("set the search path");
+    c
+}
+
+/// The `uns_session=…` pair from a reply's `Set-Cookie`, ready to send back.
+pub fn session_cookie(r: &Reply) -> Option<String> {
+    r.headers
+        .get_all(axum::http::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with("uns_session=") && !v.starts_with("uns_session=;"))
+        .map(|v| v.split(';').next().unwrap_or_default().to_string())
+}

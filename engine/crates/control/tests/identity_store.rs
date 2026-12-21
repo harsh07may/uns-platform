@@ -233,3 +233,32 @@ async fn a_signed_out_session_resolves_to_nobody() {
         .is_none());
     t.drop_schema().await;
 }
+
+#[tokio::test]
+async fn two_setups_at_once_make_one_admin() {
+    // Deterministic, not lucky: the first setup is held open inside a
+    // transaction while the second runs, which is the window a real race has.
+    let t = isolated().await;
+    let a = support::second_connection(&t).await;
+    let b = std::sync::Arc::new(support::second_connection(&t).await);
+    a.batch_execute("BEGIN").await.unwrap();
+    store::create_first_admin(&a, "first@plant.example", "First", HASH)
+        .await
+        .expect("the first setup, uncommitted");
+    let racer = {
+        let b = std::sync::Arc::clone(&b);
+        tokio::spawn(async move {
+            store::create_first_admin(&b, "second@plant.example", "Second", HASH).await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    a.batch_execute("COMMIT").await.unwrap();
+    let second = racer.await.unwrap();
+    assert!(matches!(second, Err(StoreError::Duplicate)), "{second:?}");
+    assert_eq!(
+        store::user_count(&t.db).await.unwrap(),
+        1,
+        "two first admins"
+    );
+    t.drop_schema().await;
+}

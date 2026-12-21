@@ -6,6 +6,7 @@
 //! `Principal`, and each handler names the one `Permission` it needs.
 
 pub mod cookie;
+pub mod http;
 pub mod role;
 pub mod secret;
 pub mod store;
