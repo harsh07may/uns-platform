@@ -24,8 +24,13 @@ this intent, however good its internals are.
 not.** That gap is the project's main risk, and work should be weighted toward
 closing it rather than deepening what already works.
 
-**`docs/roadmap.md` is the current order of work**, and it supersedes the C–I
-list in the handoff, which was ordered for a KPI-centred product. Read
+**`docs/strategy/2026-12-21-platform-parity.md` is the current order of
+work.** It was written against a running MaestroHub, and it supersedes
+`docs/roadmap.md` (whose connector analysis is still useful reference). Its
+central decisions: the user-facing unit is a *Connection* covering devices and
+integrations; the gateway becomes an internal runtime the install ships one of;
+integrations are declarative routes, not a flow editor; identity is users and
+three roles. Each phase gets its own plan under `docs/superpowers/plans/`. Read
 `docs/handoff-2026-12-10.md` for current state (it continues
 `docs/handoff-2026-12-09.md`, which still holds the data plane and the test
 pathologies) and `docs/superpowers/specs/2026-12-09-control-api-design.md` for
