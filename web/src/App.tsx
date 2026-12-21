@@ -6,6 +6,10 @@ import { useGatewayConfigs } from "./data/useGatewayConfigs";
 import { useLines } from "./data/useLines";
 import { useModelEditor } from "./data/useModelEditor";
 import { useOverview } from "./data/useOverview";
+import { can } from "./data/session";
+import { Users } from "./components/admin/Users";
+import { Tokens } from "./components/admin/Tokens";
+import { Audit } from "./components/admin/Audit";
 import { useSession, type Session } from "./data/useSession";
 import { buildTree, leavesUnder, nodeAt } from "./lib/tree";
 import { Gateways } from "./components/Gateways";
@@ -19,7 +23,7 @@ import { SignIn } from "./components/SignIn";
 import { Setup } from "./components/Setup";
 
 /** The three things the console shows. Gateways is the only one that writes. */
-type Tab = "tree" | "lines" | "gateways";
+type Tab = "tree" | "lines" | "gateways" | "admin";
 
 /** Labelled "Namespace tree" rather than "Namespace", which is the mark in
  *  the header strip: one word meaning two things on one screen. */
@@ -50,6 +54,9 @@ function Console({ session }: { session: Session }) {
   const discovery = useDiscovery(lost);
   const models = useModelEditor(lost);
   const gatewayConfigs = useGatewayConfigs(lost);
+  const tabs: [Tab, string][] = can(session.me, "user:admin")
+    ? [...TABS, ["admin", "Admin"]]
+    : TABS;
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
   // Open on the first line with tags under it, so the console shows data on
@@ -88,7 +95,7 @@ function Console({ session }: { session: Session }) {
       </p>
 
       <nav className="tabs">
-        {TABS.map(([id, label]) => (
+        {tabs.map(([id, label]) => (
           <button
             key={id}
             type="button"
@@ -151,6 +158,7 @@ function Console({ session }: { session: Session }) {
           configs={gatewayConfigs.configs}
           onNeedConfig={gatewayConfigs.need}
           gateways={(gateways.view?.rows ?? []).map((r) => r.gateway_id)}
+          canWrite={can(session.me, "model:write")}
         />
       ) : null}
 
@@ -160,7 +168,16 @@ function Console({ session }: { session: Session }) {
           failure={gateways.failure}
           editor={editor}
           discovery={discovery}
+          canWrite={can(session.me, "connection:write")}
         />
+      ) : null}
+
+      {tab === "admin" && session.me && can(session.me, "user:admin") ? (
+        <>
+          <Users me={session.me} onUnauthorised={lost} />
+          {can(session.me, "token:admin") ? <Tokens onUnauthorised={lost} /> : null}
+          {can(session.me, "audit:read") ? <Audit onUnauthorised={lost} /> : null}
+        </>
       ) : null}
 
       {/* Rendered conditionally rather than hidden: `.shell` sets `display`,
