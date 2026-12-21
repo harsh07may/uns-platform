@@ -8,3 +8,4 @@
 pub mod role;
 pub mod secret;
 pub mod store;
+pub mod throttle;
