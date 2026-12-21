@@ -5,13 +5,21 @@ what they are collecting, the contextualised tree, and the values arriving.
 Item D on `docs/roadmap.md`, and increment I3 of
 `docs/superpowers/specs/2026-12-09-ui-and-three-protocols-design.md`.
 
-Today it is read-only. It reads `GET /v1/overview` and `GET /v1/history` from
-the control service (I2); when nothing answers there it renders a bundled
-fixture and says so, in a banner on the page: *"Showing example data. Nothing
-here came from a plant."* That banner is load-bearing — a console that cannot
-tell you whether a number came from a plant is worse than no console. The
-history panel repeats it over the chart, because a chart is the easiest thing
-on the page to mistake for a record of something that happened.
+It reads `GET /v1/overview` and `GET /v1/history` from the control service
+(I2); when nothing answers there it renders a bundled fixture and says so, in
+a banner on the page: *"Showing example data. Nothing here came from a
+plant."* That banner is load-bearing — a console that cannot tell you whether
+a number came from a plant is worse than no console. The history panel repeats
+it over the chart, because a chart is the easiest thing on the page to mistake
+for a record of something that happened.
+
+Since I7 it also writes. Behind a bearer token the person pastes in — never
+one compiled into the bundle — it configures a gateway on any of the three
+protocols (I7.2), browses a device for what it offers rather than requiring
+node ids typed from a document (I7.3), and drafts, checks, saves and activates
+a line's model (I7.4). What it still cannot draw is a line's event rules or
+its KPIs; the editor carries both through untouched rather than deleting what
+it cannot show.
 
 ## Running it
 

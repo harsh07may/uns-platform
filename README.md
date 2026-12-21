@@ -5,10 +5,12 @@ history. This repository holds Plan 1 — the contracts, the gateway, the
 historian, the stack they run in, and the failure drills that say whether any
 of it survives contact with a bad day — and Plan 2, the modelling engine.
 
-What is here now collects, publishes, stores, and turns raw tags into the UNS
-tree of states and events. The control API and the web UI are later plans, so a
-model is still authored as JSON and seeded rather than edited in a UI — which
-is the project's main gap, not a detail. `CLAUDE.md` says why.
+What is here now collects over three protocols, publishes, stores, and turns
+raw tags into the UNS tree of states and events. Since I6 and I7 the control
+API serves the model lifecycle and gateway configuration over HTTP, and the
+console writes both: neither a device nor a line is a JSON file any more.
+`CLAUDE.md` states what remains open against the intent — chiefly the number
+of protocols, and the absence of standards-based models.
 
 New to the project? `docs/what-this-is.md` explains what it does and what
 every term means, without assuming any of the vocabulary this file uses.
@@ -23,10 +25,10 @@ current order of work.
 | `gateway/` | Go. Reads OPC UA, buffers to disk, publishes to MQTT. |
 | `engine/crates/historian/` | Rust. Subscribes to the tree, writes to TimescaleDB. |
 | `engine/crates/modelling/` | Rust. The modelling engine: raw tags in, the ISA-95 tree of states and events out. It can also compute KPIs over shift windows; no shipped fixture configures any, and `CLAUDE.md` says why. |
-| `engine/crates/control/` | Rust. The read API the console calls. Reads only; its broker ACL grants no write. Has its own README. |
+| `engine/crates/control/` | Rust. The API the console calls. Reads the plant, and writes the model lifecycle and gateway configuration behind a bearer token, with every write recorded in `control_audit`. Has its own README. |
 | `engine/crates/opcua-testserver/` | Rust. A scripted OPC UA server, so a drill reproduces. |
 | `e2e/` | The drills. A separate Go module, behind the `e2e` build tag. |
-| `web/` | React. The console: the screen a person sees the platform in. Read-only, and it says so when the read API is not answering. Has its own README. |
+| `web/` | React. The console: the screen a person sees the platform in, and configures it from. It says so when the read API is not answering. Has its own README. |
 | `deploy/` | Compose stack, broker config, database schema, certificates. |
 | `docs/decisions/` | ADRs. Read these before changing what they decide. |
 | `docs/plan-1-rulings.md` | Every smaller judgement call, with what it costs if it is wrong. |
@@ -106,10 +108,16 @@ npm run --prefix web dev
 ```
 
 `http://localhost:5173`. With the stack up it reads the live plant through the
-read API on `:9105`; with nothing else running it falls back to a fixture built
-from this repository's own `testdata/models/` and says so in a banner on the
-page. Still read-only — onboarding a device is a JSON file and a retained MQTT
-message until the control API (I6). `web/README.md` has the rest.
+control API on `:9105`; with nothing else running it falls back to a fixture
+built from this repository's own `testdata/models/` and says so in a banner on
+the page.
+
+It asks for a bearer token on first load — paste `local-development-token`,
+the default of `CONTROL_API_TOKEN` in the compose file. A token is never
+compiled into the bundle; the console holds it for the tab. With it, the
+console configures a gateway on any of the three protocols, browses a device
+to discover what it offers, and drafts, checks, saves and activates a line's
+model. `web/README.md` has the rest.
 
 The API it calls is `engine/crates/control/`. Every value it serves carries its
 age, and the historian's lag is served beside them, because these are *newest
