@@ -35,7 +35,7 @@ use modelling::schema::{Action, Outcome};
 
 use crate::http::AppState;
 use crate::metrics::{self, Id};
-use crate::write::{actor, authorised, unauthorised};
+use crate::write::actor;
 
 /// How long a gateway is given to answer.
 ///
@@ -265,16 +265,23 @@ pub async fn post_discover(
     Path(gateway): Path<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    if !authorised(&headers, &s) {
-        return unauthorised();
-    }
+    let principal = match crate::identity::guard(
+        &headers,
+        &s,
+        crate::identity::role::Permission::ConnectionWrite,
+    )
+    .await
+    {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
     metrics::inc(&s.figures, Id::DiscoveriesRequested);
 
     let submitted: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => {
             let why = format!("the body is not JSON: {e}");
-            record(&s, &gateway, Outcome::Refused, &why, None).await;
+            record(&s, &principal, &gateway, Outcome::Refused, &why, None).await;
             return (StatusCode::BAD_REQUEST, axum::Json(json!({ "error": why }))).into_response();
         }
     };
@@ -285,6 +292,7 @@ pub async fn post_discover(
         Err(problems) => {
             record(
                 &s,
+                &principal,
                 &gateway,
                 Outcome::Refused,
                 &problems.join("; "),
@@ -312,6 +320,7 @@ pub async fn post_discover(
         // way this service will not hand one caller another's answer.
         record(
             &s,
+            &principal,
             &gateway,
             Outcome::Failed,
             "the correlation id is already outstanding",
@@ -331,6 +340,7 @@ pub async fn post_discover(
         tracing::error!(topic = %topic, error = %e, "publishing the discovery request failed");
         record(
             &s,
+            &principal,
             &gateway,
             Outcome::Failed,
             &format!("the broker refused the publish: {e}"),
@@ -351,6 +361,7 @@ pub async fn post_discover(
         metrics::inc(&s.figures, Id::DiscoveriesUnanswered);
         record(
             &s,
+            &principal,
             &gateway,
             Outcome::Failed,
             "the gateway did not answer in time",
@@ -388,6 +399,7 @@ pub async fn post_discover(
         );
         record(
             &s,
+            &principal,
             &gateway,
             Outcome::Failed,
             &format!(
@@ -425,6 +437,7 @@ pub async fn post_discover(
     // refusal is a correct, expected answer rather than a failed write.
     record(
         &s,
+        &principal,
         &gateway,
         Outcome::Accepted,
         &format!("discovery answered {status} with {found} node(s)"),
@@ -440,12 +453,13 @@ pub async fn post_discover(
 
 async fn record(
     s: &AppState,
+    p: &crate::identity::Principal,
     gateway: &str,
     outcome: Outcome,
     detail: &str,
     document: Option<&Value>,
 ) {
-    let audit = actor(s, document);
+    let audit = actor(p, document);
     crate::write::record_attempt(s, Action::Discover, gateway, outcome, detail, Some(&audit)).await;
 }
 

@@ -69,7 +69,10 @@ mod tests {
         let h = hash_password("correct horse battery").unwrap();
         assert!(verify_password("correct horse battery", &h));
         assert!(!verify_password("correct horse batterY", &h));
-        assert!(!verify_password("correct horse battery", "not-a-phc-string"));
+        assert!(!verify_password(
+            "correct horse battery",
+            "not-a-phc-string"
+        ));
     }
 
     #[test]
@@ -83,13 +86,18 @@ mod tests {
 
     #[test]
     fn short_passwords_are_refused() {
-        assert!(matches!(hash_password("12345678901"), Err(SecretError::TooShort)));
+        assert!(matches!(
+            hash_password("12345678901"),
+            Err(SecretError::TooShort)
+        ));
         assert!(hash_password("123456789012").is_ok());
     }
 
     #[test]
     fn the_stored_form_is_argon2id() {
-        assert!(hash_password("correct horse battery").unwrap().starts_with("$argon2id$"));
+        assert!(hash_password("correct horse battery")
+            .unwrap()
+            .starts_with("$argon2id$"));
     }
 
     #[test]
@@ -98,7 +106,11 @@ mod tests {
         for _ in 0..1000 {
             let s = new_secret();
             assert_eq!(s.len(), 43, "{s}");
-            assert!(s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'), "{s}");
+            assert!(
+                s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+                "{s}"
+            );
             assert!(seen.insert(s), "a secret repeated");
         }
     }
@@ -106,6 +118,9 @@ mod tests {
     #[test]
     fn digest_is_sha256() {
         let hex: String = digest("abc").iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            hex,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 }

@@ -33,7 +33,10 @@ pub async fn isolated() -> Isolated {
     getrandom::fill(&mut suffix).expect("random");
     let schema = format!(
         "idt_{}",
-        suffix.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        suffix
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
     );
     let db = connect().await;
     db.batch_execute(&format!(
@@ -41,7 +44,9 @@ pub async fn isolated() -> Isolated {
     ))
     .await
     .expect("create the test schema");
-    modelling::schema::ensure_schema(&db).await.expect("model schema");
+    modelling::schema::ensure_schema(&db)
+        .await
+        .expect("model schema");
     control::identity::store::ensure_schema(&db)
         .await
         .expect("identity schema");
@@ -58,5 +63,105 @@ impl Isolated {
             .batch_execute(&format!("DROP SCHEMA {} CASCADE", self.schema))
             .await
             .expect("drop the test schema");
+    }
+}
+
+pub const BOOTSTRAP: &str = "bootstrap-test-token";
+
+/// The router over an isolated schema, with the bootstrap token above.
+pub fn app(t: &Isolated) -> axum::Router {
+    use chrono::Duration;
+    use control::cache::Cache;
+    use control::health::Link;
+    use control::http::{router, AppState};
+    use control::metrics::Figures;
+    use control::publish::NoPublisher;
+
+    let link = Arc::new(Link::new());
+    link.connected();
+    router(Arc::new(AppState {
+        db: Arc::clone(&t.db),
+        cache: Arc::new(tokio::sync::RwLock::new(Cache::default())),
+        token: BOOTSTRAP.to_string(),
+        site: "plant-1".to_string(),
+        horizon: Duration::seconds(30),
+        publisher: Arc::new(NoPublisher),
+        writable_roots: vec!["demo".to_string()],
+        secure_cookies: false,
+        throttle: Default::default(),
+        figures: Arc::new(Figures::new()),
+        link,
+        pending: Default::default(),
+    }))
+}
+
+/// A user of `role` with a live session, made through the store. Returns the
+/// user and the `Cookie` header value that carries the session.
+pub async fn as_user(
+    t: &Isolated,
+    role: control::identity::role::Role,
+) -> (control::identity::store::User, String) {
+    use control::identity::secret::{digest, new_secret};
+    use control::identity::store;
+    let mut n = [0u8; 4];
+    getrandom::fill(&mut n).expect("random");
+    let email = format!("u{}@plant.example", u32::from_le_bytes(n));
+    let u = store::create_user(
+        &t.db,
+        &email,
+        "Test",
+        role,
+        "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaA",
+    )
+    .await
+    .expect("create the user");
+    let secret = new_secret();
+    store::create_session(
+        &t.db,
+        u.id,
+        &digest(&secret),
+        chrono::Utc::now() + chrono::Duration::hours(1),
+    )
+    .await
+    .expect("create the session");
+    (u, format!("uns_session={secret}"))
+}
+
+pub struct Reply {
+    pub status: axum::http::StatusCode,
+    pub headers: axum::http::HeaderMap,
+    pub body: String,
+}
+
+/// One request through the router. `auth` is a full header line, e.g.
+/// `("cookie", "uns_session=…")` or `("authorization", "Bearer …")`.
+pub async fn call(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    auth: Option<(&str, &str)>,
+    body: Option<&str>,
+) -> Reply {
+    use tower::ServiceExt;
+    let mut req = axum::http::Request::builder().method(method).uri(uri);
+    if let Some((k, v)) = auth {
+        req = req.header(k, v);
+    }
+    if body.is_some() {
+        req = req.header("content-type", "application/json");
+    }
+    let req = req
+        .body(axum::body::Body::from(body.unwrap_or("").to_string()))
+        .expect("build the request");
+    let res = app.clone().oneshot(req).await.expect("the router answered");
+    let status = res.status();
+    let headers = res.headers().clone();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .expect("the body");
+    Reply {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
     }
 }

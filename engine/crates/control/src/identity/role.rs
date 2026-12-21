@@ -73,7 +73,10 @@ impl Permission {
 pub fn grants(role: Role, p: Permission) -> bool {
     use Permission::*;
     match (role, p) {
-        (Role::Admin, DataRead | ModelWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead) => true,
+        (
+            Role::Admin,
+            DataRead | ModelWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead,
+        ) => true,
         (Role::Editor, DataRead | ModelWrite | ConnectionWrite) => true,
         (Role::Editor, UserAdmin | TokenAdmin | AuditRead) => false,
         (Role::Viewer, DataRead) => true,
@@ -83,7 +86,10 @@ pub fn grants(role: Role, p: Permission) -> bool {
 
 /// What `/v1/me` reports, in `Permission::ALL` order.
 pub fn permissions(role: Role) -> Vec<Permission> {
-    Permission::ALL.into_iter().filter(|p| grants(role, *p)).collect()
+    Permission::ALL
+        .into_iter()
+        .filter(|p| grants(role, *p))
+        .collect()
 }
 
 #[cfg(test)]
@@ -93,7 +99,14 @@ mod tests {
     #[test]
     fn each_role_holds_exactly_its_permissions() {
         use Permission::*;
-        let all = [DataRead, ModelWrite, ConnectionWrite, UserAdmin, TokenAdmin, AuditRead];
+        let all = [
+            DataRead,
+            ModelWrite,
+            ConnectionWrite,
+            UserAdmin,
+            TokenAdmin,
+            AuditRead,
+        ];
         let want = |r: Role| -> Vec<Permission> {
             match r {
                 Role::Admin => all.to_vec(),
@@ -122,13 +135,27 @@ mod tests {
     #[test]
     fn permission_strings_are_resource_colon_action() {
         use Permission::*;
-        let got: Vec<&str> = [DataRead, ModelWrite, ConnectionWrite, UserAdmin, TokenAdmin, AuditRead]
-            .iter()
-            .map(|p| p.as_str())
-            .collect();
+        let got: Vec<&str> = [
+            DataRead,
+            ModelWrite,
+            ConnectionWrite,
+            UserAdmin,
+            TokenAdmin,
+            AuditRead,
+        ]
+        .iter()
+        .map(|p| p.as_str())
+        .collect();
         assert_eq!(
             got,
-            ["data:read", "model:write", "connection:write", "user:admin", "token:admin", "audit:read"]
+            [
+                "data:read",
+                "model:write",
+                "connection:write",
+                "user:admin",
+                "token:admin",
+                "audit:read"
+            ]
         );
     }
 }

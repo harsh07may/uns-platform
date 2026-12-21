@@ -18,6 +18,13 @@ pub struct Throttle {
     failures: HashMap<String, VecDeque<Instant>>,
 }
 
+/// Five failures in fifteen minutes.
+impl Default for Throttle {
+    fn default() -> Self {
+        Throttle::new(5, Duration::from_secs(15 * 60))
+    }
+}
+
 impl Throttle {
     pub fn new(limit: u32, window: Duration) -> Self {
         Throttle {
@@ -127,6 +134,9 @@ mod tests {
         for _ in 0..5 {
             t.failed(" A@X ", now);
         }
-        assert!(!t.allowed("a@x", now), "spelling the email differently got round the throttle");
+        assert!(
+            !t.allowed("a@x", now),
+            "spelling the email differently got round the throttle"
+        );
     }
 }

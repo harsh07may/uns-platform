@@ -63,13 +63,11 @@ struct Args {
     #[arg(long, default_value_t = DEFAULT_STALENESS_HORIZON.num_seconds())]
     staleness_horizon_s: i64,
 
-    /// Whose name goes in the audit trail for every write.
-    ///
-    /// One shared bearer token, so this names the token rather than a person:
-    /// "the console's token did this" is the honest answer until a UI has
-    /// sessions, and `control_audit.actor` takes a user id unchanged then.
-    #[arg(long, env = "CONTROL_API_ACTOR", default_value = "control-api-token")]
-    actor: String,
+    /// Mark the session cookie `Secure`. Set it when the console is served
+    /// over TLS; leave it off for plain http on a local install, where a
+    /// browser would otherwise refuse to send the cookie back at all.
+    #[arg(long, env = "CONTROL_SECURE_COOKIES", default_value_t = false)]
+    secure_cookies: bool,
 
     /// The UNS topic prefixes the broker's ACL lets the modelling engine
     /// publish to, repeatable or comma-separated.
@@ -196,7 +194,8 @@ async fn main() -> Result<()> {
         horizon: Duration::seconds(args.staleness_horizon_s),
         publisher,
         writable_roots: args.writable_roots,
-        actor: args.actor,
+        secure_cookies: args.secure_cookies,
+        throttle: Default::default(),
         figures,
         link,
         pending,

@@ -135,7 +135,10 @@ fn duplicate_or(e: tokio_postgres::Error) -> StoreError {
 }
 
 pub async fn user_count(db: &Client) -> Result<i64, StoreError> {
-    Ok(db.query_one("SELECT count(*) FROM users", &[]).await?.get(0))
+    Ok(db
+        .query_one("SELECT count(*) FROM users", &[])
+        .await?
+        .get(0))
 }
 
 /// True until first-run setup has happened, or an account exists some other
@@ -164,7 +167,12 @@ pub async fn create_user(
                 "INSERT INTO users (email, name, role, password_hash)
                  VALUES ($1, $2, $3, $4) RETURNING {USER_COLUMNS}"
             ),
-            &[&normalise_email(email), &name, &role.as_str(), &password_hash],
+            &[
+                &normalise_email(email),
+                &name,
+                &role.as_str(),
+                &password_hash,
+            ],
         )
         .await
         .map_err(duplicate_or)?;
@@ -220,14 +228,20 @@ pub async fn user_by_id(db: &Client, id: i64) -> Result<Option<(User, String)>, 
 
 pub async fn list_users(db: &Client) -> Result<Vec<User>, StoreError> {
     let rows = db
-        .query(&format!("SELECT {USER_COLUMNS} FROM users ORDER BY id"), &[])
+        .query(
+            &format!("SELECT {USER_COLUMNS} FROM users ORDER BY id"),
+            &[],
+        )
         .await?;
     Ok(rows.iter().map(user).collect())
 }
 
 pub async fn note_sign_in(db: &Client, id: i64) -> Result<(), StoreError> {
-    db.execute("UPDATE users SET last_sign_in = now() WHERE id = $1", &[&id])
-        .await?;
+    db.execute(
+        "UPDATE users SET last_sign_in = now() WHERE id = $1",
+        &[&id],
+    )
+    .await?;
     Ok(())
 }
 
@@ -389,7 +403,10 @@ pub async fn token_for(db: &Client, secret_digest: &[u8]) -> Result<Option<ApiTo
 
 pub async fn list_tokens(db: &Client) -> Result<Vec<ApiToken>, StoreError> {
     let rows = db
-        .query(&format!("SELECT {TOKEN_COLUMNS} FROM api_tokens ORDER BY id"), &[])
+        .query(
+            &format!("SELECT {TOKEN_COLUMNS} FROM api_tokens ORDER BY id"),
+            &[],
+        )
         .await?;
     Ok(rows.iter().map(token).collect())
 }

@@ -8,7 +8,8 @@ use control::identity::secret::{digest, new_secret};
 use control::identity::store::{self, StoreError};
 use support::isolated;
 
-const HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
+const HASH: &str =
+    "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
 
 #[tokio::test]
 async fn email_is_one_account_however_it_is_spelled() {
@@ -25,7 +26,10 @@ async fn email_is_one_account_however_it_is_spelled() {
     let found = store::password_hash_for(&t.db, "  ANA@plant.EXAMPLE")
         .await
         .expect("query");
-    assert!(found.is_some(), "a differently spelled email did not find the account");
+    assert!(
+        found.is_some(),
+        "a differently spelled email did not find the account"
+    );
 
     let again = store::create_user(&t.db, "ANA@plant.example", "Ana 2", Role::Viewer, HASH).await;
     assert!(matches!(again, Err(StoreError::Duplicate)), "{again:?}");
@@ -39,15 +43,26 @@ async fn a_disabled_users_session_resolves_to_nobody() {
         .await
         .unwrap();
     let secret = new_secret();
-    store::create_session(&t.db, u.id, &digest(&secret), Utc::now() + Duration::hours(1))
+    store::create_session(
+        &t.db,
+        u.id,
+        &digest(&secret),
+        Utc::now() + Duration::hours(1),
+    )
+    .await
+    .unwrap();
+    let now = Utc::now();
+    let who = store::user_for_session(&t.db, &digest(&secret), now)
         .await
         .unwrap();
-    let now = Utc::now();
-    let who = store::user_for_session(&t.db, &digest(&secret), now).await.unwrap();
     assert_eq!(who.map(|u| u.id), Some(u.id));
 
-    store::update_user(&t.db, u.id, None, Some(true), None).await.unwrap();
-    let who = store::user_for_session(&t.db, &digest(&secret), now).await.unwrap();
+    store::update_user(&t.db, u.id, None, Some(true), None)
+        .await
+        .unwrap();
+    let who = store::user_for_session(&t.db, &digest(&secret), now)
+        .await
+        .unwrap();
     assert!(who.is_none(), "a disabled user's session still resolved");
     t.drop_schema().await;
 }
@@ -59,10 +74,17 @@ async fn an_expired_session_resolves_to_nobody() {
         .await
         .unwrap();
     let secret = new_secret();
-    store::create_session(&t.db, u.id, &digest(&secret), Utc::now() - Duration::seconds(1))
+    store::create_session(
+        &t.db,
+        u.id,
+        &digest(&secret),
+        Utc::now() - Duration::seconds(1),
+    )
+    .await
+    .unwrap();
+    let who = store::user_for_session(&t.db, &digest(&secret), Utc::now())
         .await
         .unwrap();
-    let who = store::user_for_session(&t.db, &digest(&secret), Utc::now()).await.unwrap();
     assert!(who.is_none(), "an expired session resolved");
     t.drop_schema().await;
 }
@@ -95,9 +117,15 @@ async fn the_last_admin_cannot_be_demoted_or_disabled() {
 #[tokio::test]
 async fn a_disabled_admin_does_not_count_as_the_other_admin() {
     let t = isolated().await;
-    let a = store::create_user(&t.db, "a@plant.example", "A", Role::Admin, HASH).await.unwrap();
-    let b = store::create_user(&t.db, "b@plant.example", "B", Role::Admin, HASH).await.unwrap();
-    store::update_user(&t.db, b.id, None, Some(true), None).await.unwrap();
+    let a = store::create_user(&t.db, "a@plant.example", "A", Role::Admin, HASH)
+        .await
+        .unwrap();
+    let b = store::create_user(&t.db, "b@plant.example", "B", Role::Admin, HASH)
+        .await
+        .unwrap();
+    store::update_user(&t.db, b.id, None, Some(true), None)
+        .await
+        .unwrap();
     let demote = store::update_user(&t.db, a.id, Some(Role::Viewer), None, None).await;
     assert!(matches!(demote, Err(StoreError::LastAdmin)), "{demote:?}");
     t.drop_schema().await;
@@ -125,7 +153,9 @@ async fn setting_a_password_ends_every_session() {
     }
     store::set_password(&t.db, u.id, HASH).await.unwrap();
     for s in [&s1, &s2] {
-        let who = store::user_for_session(&t.db, &digest(s), Utc::now()).await.unwrap();
+        let who = store::user_for_session(&t.db, &digest(s), Utc::now())
+            .await
+            .unwrap();
         assert!(who.is_none(), "a session outlived the password change");
     }
     t.drop_schema().await;
@@ -138,7 +168,10 @@ async fn the_first_admin_can_be_created_once() {
     let first = store::create_first_admin(&t.db, "Root@Plant.Example", "Root", HASH)
         .await
         .expect("the first admin");
-    assert_eq!((first.role, first.email.as_str()), (Role::Admin, "root@plant.example"));
+    assert_eq!(
+        (first.role, first.email.as_str()),
+        (Role::Admin, "root@plant.example")
+    );
     let second = store::create_first_admin(&t.db, "other@plant.example", "Other", HASH).await;
     assert!(matches!(second, Err(StoreError::Duplicate)), "{second:?}");
     assert_eq!(store::user_count(&t.db).await.unwrap(), 1);
@@ -149,27 +182,54 @@ async fn the_first_admin_can_be_created_once() {
 async fn a_revoked_token_resolves_to_nothing() {
     let t = isolated().await;
     let secret = new_secret();
-    let tok = store::create_token(&t.db, "historian-export", Role::Viewer, &digest(&secret), "user:1:a@b")
-        .await
-        .unwrap();
+    let tok = store::create_token(
+        &t.db,
+        "historian-export",
+        Role::Viewer,
+        &digest(&secret),
+        "user:1:a@b",
+    )
+    .await
+    .unwrap();
     let found = store::token_for(&t.db, &digest(&secret)).await.unwrap();
     assert_eq!(found.as_ref().map(|t| t.id), Some(tok.id));
-    assert!(found.unwrap().last_used.is_some(), "using a token did not record it");
+    assert!(
+        found.unwrap().last_used.is_some(),
+        "using a token did not record it"
+    );
 
-    assert!(store::list_tokens(&t.db).await.unwrap().iter().any(|x| x.id == tok.id && !x.revoked));
+    assert!(store::list_tokens(&t.db)
+        .await
+        .unwrap()
+        .iter()
+        .any(|x| x.id == tok.id && !x.revoked));
     store::revoke_token(&t.db, tok.id).await.unwrap();
-    assert!(store::token_for(&t.db, &digest(&secret)).await.unwrap().is_none());
-    assert!(store::list_tokens(&t.db).await.unwrap().iter().any(|x| x.id == tok.id && x.revoked));
+    assert!(store::token_for(&t.db, &digest(&secret))
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store::list_tokens(&t.db)
+        .await
+        .unwrap()
+        .iter()
+        .any(|x| x.id == tok.id && x.revoked));
     t.drop_schema().await;
 }
 
 #[tokio::test]
 async fn a_signed_out_session_resolves_to_nobody() {
     let t = isolated().await;
-    let u = store::create_user(&t.db, "ed@plant.example", "Ed", Role::Viewer, HASH).await.unwrap();
+    let u = store::create_user(&t.db, "ed@plant.example", "Ed", Role::Viewer, HASH)
+        .await
+        .unwrap();
     let s = new_secret();
-    store::create_session(&t.db, u.id, &digest(&s), Utc::now() + Duration::hours(1)).await.unwrap();
+    store::create_session(&t.db, u.id, &digest(&s), Utc::now() + Duration::hours(1))
+        .await
+        .unwrap();
     store::delete_session(&t.db, &digest(&s)).await.unwrap();
-    assert!(store::user_for_session(&t.db, &digest(&s), Utc::now()).await.unwrap().is_none());
+    assert!(store::user_for_session(&t.db, &digest(&s), Utc::now())
+        .await
+        .unwrap()
+        .is_none());
     t.drop_schema().await;
 }
