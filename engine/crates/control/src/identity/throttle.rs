@@ -51,6 +51,18 @@ impl Throttle {
         }
     }
 
+    /// `allowed` and `failed` in one step: when the attempt may go ahead it
+    /// is counted as a failure at once, and `succeeded` clears it if the
+    /// password turns out right. Checking and counting separately would let
+    /// every request in flight pass the check before any was counted.
+    pub fn reserve(&mut self, email: &str, now: Instant) -> bool {
+        if !self.allowed(email, now) {
+            return false;
+        }
+        self.failed(email, now);
+        true
+    }
+
     pub fn failed(&mut self, email: &str, now: Instant) {
         let times = self.failures.entry(normalise_email(email)).or_default();
         Self::prune(times, now, self.window);
@@ -137,6 +149,29 @@ mod tests {
         assert!(
             !t.allowed("a@x", now),
             "spelling the email differently got round the throttle"
+        );
+    }
+}
+
+#[cfg(test)]
+mod reserve_tests {
+    use super::*;
+
+    #[test]
+    fn a_reservation_counts_before_the_check_finishes() {
+        let mut t = Throttle::new(5, Duration::from_secs(900));
+        let now = Instant::now();
+        for i in 0..5 {
+            assert!(t.reserve("a@x", now), "reservation {} refused", i + 1);
+        }
+        assert!(
+            !t.reserve("a@x", now),
+            "a sixth attempt in flight was let through"
+        );
+        t.succeeded("a@x");
+        assert!(
+            t.reserve("a@x", now),
+            "success did not clear the reservations"
         );
     }
 }

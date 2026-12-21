@@ -32,8 +32,41 @@ pub(crate) fn unavailable(e: impl std::fmt::Display) -> Response {
     )
 }
 
+/// The longest email accepted anywhere: RFC 5321's path limit. A longer one
+/// is refused before it reaches the store, a hash or the audit trail.
+pub(crate) const MAX_EMAIL: usize = 254;
+
+pub(crate) fn email_too_long(email: &str) -> Option<Response> {
+    (email.chars().count() > MAX_EMAIL).then(|| {
+        error(
+            StatusCode::BAD_REQUEST,
+            &format!("an email has at most {MAX_EMAIL} characters"),
+        )
+    })
+}
+
 /// Parses a JSON body into `T`, or a 400 saying the body would not read.
-pub(crate) fn body<T: for<'de> Deserialize<'de>>(bytes: &Bytes) -> Result<T, Response> {
+///
+/// Only `application/json` is read, and anything else is 415. That is what
+/// keeps another web site out: a page can send a cross-origin `text/plain`
+/// POST without asking, but `application/json` needs a CORS preflight, which
+/// this API never grants. Setup and sign-in carry no cookie, so `SameSite`
+/// cannot protect them; this does.
+pub(crate) fn body<T: for<'de> Deserialize<'de>>(
+    headers: &HeaderMap,
+    bytes: &Bytes,
+) -> Result<T, Response> {
+    let json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"));
+    if !json {
+        return Err(error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "send the body as application/json",
+        ));
+    }
     serde_json::from_slice(bytes).map_err(|e| {
         error(
             StatusCode::BAD_REQUEST,
@@ -139,11 +172,18 @@ struct SetupBody {
 
 /// The first administrator, open to whoever reaches the console first, as
 /// MaestroHub's own first run is. Once anyone exists it answers 409.
-pub async fn post_setup(State(s): State<Arc<AppState>>, bytes: Bytes) -> Response {
-    let b: SetupBody = match body(&bytes) {
+pub async fn post_setup(
+    State(s): State<Arc<AppState>>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    let b: SetupBody = match body(&headers, &bytes) {
         Ok(b) => b,
         Err(r) => return r,
     };
+    if let Some(r) = email_too_long(&b.email) {
+        return r;
+    }
     let (email, name) = (normalise_email(&b.email), b.name.trim().to_string());
     if email.is_empty() || name.is_empty() {
         return error(
@@ -200,29 +240,31 @@ struct SignInBody {
 
 const INVALID: &str = "invalid email or password";
 
-pub async fn post_session(State(s): State<Arc<AppState>>, bytes: Bytes) -> Response {
-    let b: SignInBody = match body(&bytes) {
+pub async fn post_session(
+    State(s): State<Arc<AppState>>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    let b: SignInBody = match body(&headers, &bytes) {
         Ok(b) => b,
         Err(r) => return r,
     };
+    if let Some(r) = email_too_long(&b.email) {
+        return r;
+    }
     let email = normalise_email(&b.email);
     let doc = json!({ "email": email });
-    let allowed = s
+    // The attempt is counted as a failure before it is checked, in the same
+    // lock as the check, so concurrent guesses cannot all slip in before any
+    // of them is counted; a success clears it. A throttled attempt writes no
+    // audit row: only the checked ones are recorded, so the throttle also
+    // bounds what an anonymous caller can add to the trail per email.
+    let reserved = s
         .throttle
         .lock()
         .expect("the throttle lock")
-        .allowed(&email, Instant::now());
-    if !allowed {
-        audit(
-            &s,
-            Action::SignIn,
-            &email,
-            Outcome::Refused,
-            "throttled",
-            "anonymous",
-            &doc,
-        )
-        .await;
+        .reserve(&email, Instant::now());
+    if !reserved {
         return error(
             StatusCode::TOO_MANY_REQUESTS,
             "too many attempts, try again later",
@@ -243,10 +285,6 @@ pub async fn post_session(State(s): State<Arc<AppState>>, bytes: Bytes) -> Respo
         }
     };
     let Some(u) = user.filter(|_| ok) else {
-        s.throttle
-            .lock()
-            .expect("the throttle lock")
-            .failed(&email, Instant::now());
         audit(
             &s,
             Action::SignIn,

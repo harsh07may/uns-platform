@@ -92,8 +92,11 @@ pub async fn create_user(
     bytes: Bytes,
 ) -> Response {
     let p = try_or!(guard(&headers, &s, Permission::UserAdmin).await);
-    let b: NewUser = try_or!(body(&bytes));
+    let b: NewUser = try_or!(body(&headers, &bytes));
     let role = try_or!(role_from(&b.role));
+    if let Some(r) = super::http::email_too_long(&b.email) {
+        return r;
+    }
     let (email, name) = (normalise_email(&b.email), b.name.trim().to_string());
     if email.is_empty() || name.is_empty() {
         return error(
@@ -148,7 +151,7 @@ pub async fn update_user(
     bytes: Bytes,
 ) -> Response {
     let p = try_or!(guard(&headers, &s, Permission::UserAdmin).await);
-    let b: UserChange = try_or!(body(&bytes));
+    let b: UserChange = try_or!(body(&headers, &bytes));
     let role = match b.role.as_deref().map(role_from) {
         Some(Ok(r)) => Some(r),
         Some(Err(r)) => return r,
@@ -210,7 +213,7 @@ pub async fn set_password(
     bytes: Bytes,
 ) -> Response {
     let p = try_or!(authenticate(&headers, &s).await);
-    let b: PasswordChange = try_or!(body(&bytes));
+    let b: PasswordChange = try_or!(body(&headers, &bytes));
     let own = matches!(&p.who, Who::User(u) if u.id == id);
     if own {
         let (_, current_hash) = match store::user_by_id(&s.db, id).await {
@@ -287,7 +290,7 @@ pub async fn create_token(
     bytes: Bytes,
 ) -> Response {
     let p = try_or!(guard(&headers, &s, Permission::TokenAdmin).await);
-    let b: NewToken = try_or!(body(&bytes));
+    let b: NewToken = try_or!(body(&headers, &bytes));
     let role = try_or!(role_from(&b.role));
     let name = b.name.trim();
     if name.is_empty() {

@@ -828,3 +828,128 @@ async fn administering_is_audited_under_the_admins_name() {
     }
     t.drop_schema().await;
 }
+
+// ---- Final review fixes ----
+
+#[tokio::test]
+async fn concurrent_guesses_cannot_outrun_the_throttle() {
+    let t = isolated().await;
+    let app = app(&t);
+    user_with_password(&t, "par@plant.example", Role::Viewer).await;
+    let mut set = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        let app = app.clone();
+        set.spawn(async move {
+            call(
+                &app,
+                "POST",
+                "/v1/session",
+                None,
+                Some(r#"{"email":"par@plant.example","password":"wrong wrong wrong"}"#),
+            )
+            .await
+            .status
+        });
+    }
+    let mut throttled = 0;
+    while let Some(s) = set.join_next().await {
+        if s.unwrap() == StatusCode::TOO_MANY_REQUESTS {
+            throttled += 1;
+        }
+    }
+    assert_eq!(
+        throttled, 3,
+        "eight concurrent guesses: only five may be checked"
+    );
+    t.drop_schema().await;
+}
+
+#[tokio::test]
+async fn a_throttled_attempt_writes_no_audit_row() {
+    let t = isolated().await;
+    let app = app(&t);
+    user_with_password(&t, "aud@plant.example", Role::Viewer).await;
+    for _ in 0..9 {
+        call(
+            &app,
+            "POST",
+            "/v1/session",
+            None,
+            Some(r#"{"email":"aud@plant.example","password":"wrong wrong wrong"}"#),
+        )
+        .await;
+    }
+    let n: i64 =
+        t.db.query_one(
+            "SELECT count(*) FROM control_audit WHERE action = 'sign_in'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(n, 5, "only the five checked attempts are recorded");
+    t.drop_schema().await;
+}
+
+#[tokio::test]
+async fn an_absurdly_long_email_is_refused_before_anything_is_recorded() {
+    let t = isolated().await;
+    let app = app(&t);
+    let long = format!("{}@plant.example", "a".repeat(300));
+    let body = format!(r#"{{"email":"{long}","password":"wrong wrong wrong"}}"#);
+    let r = call(&app, "POST", "/v1/session", None, Some(&body)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    let n: i64 =
+        t.db.query_one("SELECT count(*) FROM control_audit", &[])
+            .await
+            .unwrap()
+            .get(0);
+    assert_eq!(n, 0);
+    t.drop_schema().await;
+}
+
+#[tokio::test]
+async fn setup_and_sign_in_refuse_a_body_that_is_not_json() {
+    // A cross-site page can send text/plain without a preflight; it cannot
+    // send application/json without one, and this API never grants one.
+    let t = isolated().await;
+    let app = app(&t);
+    let r = support::call_typed(
+        &app,
+        "POST",
+        "/v1/setup",
+        "text/plain",
+        &setup_body("evil@x.example"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{}", r.body);
+    assert_eq!(
+        store::user_count(&t.db).await.unwrap(),
+        0,
+        "a text/plain setup created someone"
+    );
+    let r = support::call_typed(
+        &app,
+        "POST",
+        "/v1/session",
+        "text/plain;charset=UTF-8",
+        r#"{"email":"a@b.c","password":"x"}"#,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{}", r.body);
+    let r = support::call_typed(
+        &app,
+        "POST",
+        "/v1/setup",
+        "application/json; charset=utf-8",
+        &setup_body("ok@x.example"),
+    )
+    .await;
+    assert_eq!(
+        r.status,
+        StatusCode::CREATED,
+        "a charset parameter must still be JSON: {}",
+        r.body
+    );
+    t.drop_schema().await;
+}

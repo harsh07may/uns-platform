@@ -185,3 +185,31 @@ pub fn session_cookie(r: &Reply) -> Option<String> {
         .find(|v| v.starts_with("uns_session=") && !v.starts_with("uns_session=;"))
         .map(|v| v.split(';').next().unwrap_or_default().to_string())
 }
+
+/// A request with a body of the given `Content-Type` and no credential.
+pub async fn call_typed(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    content_type: &str,
+    body: &str,
+) -> Reply {
+    use tower::ServiceExt;
+    let req = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", content_type)
+        .body(axum::body::Body::from(body.to_string()))
+        .expect("build the request");
+    let res = app.clone().oneshot(req).await.expect("the router answered");
+    let status = res.status();
+    let headers = res.headers().clone();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .expect("the body");
+    Reply {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+    }
+}
