@@ -24,6 +24,7 @@ pub mod engine;
 pub mod gateways;
 pub mod health;
 pub mod http;
+pub mod identity;
 pub mod metrics;
 pub mod overview;
 pub mod publish;
