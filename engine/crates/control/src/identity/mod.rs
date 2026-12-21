@@ -5,6 +5,7 @@
 //! bootstrap credential for scripts and break-glass. Each resolves to a
 //! `Principal`, and each handler names the one `Permission` it needs.
 
+pub mod admin;
 pub mod cookie;
 pub mod http;
 pub mod role;

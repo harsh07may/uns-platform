@@ -455,3 +455,376 @@ async fn no_password_reaches_the_audit_trail() {
     }
     t.drop_schema().await;
 }
+
+// ---- Task 7: administering users and tokens; reading the trail ----
+
+async fn signed_in(app: &axum::Router, email: &str, password: &str) -> Option<String> {
+    let body = format!(r#"{{"email":"{email}","password":"{password}"}}"#);
+    session_cookie(&call(app, "POST", "/v1/session", None, Some(&body)).await)
+}
+
+fn json(r: &support::Reply) -> serde_json::Value {
+    serde_json::from_str(&r.body).unwrap_or_else(|e| panic!("{e}: {}", r.body))
+}
+
+#[tokio::test]
+async fn an_admin_creates_a_user_who_can_then_sign_in() {
+    let t = isolated().await;
+    let app = app(&t);
+    let (_, admin) = as_user(&t, Role::Admin).await;
+    let auth = Some(("cookie", admin.as_str()));
+    let body = r#"{"email":"New@Plant.Example","name":"New","role":"editor","password":"temporary password 1"}"#;
+    let r = call(&app, "POST", "/v1/users", auth, Some(body)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let made = json(&r);
+    assert_eq!(
+        (made["email"].as_str(), made["role"].as_str()),
+        (Some("new@plant.example"), Some("editor"))
+    );
+    assert!(!r.body.contains("password"), "{}", r.body);
+
+    assert_eq!(
+        call(&app, "POST", "/v1/users", auth, Some(body))
+            .await
+            .status,
+        StatusCode::CONFLICT
+    );
+    let list = call(&app, "GET", "/v1/users", auth, None).await;
+    assert!(
+        list.body.contains("new@plant.example") && !list.body.contains("argon2"),
+        "{}",
+        list.body
+    );
+    assert!(signed_in(&app, "new@plant.example", "temporary password 1")
+        .await
+        .is_some());
+    t.drop_schema().await;
+}
+
+#[tokio::test]
+async fn creating_a_user_with_a_role_that_does_not_exist_is_400() {
+    let t = isolated().await;
+    let app = app(&t);
+    let (_, admin) = as_user(&t, Role::Admin).await;
+    let body = r#"{"email":"x@plant.example","name":"X","role":"superuser","password":"temporary password 1"}"#;
+    let r = call(
+        &app,
+        "POST",
+        "/v1/users",
+        Some(("cookie", admin.as_str())),
+        Some(body),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    t.drop_schema().await;
+}
+
+#[tokio::test]
+async fn demoting_the_last_admin_is_409() {
+    let t = isolated().await;
+    let app = app(&t);
+    let (me, admin) = as_user(&t, Role::Admin).await;
+    let auth = Some(("cookie", admin.as_str()));
+    let uri = format!("/v1/users/{}", me.id);
+    let r = call(&app, "PATCH", &uri, auth, Some(r#"{"role":"viewer"}"#)).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert!(
+        r.body.contains("this would leave no enabled administrator"),
+        "{}",
+        r.body
+    );
+    let r = call(&app, "PATCH", &uri, auth, Some(r#"{"disabled":true}"#)).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    let r = call(
+        &app,
+        "PATCH",
+        "/v1/users/987654",
+        auth,
+        Some(r#"{"name":"x"}"#),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.body);
+    t.drop_schema().await;
+}
+
+#[tokio::test]
+async fn a_user_changes_their_own_password_only_with_the_current_one() {
+    let t = isolated().await;
+    let app = app(&t);
+    let u = user_with_password(&t, "jo@plant.example", Role::Viewer).await;
+    let cookie = signed_in(&app, "jo@plant.example", PASSWORD).await.unwrap();
+    let auth = Some(("cookie", cookie.as_str()));
+    let uri = format!("/v1/users/{}/password", u.id);
+
+    let r = call(
+        &app,
+        "POST",
+        &uri,
+        auth,
+        Some(r#"{"password":"a brand new password","current":"not my password"}"#),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    let r = call(
+        &app,
+        "POST",
+        &uri,
+        auth,
+        Some(r#"{"password":"a brand new password"}"#),
+    )
+    .await;
+    assert_eq!(
+        r.status,
+        StatusCode::FORBIDDEN,
+        "no current password was accepted: {}",
+        r.body
+    );
+
+    let body = format!(r#"{{"password":"a brand new password","current":"{PASSWORD}"}}"#);
+    let r = call(&app, "POST", &uri, auth, Some(&body)).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    assert_eq!(
+        call(&app, "GET", "/v1/me", auth, None).await.status,
+        StatusCode::UNAUTHORIZED,
+        "the old session survived"
+    );
+    let fresh = session_cookie(&r).expect("the person who changed it stays signed in");
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/v1/me",
+            Some(("cookie", fresh.as_str())),
+            None
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    assert!(signed_in(&app, "jo@plant.example", "a brand new password")
+        .await
+        .is_some());
+    t.drop_schema().await;
+}
+
+#[tokio::test]
+async fn a_viewer_cannot_set_someone_elses_password() {
+    let t = isolated().await;
+    let app = app(&t);
+    let other = user_with_password(&t, "ka@plant.example", Role::Admin).await;
+    let (_, viewer) = as_user(&t, Role::Viewer).await;
+    let uri = format!("/v1/users/{}/password", other.id);
+    let body = format!(r#"{{"password":"hijacked password!","current":"{PASSWORD}"}}"#);
+    let r = call(
+        &app,
+        "POST",
+        &uri,
+        Some(("cookie", viewer.as_str())),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    t.drop_schema().await;
+}
+
+#[tokio::test]
+async fn an_admin_resets_someone_elses_password_without_theirs() {
+    let t = isolated().await;
+    let app = app(&t);
+    let u = user_with_password(&t, "li@plant.example", Role::Viewer).await;
+    let (_, admin) = as_user(&t, Role::Admin).await;
+    let uri = format!("/v1/users/{}/password", u.id);
+    let r = call(
+        &app,
+        "POST",
+        &uri,
+        Some(("cookie", admin.as_str())),
+        Some(r#"{"password":"reset by the admin"}"#),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    assert!(signed_in(&app, "li@plant.example", "reset by the admin")
+        .await
+        .is_some());
+    t.drop_schema().await;
+}
+
+#[tokio::test]
+async fn a_token_is_shown_once_and_works_until_revoked() {
+    let t = isolated().await;
+    let app = app(&t);
+    let (_, admin) = as_user(&t, Role::Admin).await;
+    let auth = Some(("cookie", admin.as_str()));
+    let r = call(
+        &app,
+        "POST",
+        "/v1/tokens",
+        auth,
+        Some(r#"{"name":"exporter","role":"viewer"}"#),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let made = json(&r);
+    let secret = made["token"].as_str().expect("the secret").to_string();
+    let bearer = format!("Bearer {secret}");
+    let tok = Some(("authorization", bearer.as_str()));
+    assert_eq!(
+        call(&app, "GET", "/v1/lines", tok, None).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&app, "POST", "/v1/models:validate", tok, Some("{}"))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+
+    let list = call(&app, "GET", "/v1/tokens", auth, None).await;
+    assert!(
+        list.body.contains("exporter")
+            && !list.body.contains(&secret)
+            && !list.body.contains(r#""token""#),
+        "{}",
+        list.body
+    );
+    let r = call(
+        &app,
+        "DELETE",
+        &format!("/v1/tokens/{}", made["id"]),
+        auth,
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    assert_eq!(
+        call(&app, "GET", "/v1/lines", tok, None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    t.drop_schema().await;
+}
+
+#[tokio::test]
+async fn the_audit_lists_newest_first_and_caps_the_limit() {
+    let t = isolated().await;
+    let app = app(&t);
+    let (_, admin) = as_user(&t, Role::Admin).await;
+    t.db.execute(
+        "INSERT INTO control_audit (at, actor, action, subject, outcome, detail)
+         SELECT now() - make_interval(secs => g), 'test', 'activate', 's' || g, 'accepted', 'seeded'
+           FROM generate_series(1, 600) g",
+        &[],
+    )
+    .await
+    .unwrap();
+    let auth = Some(("cookie", admin.as_str()));
+    let r = call(&app, "GET", "/v1/audit?limit=1000", auth, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let entries = json(&r)["entries"].as_array().unwrap().clone();
+    assert_eq!(entries.len(), 500);
+    assert!(entries[0].get("document").is_none(), "{}", entries[0]);
+    let at: Vec<String> = entries
+        .iter()
+        .map(|e| e["at"].as_str().unwrap().to_string())
+        .collect();
+    let parsed: Vec<chrono::DateTime<chrono::Utc>> =
+        at.iter().map(|s| s.parse().unwrap()).collect();
+    assert!(parsed.windows(2).all(|w| w[0] >= w[1]), "not newest first");
+
+    let first = json(&call(&app, "GET", "/v1/audit?limit=2", auth, None).await)["entries"].clone();
+    let before = first[1]["id"].as_i64().unwrap();
+    let next = json(
+        &call(
+            &app,
+            "GET",
+            &format!("/v1/audit?limit=2&before={before}"),
+            auth,
+            None,
+        )
+        .await,
+    )["entries"]
+        .clone();
+    // Two pages of two are the first four entries, in order, with no gap or repeat.
+    let four = json(&call(&app, "GET", "/v1/audit?limit=4", auth, None).await)["entries"].clone();
+    let ids = |v: &serde_json::Value| -> Vec<i64> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_i64().unwrap())
+            .collect()
+    };
+    assert_eq!(
+        [ids(&first), ids(&next)].concat(),
+        ids(&four),
+        "paging skipped or repeated an entry"
+    );
+    assert_eq!(
+        json(&call(&app, "GET", "/v1/audit", auth, None).await)["entries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        100
+    );
+    t.drop_schema().await;
+}
+
+#[tokio::test]
+async fn an_editor_cannot_reach_any_admin_route() {
+    let t = isolated().await;
+    let app = app(&t);
+    let (_, editor) = as_user(&t, Role::Editor).await;
+    let auth = Some(("cookie", editor.as_str()));
+    for (method, uri, body) in [
+        ("GET", "/v1/users", None),
+        (
+            "POST",
+            "/v1/users",
+            Some(r#"{"email":"a@b.c","name":"A","role":"admin","password":"long enough pass"}"#),
+        ),
+        ("PATCH", "/v1/users/1", Some(r#"{"role":"admin"}"#)),
+        ("GET", "/v1/tokens", None),
+        ("POST", "/v1/tokens", Some(r#"{"name":"x","role":"admin"}"#)),
+        ("DELETE", "/v1/tokens/1", None),
+        ("GET", "/v1/audit", None),
+    ] {
+        let r = call(&app, method, uri, auth, body).await;
+        assert_eq!(
+            r.status,
+            StatusCode::FORBIDDEN,
+            "{method} {uri}: {}",
+            r.body
+        );
+    }
+    t.drop_schema().await;
+}
+
+#[tokio::test]
+async fn administering_is_audited_under_the_admins_name() {
+    let t = isolated().await;
+    let app = app(&t);
+    let (admin_user, admin) = as_user(&t, Role::Admin).await;
+    let auth = Some(("cookie", admin.as_str()));
+    call(&app, "POST", "/v1/users", auth, Some(r#"{"email":"au@plant.example","name":"A","role":"viewer","password":"temporary password 1"}"#)).await;
+    call(
+        &app,
+        "POST",
+        "/v1/tokens",
+        auth,
+        Some(r#"{"name":"audited","role":"viewer"}"#),
+    )
+    .await;
+    let rows = t
+        .db
+        .query("SELECT action, actor, coalesce(document::text,'') FROM control_audit WHERE action IN ('user_create','token_create')", &[])
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    for r in &rows {
+        let (actor, doc): (String, String) = (r.get(1), r.get(2));
+        assert_eq!(
+            actor,
+            format!("user:{}:{}", admin_user.id, admin_user.email)
+        );
+        assert!(!doc.contains("temporary password 1"), "{doc}");
+    }
+    t.drop_schema().await;
+}

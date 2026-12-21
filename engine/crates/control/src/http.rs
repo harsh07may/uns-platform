@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
@@ -88,6 +88,24 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(crate::identity::http::post_session).delete(crate::identity::http::delete_session),
         )
         .route("/v1/me", get(crate::identity::http::get_me))
+        .route(
+            "/v1/users",
+            get(crate::identity::admin::list_users).post(crate::identity::admin::create_user),
+        )
+        .route("/v1/users/{id}", patch(crate::identity::admin::update_user))
+        .route(
+            "/v1/users/{id}/password",
+            post(crate::identity::admin::set_password),
+        )
+        .route(
+            "/v1/tokens",
+            get(crate::identity::admin::list_tokens).post(crate::identity::admin::create_token),
+        )
+        .route(
+            "/v1/tokens/{id}",
+            delete(crate::identity::admin::revoke_token),
+        )
+        .route("/v1/audit", get(crate::identity::admin::list_audit))
         .route("/v1/lines", get(write::lines))
         .route("/v1/models", post(write::post_model))
         .route("/v1/models:validate", post(write::validate_model))
