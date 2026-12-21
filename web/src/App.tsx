@@ -6,7 +6,7 @@ import { useGatewayConfigs } from "./data/useGatewayConfigs";
 import { useLines } from "./data/useLines";
 import { useModelEditor } from "./data/useModelEditor";
 import { useOverview } from "./data/useOverview";
-import { useToken } from "./data/useToken";
+import { useSession, type Session } from "./data/useSession";
 import { buildTree, leavesUnder, nodeAt } from "./lib/tree";
 import { Gateways } from "./components/Gateways";
 import { Lines } from "./components/Lines";
@@ -15,7 +15,8 @@ import { PanelStrip } from "./components/PanelStrip";
 import { Schedule } from "./components/Schedule";
 import { Sources } from "./components/Sources";
 import { TagDetail } from "./components/TagDetail";
-import { TokenGate } from "./components/TokenGate";
+import { SignIn } from "./components/SignIn";
+import { Setup } from "./components/Setup";
 
 /** The three things the console shows. Gateways is the only one that writes. */
 type Tab = "tree" | "lines" | "gateways";
@@ -29,17 +30,26 @@ const TABS: [Tab, string][] = [
 ];
 
 export default function App() {
-  // One place holds the token, and both data hooks are handed it. A hook that
-  // read it for itself would be a second place to get the 401 handling wrong.
-  const token = useToken();
+  const session = useSession();
+  if (session.state === "loading") return <p className="lines__empty">Reading…</p>;
+  if (session.state === "setup") return <Setup onSetup={session.setup} />;
+  if (session.state === "signed-out") return <SignIn onSignIn={session.signIn} />;
+  return <Console session={session} />;
+}
+
+function Console({ session }: { session: Session }) {
+  // One place holds the session, and every data hook is handed its `lost`.
+  // A hook that decided for itself what a 401 means would be a second place
+  // to get it wrong.
+  const lost = session.lost;
   const [tab, setTab] = useState<Tab>("tree");
-  const snapshot = useOverview(token.token, token.reject);
-  const lines = useLines(token.token, token.reject);
-  const gateways = useGateways(token.token, token.reject);
-  const editor = useConfigEditor(token.token, token.reject);
-  const discovery = useDiscovery(token.token, token.reject);
-  const models = useModelEditor(token.token, token.reject);
-  const gatewayConfigs = useGatewayConfigs(token.token, token.reject);
+  const snapshot = useOverview(lost);
+  const lines = useLines(lost);
+  const gateways = useGateways(lost);
+  const editor = useConfigEditor(lost);
+  const discovery = useDiscovery(lost);
+  const models = useModelEditor(lost);
+  const gatewayConfigs = useGatewayConfigs(lost);
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
   // Open on the first line with tags under it, so the console shows data on
@@ -67,7 +77,15 @@ export default function App() {
     <>
       <PanelStrip site={snapshot.site} gateways={snapshot.gateways} freshness={snapshot.freshness} />
 
-      <TokenGate state={token} live={snapshot.origin === "api"} />
+      <p className="gate gate--held">
+        <span className="gate__bar" aria-hidden="true" />
+        <span className="gate__text">
+          Signed in as <b>{session.me?.name}</b> ({session.me?.role})
+        </span>
+        <button className="gate__forget" type="button" onClick={() => void session.signOut()}>
+          Sign out
+        </button>
+      </p>
 
       <nav className="tabs">
         {TABS.map(([id, label]) => (
@@ -194,7 +212,7 @@ export default function App() {
             />
 
             {open ? (
-              <TagDetail reading={open} onClose={() => setOpenTag(null)} token={token.token} />
+              <TagDetail reading={open} onClose={() => setOpenTag(null)} onUnauthorised={lost} />
             ) : null}
 
             <Sources gateways={snapshot.gateways} />

@@ -59,17 +59,7 @@ export function Lines({
         </div>
       </div>
 
-      {/* A console with no token has nothing to report here: the gate above
-          is already asking for one, and "could not be read" would read as a
-          fault in the API. */}
-      {failure && failure.withoutToken ? (
-        <p className="lines__empty">
-          Paste the control API's token above to see what each line is configured to run and what
-          the engine is running.
-        </p>
-      ) : null}
-
-      {failure && !failure.withoutToken ? (
+      {failure ? (
         <p className="notice">
           <span className="notice__bar" aria-hidden="true" />
           <span>

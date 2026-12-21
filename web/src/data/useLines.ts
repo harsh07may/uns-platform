@@ -25,7 +25,6 @@ const EMPTY: LinesReply = {
  * would read "in step" off a screen that had never spoken to either one.
  */
 export function useLines(
-  token: string | null,
   onUnauthorised: () => void,
   pollMs = 5000,
 ): LinesState {
@@ -39,7 +38,7 @@ export function useLines(
   useEffect(() => {
     let live = true;
     const load = async () => {
-      const result = await send<LinesReply>({ path: "/v1/lines", token });
+      const result = await send<LinesReply>({ path: "/v1/lines" });
       if (!live) return;
       if (result.ok) {
         // A reply missing `lines` is a reply from something that is not this
@@ -59,7 +58,7 @@ export function useLines(
       live = false;
       clearInterval(timer);
     };
-  }, [token, onUnauthorised, pollMs, nonce]);
+  }, [onUnauthorised, pollMs, nonce]);
 
   return { ...state, reload };
 }

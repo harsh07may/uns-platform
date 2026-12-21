@@ -126,13 +126,7 @@ export function Gateways({
         </div>
       </div>
 
-      {failure && failure.withoutToken ? (
-        <p className="lines__empty">
-          Paste the control API's token above to see the gateways and to configure one.
-        </p>
-      ) : null}
-
-      {failure && !failure.withoutToken ? (
+      {failure ? (
         <p className="notice">
           <span className="notice__bar" aria-hidden="true" />
           <span>

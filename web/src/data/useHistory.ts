@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Quality, Reading } from "../types/api";
 import type { Origin } from "./useOverview";
-import { send } from "./client";
+import { send, shouldRaiseGate } from "./client";
 import { rawFixture } from "./fixture.generated";
 import { invent } from "./invent";
 
@@ -60,7 +60,7 @@ export function useHistory(
   path: string | null,
   reading: Reading | null,
   seconds: number,
-  token: string | null = null,
+  onUnauthorised: () => void,
 ): History | null {
   const [history, setHistory] = useState<History | null>(null);
 
@@ -81,12 +81,12 @@ export function useHistory(
       });
       const result = await send<Omit<History, "origin" | "error">>({
         path: `/v1/history?${query}`,
-        token,
       });
       if (!live) return;
       if (result.ok) {
         setHistory({ ...result.data, origin: "api", error: null });
       } else {
+        if (shouldRaiseGate(result.failure)) onUnauthorised();
         setHistory({
           topic: path,
           from: from.toISOString(),
@@ -111,7 +111,7 @@ export function useHistory(
     // reading.value is deliberately not a dependency: it changes on every
     // poll and would refetch the window each time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, seconds, token]);
+  }, [path, seconds, onUnauthorised]);
 
   return history;
 }

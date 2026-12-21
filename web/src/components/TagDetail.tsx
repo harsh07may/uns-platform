@@ -15,15 +15,15 @@ import { Trend } from "./Trend";
 export function TagDetail({
   reading,
   onClose,
-  token,
+  onUnauthorised,
 }: {
   reading: Reading;
   onClose: () => void;
-  /** Passed down rather than read here: one place holds the token. */
-  token: string | null;
+  /** Called when the API says the session is gone. */
+  onUnauthorised: () => void;
 }) {
   const [seconds, setSeconds] = useState(WINDOWS[1].seconds);
-  const history = useHistory(reading.path, reading, seconds, token);
+  const history = useHistory(reading.path, reading, seconds, onUnauthorised);
 
   const relative = reading.path.split("/").slice(-3).join("/");
 

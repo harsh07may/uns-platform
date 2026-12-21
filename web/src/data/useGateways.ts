@@ -25,7 +25,6 @@ const EMPTY: GatewaysReply = { gateways: [], note: null };
  * that only refreshed on demand would make them ask for.
  */
 export function useGateways(
-  token: string | null,
   onUnauthorised: () => void,
   pollMs = 5000,
 ): GatewaysState {
@@ -39,7 +38,7 @@ export function useGateways(
   useEffect(() => {
     let live = true;
     const load = async () => {
-      const result = await send<GatewaysReply>({ path: "/v1/gateways", token });
+      const result = await send<GatewaysReply>({ path: "/v1/gateways" });
       if (!live) return;
       if (result.ok) {
         setState({ view: view({ ...EMPTY, ...result.data }), failure: null });
@@ -54,7 +53,7 @@ export function useGateways(
       live = false;
       clearInterval(timer);
     };
-  }, [token, onUnauthorised, pollMs, nonce]);
+  }, [onUnauthorised, pollMs, nonce]);
 
   return { ...state, reload };
 }
