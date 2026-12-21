@@ -449,6 +449,34 @@ services:
       retries: 30
       start_period: 5s
 
+  # The console: the built web/ bundle, and /v1 proxied to control on the same
+  # origin. This is where a person onboards a device and edits a line's model;
+  # Grafana above is only the view of history.
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    restart: unless-stopped
+    ports:
+      # Not 8080: that is MaestroHub's default, and this stack is run beside
+      # it for comparison.
+      - "8088:80"
+    depends_on:
+      # Started, not healthy: the console is worth serving while control is
+      # unhealthy, since it is what shows that something is wrong. nginx
+      # resolves control per request, so it needs only to exist.
+      control:
+        condition: service_started
+    healthcheck:
+      # The page itself, from nginx. Not /v1: that is control's health, which
+      # control's own check already reports, and tying the two together would
+      # mark the console down whenever the database was.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 2s
+
 volumes:
   mosquitto-data:
   gateway-lab-data:

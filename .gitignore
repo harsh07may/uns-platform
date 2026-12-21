@@ -5,3 +5,5 @@
 /web/node_modules/
 /web/dist/
 /web/tsconfig.tsbuildinfo
+# The console image's build copy of web/; see web-image in the Makefile.
+/build/

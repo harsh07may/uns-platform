@@ -46,6 +46,9 @@ const (
 	historianURL   = "http://localhost:9102/metrics"
 	statsURL       = "http://localhost:9103/stats"
 	toxiproxyAPI   = "http://localhost:8474"
+	consoleURL     = "http://localhost:8088"
+	// The compose default for CONTROL_API_TOKEN.
+	controlToken = "local-development-token"
 	scenariosDir   = "../testdata/scenarios"
 	gatewayID      = "gw1"
 	sourceID       = "plc1"

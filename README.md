@@ -37,7 +37,8 @@ current order of work.
 
 ## Getting the stack up
 
-Needs Docker, Go 1.24+, a Rust toolchain, and `cargo-typify` (`make tools`).
+Needs Docker, Go 1.24+, a Rust toolchain, Node 20+, and `cargo-typify`
+(`make tools`).
 
 ```bash
 make stack-up
@@ -50,6 +51,20 @@ Rust. `make stack-down` removes the containers and their volumes.
 The images package binaries built on the host rather than compiling inside the
 container, because the build sandbox gives containers no route to crates.io.
 `make stack-up` runs those builds for you.
+
+## Opening the console
+
+`make stack-up` serves the console on <http://localhost:8088>. Paste the
+control API's token when it asks — `local-development-token` unless
+`CONTROL_API_TOKEN` says otherwise. This is where a device is onboarded
+(**Gateways**) and a line's model is edited (**Lines**).
+
+nginx serves the built bundle and proxies `/v1` to the control API on the same
+origin, so the console calls its API exactly as it does under `npm run dev`.
+The image is built from a copy of `web/` in `build/web`, never from `web/`
+itself, so `make stack-up` leaves a developer's `node_modules` alone — see
+`web-image` in the `Makefile`. `npm run dev` in `web/` is still the way to work
+on the console.
 
 ## Seeing it on a dashboard
 

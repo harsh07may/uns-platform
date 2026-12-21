@@ -23,6 +23,9 @@ it cannot show.
 
 ## Running it
 
+To use the console, `make stack-up` already serves it on
+`http://localhost:8088`. To work on it:
+
 ```
 npm ci
 npm run dev

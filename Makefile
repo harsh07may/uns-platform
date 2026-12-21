@@ -22,7 +22,7 @@ CARGO_TYPIFY_VERSION := 0.4.3
 
 .PHONY: tools gen gen-go gen-rust gen-ts gen-topic-vectors \
 	test test-go test-rust test-web fmt \
-	certs testserver-image gateway-image historian-image modelling-image control-image \
+	certs testserver-image gateway-image historian-image modelling-image control-image web-image \
 	stack-up stack-down \
 	e2e e2e-stack e2e-modelling \
 	test-integration
@@ -154,7 +154,26 @@ control-image:
 	cd engine && cargo build --release -p control
 	$(COMPOSE) build control
 
-stack-up: certs testserver-image gateway-image historian-image modelling-image control-image
+# The console is built in a copy of web/, never in web/ itself. npm ci deletes
+# and reinstalls node_modules, and its esbuild and rollup binaries are native:
+# run in web/ from WSL, it replaced the node_modules a Windows `npm run dev`
+# was using with Linux binaries -- and failed outright with EIO while that dev
+# server held esbuild.exe open. The copy has its own node_modules, so building
+# the image leaves a developer's checkout exactly as it was.
+#
+# Everything but node_modules is cleared first, so a file deleted from web/
+# does not linger in the copy and get built. npm ci rather than npm install:
+# it installs exactly what package-lock.json pins.
+WEB_BUILD := build/web
+
+web-image:
+	mkdir -p $(WEB_BUILD)
+	find $(WEB_BUILD) -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} +
+	tar -C web --exclude=./node_modules --exclude=./dist --exclude=./tsconfig.tsbuildinfo -cf - . | tar -C $(WEB_BUILD) -xf -
+	cd $(WEB_BUILD) && npm ci && npm run build
+	$(COMPOSE) build web
+
+stack-up: certs testserver-image gateway-image historian-image modelling-image control-image web-image
 	$(COMPOSE) up -d --wait
 
 stack-down:
