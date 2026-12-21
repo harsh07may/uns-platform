@@ -231,10 +231,13 @@ services:
       # Local stack only. A real deployment supplies this from a secret store;
       # the service refuses to start without one, rather than serving openly.
       CONTROL_API_TOKEN: ${CONTROL_API_TOKEN:-local-development-token}
-      # Whose name goes in `control_audit.actor`. One shared token, so this
-      # names the token rather than a person; the column takes a user id
-      # unchanged once a UI has sessions.
-      CONTROL_API_ACTOR: ${CONTROL_API_ACTOR:-control-api-token}
+      # People sign in to the console; this token remains for scripts, the
+      # e2e suite and break-glass, with administrator rights, and is audited
+      # as `token:bootstrap`.
+      #
+      # The console is plain http on localhost, where a `Secure` cookie would
+      # never be sent back. Set this to "true" behind TLS.
+      CONTROL_SECURE_COOKIES: ${CONTROL_SECURE_COOKIES:-false}
       SITE: plant-1
     ports:
       - "9105:9105"

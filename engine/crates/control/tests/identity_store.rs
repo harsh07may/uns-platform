@@ -262,3 +262,33 @@ async fn two_setups_at_once_make_one_admin() {
     );
     t.drop_schema().await;
 }
+
+#[tokio::test]
+async fn accounts_made_before_setup_do_not_complete_it_unless_one_is_an_admin() {
+    // A script with the bootstrap token can add people before anyone opens
+    // the console; that must not leave an install nobody can administer.
+    let t = isolated().await;
+    store::create_user(&t.db, "early@plant.example", "Early", Role::Viewer, HASH)
+        .await
+        .unwrap();
+    assert!(
+        store::setup_needed(&t.db).await.unwrap(),
+        "a viewer closed setup"
+    );
+    let first = store::create_first_admin(&t.db, "root@plant.example", "Root", HASH).await;
+    assert!(first.is_ok(), "{first:?}");
+    assert!(!store::setup_needed(&t.db).await.unwrap());
+
+    let t2 = isolated().await;
+    store::create_user(&t2.db, "boss@plant.example", "Boss", Role::Admin, HASH)
+        .await
+        .unwrap();
+    assert!(
+        !store::setup_needed(&t2.db).await.unwrap(),
+        "an existing admin left setup open"
+    );
+    let again = store::create_first_admin(&t2.db, "x@plant.example", "X", HASH).await;
+    assert!(matches!(again, Err(StoreError::Duplicate)), "{again:?}");
+    t.drop_schema().await;
+    t2.drop_schema().await;
+}

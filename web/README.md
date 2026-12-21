@@ -13,8 +13,10 @@ a number came from a plant is worse than no console. The history panel repeats
 it over the chart, because a chart is the easiest thing on the page to mistake
 for a record of something that happened.
 
-Since I7 it also writes. Behind a bearer token the person pastes in — never
-one compiled into the bundle — it configures a gateway on any of the three
+Since I7 it also writes. People sign in with an email and a password and carry
+an `HttpOnly` session cookie the page never sees; what they may do follows
+their role, and the **Admin** tab manages people, API tokens and the audit
+trail. It configures a gateway on any of the three
 protocols (I7.2), browses a device for what it offers rather than requiring
 node ids typed from a document (I7.3), and drafts, checks, saves and activates
 a line's model (I7.4). What it still cannot draw is a line's event rules or

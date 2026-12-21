@@ -79,11 +79,15 @@ with zero KPIs.
   path each. Neither a device nor a line is a JSON file any more. What it
   still cannot draw is a line's event rules or its KPIs — the editor carries
   both through untouched rather than deleting what it cannot show.
-- **The control API writes, but only `curl` calls it.** The model lifecycle —
-  draft, validate, activate, retire, delete — and gateway configuration are
-  both served over HTTP by `engine/crates/control/`, so neither a line's model
-  nor a gateway's configuration has to be a JSON file any more. Every write is
-  behind a bearer token, recorded in `control_audit` with the document as
+- **People sign in, and roles decide.** Since Phase 1, users with one of three
+  roles (admin, editor, viewer) sign in with a session cookie, API tokens carry
+  a role each, and `CONTROL_API_TOKEN` survives only as an admin-rights
+  bootstrap for scripts; every route names the one permission it needs
+  (`control::identity`) and the audit trail names the person or token. The
+  model lifecycle — draft, validate, activate, retire, delete — and gateway
+  configuration are both served over HTTP by `engine/crates/control/`, so
+  neither a line's model nor a gateway's configuration has to be a JSON file
+  any more. Every write is recorded in `control_audit` with the document as
   submitted, counted on `/metrics`, and refused by a `/healthz` that answers
   503 when Postgres or the broker is not answering. The engine publishes the
   revisions it has actually loaded, so `GET /v1/lines` reports configured

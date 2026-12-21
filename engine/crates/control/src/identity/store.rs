@@ -141,13 +141,15 @@ pub async fn user_count(db: &Client) -> Result<i64, StoreError> {
         .get(0))
 }
 
-/// True until first-run setup has happened, or an account exists some other
-/// way (the bootstrap token can create one before anyone opens the console).
+/// True until first-run setup has happened or an administrator exists some
+/// other way. Accounts a script made with the bootstrap token beforehand do
+/// not close it unless one is an admin: otherwise an install could end up
+/// with people in it and nobody able to administer it from the console.
 pub async fn setup_needed(db: &Client) -> Result<bool, StoreError> {
     Ok(db
         .query_one(
             "SELECT NOT EXISTS (SELECT 1 FROM identity_setup)
-                AND NOT EXISTS (SELECT 1 FROM users)",
+                AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')",
             &[],
         )
         .await?
@@ -180,7 +182,7 @@ pub async fn create_user(
 }
 
 /// The first administrator, once per install. `Duplicate` when setup has
-/// already happened or any account exists.
+/// already happened or an administrator exists.
 pub async fn create_first_admin(
     db: &Client,
     email: &str,
@@ -193,7 +195,7 @@ pub async fn create_first_admin(
                 "WITH once AS (INSERT INTO identity_setup DEFAULT VALUES RETURNING 1)
                  INSERT INTO users (email, name, role, password_hash)
                  SELECT $1, $2, 'admin', $3 FROM once
-                  WHERE NOT EXISTS (SELECT 1 FROM users)
+                  WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')
                  RETURNING {USER_COLUMNS}"
             ),
             &[&normalise_email(email), &name, &password_hash],

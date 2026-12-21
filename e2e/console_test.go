@@ -6,12 +6,16 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
 	"regexp"
+	"strings"
 	"testing"
+	"time"
 )
 
 // consoleGet fetches a path from the console's origin, with the bearer token
@@ -88,5 +92,90 @@ func TestConsoleProxiesTheControlAPI(t *testing.T) {
 	}
 	if len(reply.Lines) == 0 {
 		t.Errorf("GET /v1/lines lists no lines; the stack seeds two:\n%s", body)
+	}
+}
+
+// consoleDo sends one request to the console's origin with the given headers
+// and returns the status, the Set-Cookie header and the body.
+func consoleDo(t *testing.T, method, path, body string, headers map[string]string) (int, string, string) {
+	t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, consoleURL+path, reader)
+	if err != nil {
+		t.Fatalf("build %s %s: %v", method, path, err)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := httpClient().Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read %s %s: %v", method, path, err)
+	}
+	return resp.StatusCode, resp.Header.Get("Set-Cookie"), string(out)
+}
+
+// A person signs in through the same origin the browser uses, carries only
+// the cookie, and is held to their role -- the whole of Phase 1 in one path.
+func TestConsoleSignsInAPerson(t *testing.T) {
+	bootstrap := map[string]string{"Authorization": "Bearer " + controlToken}
+	email := fmt.Sprintf("e2e-%d@example.test", time.Now().UnixNano())
+	const password = "sixteen-chars-ok"
+
+	user := fmt.Sprintf(`{"email":%q,"name":"E2E","role":"viewer","password":%q}`, email, password)
+	if status, _, body := consoleDo(t, "POST", "/v1/users", user, bootstrap); status != http.StatusCreated {
+		t.Fatalf("create the viewer: %d %s", status, body)
+	}
+	// Leave the install's people list as it was: there is no delete route,
+	// and a stack someone is using should not collect test accounts.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := connectDB(t).Exec(ctx, "DELETE FROM users WHERE email = $1", email); err != nil {
+			t.Errorf("remove the test account: %v", err)
+		}
+	})
+
+	signIn := fmt.Sprintf(`{"email":%q,"password":%q}`, email, password)
+	status, setCookie, body := consoleDo(t, "POST", "/v1/session", signIn, nil)
+	if status != http.StatusNoContent {
+		t.Fatalf("sign in: %d %s", status, body)
+	}
+	for _, want := range []string{"uns_session=", "HttpOnly", "SameSite=Strict"} {
+		if !strings.Contains(setCookie, want) {
+			t.Fatalf("the session cookie lacks %q: %s", want, setCookie)
+		}
+	}
+	cookie := map[string]string{"Cookie": strings.SplitN(setCookie, ";", 2)[0]}
+
+	status, _, body = consoleDo(t, "GET", "/v1/me", "", cookie)
+	if status != http.StatusOK {
+		t.Fatalf("me with the cookie: %d %s", status, body)
+	}
+	var me struct {
+		Role string `json:"role"`
+	}
+	if err := json.Unmarshal([]byte(body), &me); err != nil || me.Role != "viewer" {
+		t.Fatalf("me is not the viewer (%v): %s", err, body)
+	}
+	if status, _, body := consoleDo(t, "POST", "/v1/models:validate", "{}", cookie); status != http.StatusForbidden {
+		t.Fatalf("a viewer validated a model: %d %s", status, body)
+	}
+
+	if status, _, body := consoleDo(t, "DELETE", "/v1/session", "", cookie); status != http.StatusNoContent {
+		t.Fatalf("sign out: %d %s", status, body)
+	}
+	if status, _, _ := consoleDo(t, "GET", "/v1/me", "", cookie); status != http.StatusUnauthorized {
+		t.Fatalf("the cookie still works after signing out: %d", status)
 	}
 }

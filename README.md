@@ -54,9 +54,19 @@ container, because the build sandbox gives containers no route to crates.io.
 
 ## Opening the console
 
-`make stack-up` serves the console on <http://localhost:8088>. Paste the
-control API's token when it asks — `local-development-token` unless
-`CONTROL_API_TOKEN` says otherwise. This is where a device is onboarded
+`make stack-up` serves the console on <http://localhost:8088>. The first visit
+to a fresh install creates the administrator — whoever opens it first, as with
+MaestroHub — and from then on people sign in with an email and a password.
+An administrator adds people under **Admin** with one of three roles: *admin*
+(everything), *editor* (devices and models), *viewer* (read only). The console
+hides what a role cannot do and the API refuses it regardless.
+
+`CONTROL_API_TOKEN` (`local-development-token` locally) is still accepted as a
+bearer token with administrator rights, for scripts, the e2e suite and
+break-glass; the audit trail names it `token:bootstrap`. Integrations get their
+own tokens, with a role each, under **Admin → API tokens**.
+
+This is where a device is onboarded
 (**Gateways**) and a line's model is edited (**Lines**).
 
 nginx serves the built bundle and proxies `/v1` to the control API on the same
