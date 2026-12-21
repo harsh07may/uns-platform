@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readAudit, readTokenCreated, readTokens, readUsers, readUserWrite } from "./admin.ts";
+import { readAudit, readPasswordSet, readTokenCreated, readTokens, readUsers, readUserWrite } from "./admin.ts";
 
 const user = {
   id: 2,
@@ -57,4 +57,15 @@ test("lists read their key, and a missing key is an error", () => {
   assert.ok("tokens" in t && t.tokens[0].revoked === false);
   assert.ok("error" in readTokens(403, { error: "your role (viewer) cannot token:admin" }));
   assert.ok("error" in readAudit(200, { entries: "x" }));
+});
+
+test("a password change: 204 done, 403 is a wrong current password, 400 is refused input", () => {
+  assert.deepEqual(readPasswordSet(204, null), { ok: true });
+  assert.deepEqual(readPasswordSet(403, { error: "the current password is not right" }), {
+    wrongCurrent: "the current password is not right",
+  });
+  assert.deepEqual(readPasswordSet(400, { error: "password must be at least 12 characters" }), {
+    invalid: "password must be at least 12 characters",
+  });
+  assert.ok("error" in readPasswordSet(500, null));
 });

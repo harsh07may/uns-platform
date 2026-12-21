@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Me } from "../../data/session";
 import type { Role } from "../../data/session";
+import { ChangePassword } from "../ChangePassword";
 import { useUsers } from "../../data/useAdmin";
 
 const ROLES: Role[] = ["admin", "editor", "viewer"];
@@ -10,6 +11,7 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
   const [message, setMessage] = useState<string | null>(null);
   const [form, setForm] = useState({ email: "", name: "", role: "viewer" as Role, password: "" });
 
+  const [own, setOwn] = useState(false);
   const run = async (p: Promise<string | null>) => setMessage(await p);
 
   return (
@@ -46,6 +48,11 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
                 </td>
                 <td>{u.last_sign_in ?? "never"}</td>
                 <td>
+                  {u.id === me.id ? (
+                    <button type="button" className="form__add" onClick={() => setOwn((o) => !o)}>
+                      Change password
+                    </button>
+                  ) : (
                   <button
                     type="button"
                     className="form__add"
@@ -56,12 +63,17 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
                   >
                     Reset password
                   </button>
+                  )}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       ) : error ? null : <p className="lines__empty">Reading…</p>}
+
+      {own && me.id !== undefined ? (
+        <ChangePassword userId={me.id} onUnauthorised={onUnauthorised} onDone={() => setOwn(false)} />
+      ) : null}
 
       <form
         className="door"

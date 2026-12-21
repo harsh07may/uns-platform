@@ -143,3 +143,14 @@ export function readTokenCreated(
   const token = toToken(body);
   return token ? { secret, token } : { error: "the API's reply was not a token" };
 }
+
+/** A password change. 403 here is a wrong current password, not a missing permission. */
+export function readPasswordSet(
+  status: number,
+  body: unknown,
+): { ok: true } | { wrongCurrent: string } | { invalid: string } | { error: string } {
+  if (status === 204) return { ok: true };
+  if (status === 403) return { wrongCurrent: said(body, "the current password is not right") };
+  if (status === 400) return { invalid: said(body, "that password is not acceptable") };
+  return { error: said(body, `the API refused this with ${status}`) };
+}

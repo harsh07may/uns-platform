@@ -19,6 +19,7 @@ import { PanelStrip } from "./components/PanelStrip";
 import { Schedule } from "./components/Schedule";
 import { Sources } from "./components/Sources";
 import { TagDetail } from "./components/TagDetail";
+import { ChangePassword } from "./components/ChangePassword";
 import { SignIn } from "./components/SignIn";
 import { Setup } from "./components/Setup";
 
@@ -47,6 +48,7 @@ function Console({ session }: { session: Session }) {
   // to get it wrong.
   const lost = session.lost;
   const [tab, setTab] = useState<Tab>("tree");
+  const [changing, setChanging] = useState(false);
   const snapshot = useOverview(lost);
   const lines = useLines(lost);
   const gateways = useGateways(lost);
@@ -89,10 +91,19 @@ function Console({ session }: { session: Session }) {
         <span className="gate__text">
           Signed in as <b>{session.me?.name}</b> ({session.me?.role})
         </span>
+        {session.me?.id !== undefined ? (
+          <button className="gate__forget" type="button" onClick={() => setChanging((c) => !c)}>
+            Change password
+          </button>
+        ) : null}
         <button className="gate__forget" type="button" onClick={() => void session.signOut()}>
           Sign out
         </button>
       </p>
+
+      {changing && session.me?.id !== undefined ? (
+        <ChangePassword userId={session.me.id} onUnauthorised={lost} onDone={() => setChanging(false)} />
+      ) : null}
 
       <nav className="tabs">
         {tabs.map(([id, label]) => (
