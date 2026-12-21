@@ -1,0 +1,26 @@
+# Every text file is checked out with LF, on every platform.
+#
+# This is not a style preference. The stack builds Linux binaries and mounts
+# this repository's own files into Linux containers, so a CRLF checkout breaks
+# it in ways that do not look like line endings:
+#
+#   deploy/certs/make-certs.sh   `env: 'bash\r': No such file or directory`,
+#                                because the shebang names a program whose
+#                                name ends in a carriage return.
+#   deploy/mosquitto/acl         Every topic pattern gains a trailing \r, so
+#                                `topic write raw/#` never matches `raw/...`.
+#                                The broker starts, reports healthy, and
+#                                silently refuses every publish. This is the
+#                                expensive one: nothing says "line endings".
+#   deploy/mosquitto/*.conf      Mounted into the broker, same hazard.
+#   deploy/timescale/init.sql    Mounted and executed on first start.
+#   deploy/docker-compose.yml    Its healthchecks are inline bash run inside
+#                                the containers.
+#   deploy/grafana/**            Provisioning YAML read by Grafana.
+#   *.go                         `gofmt -l .` lists every file, so `make test`
+#                                fails on a Windows checkout before anything
+#                                else gets a chance to.
+#
+# This repository tracks no binary files, so the blanket rule is safe. If one
+# is ever added, mark it `binary` here.
+* text=auto eol=lf
