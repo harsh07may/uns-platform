@@ -109,6 +109,9 @@ async fn main() -> Result<()> {
     modelling::schema::ensure_schema(&db)
         .await
         .context("ensuring the schema")?;
+    control::identity::store::ensure_schema(&db)
+        .await
+        .context("ensuring the identity schema")?;
     let cache = Arc::new(RwLock::new(Cache::default()));
 
     let figures = Arc::new(control::metrics::Figures::new());
