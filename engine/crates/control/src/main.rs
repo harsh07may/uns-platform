@@ -77,7 +77,11 @@ struct Args {
     /// working. Giving none disables that check rather than condemning every
     /// root: this service cannot read the broker's ACL file, so an empty list
     /// means "not known here", not "nothing is writable".
-    #[arg(long = "writable-root", value_delimiter = ',')]
+    #[arg(
+        long = "writable-root",
+        env = "CONTROL_WRITABLE_ROOTS",
+        value_delimiter = ','
+    )]
     writable_roots: Vec<String>,
 }
 
@@ -242,4 +246,25 @@ fn connect_broker(args: &Args) -> Result<(AsyncClient, rumqttc::v5::EventLoop)> 
     options.set_transport(Transport::tls(ca, Some((cert, key)), None));
 
     Ok(AsyncClient::new(options, 64))
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    /// Compose sets the site once and hands it to both the broker's rules and
+    /// this service. By a flag it could not: a flag's value would have to be
+    /// repeated in every file that replaces the command.
+    #[test]
+    fn the_writable_roots_can_come_from_the_environment() {
+        let cmd = super::Args::command();
+        let arg = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "writable_roots")
+            .expect("the argument exists");
+        assert_eq!(
+            arg.get_env(),
+            Some(std::ffi::OsStr::new("CONTROL_WRITABLE_ROOTS"))
+        );
+    }
 }

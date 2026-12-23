@@ -332,7 +332,7 @@ fn a_protocol_this_build_does_not_know_is_reported_as_such() {
     assert!(!findings[0].refuses(), "an unknown protocol may not refuse");
 }
 
-/// `deploy/mosquitto/acl` grants the engine `topic write demo/#` and nothing
+/// The test stack's broker grants the engine `topic write demo/#` and nothing
 /// else, so a line authored outside it computes values the broker refuses.
 #[test]
 fn a_root_outside_the_writable_prefixes_is_warned_about() {

@@ -23,6 +23,7 @@ CARGO_TYPIFY_VERSION := 0.4.3
 .PHONY: tools gen gen-go gen-rust gen-ts gen-topic-vectors \
 	test test-go test-rust test-web test-init fmt \
 	certs testserver-image gateway-image historian-image modelling-image control-image web-image \
+	up down images \
 	stack-up stack-down \
 	e2e e2e-stack e2e-modelling \
 	test-integration
@@ -117,7 +118,26 @@ gen-gw-config-vectors: gateway/internal/contracts/source.go gateway/internal/con
 	@echo "  vectorgen -> testdata/gateway-config-vectors.json"
 	@cd gateway && go run ./internal/contracts/vectorgen > ../testdata/gateway-config-vectors.json
 
-COMPOSE := docker compose -f deploy/docker-compose.yml
+# The platform by itself, as an install runs it. Docker is all it needs, so
+# these are shorthand: `docker compose -f deploy/compose.yml up -d --wait` on a
+# machine without make does the same.
+PRODUCT := docker compose -f deploy/compose.yml
+
+# The images say which commit they are.
+VERSION := $(shell git describe --always --dirty 2>/dev/null || echo dev)
+
+up:
+	UNS_VERSION=$(VERSION) $(PRODUCT) up -d --build --wait
+
+# Keeps the data. `$(PRODUCT) down -v` is what deletes it.
+down:
+	$(PRODUCT) down
+
+images:
+	UNS_VERSION=$(VERSION) $(PRODUCT) build
+
+# The platform with the test servers and the demo line on top.
+COMPOSE := docker compose -f deploy/compose.yml -f deploy/compose.test.yml
 
 # Regex handed to `go test -run` for the e2e module. The e2e tests are named
 # after the behaviour they drill, so select them by name, e.g.
@@ -129,8 +149,6 @@ SKIP ?=
 
 certs:
 	deploy/certs/make-certs.sh
-	mkdir -p deploy/mosquitto/out
-	sed "s/@SITE@/demo/g" deploy/mosquitto/acl.template | cat - deploy/mosquitto/acl.test > deploy/mosquitto/out/acl
 
 # Both images package host-built binaries; see deploy/testserver.Dockerfile
 # for why they are not compiled in the container.
@@ -140,7 +158,7 @@ testserver-image:
 
 gateway-image:
 	cd gateway && CGO_ENABLED=0 go build -trimpath \
-		-ldflags "-s -w -X uns/gateway/internal/health.Version=$(shell git describe --always --dirty 2>/dev/null || echo dev)" \
+		-ldflags "-s -w -X uns/gateway/internal/health.Version=$(VERSION)" \
 		-o build/gateway ./cmd/gateway
 	$(COMPOSE) build gateway
 
@@ -175,16 +193,19 @@ web-image:
 	cd $(WEB_BUILD) && npm ci && npm run build
 	$(COMPOSE) build web
 
-# rig-config publishes one retained message and exits. `up --wait` calls any
-# exit a failure, status 0 included, so it is left out of the services waited
-# on for health and its exit status is checked by itself.
-ONE_SHOT := rig-config
+# init makes the certificates and passwords, rig-config publishes one retained
+# message, and both exit. `up --wait` calls any exit a failure, status 0
+# included, so they are left out of the services waited on for health and their
+# exit statuses are checked by themselves.
+ONE_SHOT := init rig-config
 
 stack-up: certs testserver-image gateway-image historian-image modelling-image control-image web-image
 	$(COMPOSE) up -d
-	$(COMPOSE) up -d --wait $$($(COMPOSE) config --services | grep -vx '$(ONE_SHOT)')
-	@status=$$(docker wait $$($(COMPOSE) ps -aq $(ONE_SHOT))); \
-	if [ "$$status" != 0 ]; then echo "$(ONE_SHOT) exited $$status"; exit 1; fi
+	$(COMPOSE) up -d --wait $$($(COMPOSE) config --services | grep -vx $(addprefix -e ,$(ONE_SHOT)))
+	@for s in $(ONE_SHOT); do \
+		status=$$(docker wait $$($(COMPOSE) ps -aq $$s)); \
+		if [ "$$status" != 0 ]; then echo "$$s exited $$status"; exit 1; fi; \
+	done
 
 stack-down:
 	$(COMPOSE) down -v

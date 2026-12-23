@@ -15,7 +15,7 @@ gateway/**/*.test
 .git/
 .superpowers/
 deploy/certs/out/
-deploy/mosquitto/out/
+deploy/.env
 **/pki-*/
 **/*.log
 !engine/target/release/historian

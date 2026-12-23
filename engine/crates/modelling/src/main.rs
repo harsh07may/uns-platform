@@ -100,7 +100,7 @@ async fn main() -> Result<()> {
     let metrics = Arc::new(Metrics::new());
 
     // Up before anything slow, so a boot that takes a while is visible: 503
-    // until a model has loaded, 200 through a replay.
+    // until the stored models have been read, 200 through a replay.
     tokio::spawn(serve_http(args.metrics_addr.clone(), metrics.clone()));
 
     let db = connect_database(&args.database_url).await?;

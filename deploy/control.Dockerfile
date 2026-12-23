@@ -10,6 +10,7 @@
 # healthcheck uses it to read /healthz.
 FROM ubuntu:24.04
 
+COPY --chmod=0755 deploy/with-secrets.sh /usr/local/bin/with-secrets
 COPY engine/target/release/control /usr/local/bin/control
 
-ENTRYPOINT ["/usr/local/bin/control"]
+ENTRYPOINT ["with-secrets", "control"]

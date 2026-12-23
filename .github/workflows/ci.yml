@@ -126,7 +126,7 @@ jobs:
         run: make test-integration
       - name: Stack logs on failure
         if: failure()
-        run: docker compose -f deploy/docker-compose.yml logs --tail 200
+        run: docker compose -f deploy/compose.yml -f deploy/compose.test.yml logs --tail 200
 
   # The modelling engine's end-to-end tests: the anti-goal test (two models, one
   # binary), the late-data, restart and stale-marking drills, and the 5,000
@@ -154,7 +154,7 @@ jobs:
         run: make e2e-modelling
       - name: Stack logs on failure
         if: failure()
-        run: docker compose -f deploy/docker-compose.yml logs --tail 200
+        run: docker compose -f deploy/compose.yml -f deploy/compose.test.yml logs --tail 200
 
   rust:
     runs-on: ubuntu-latest

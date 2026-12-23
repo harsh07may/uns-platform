@@ -11,6 +11,7 @@
 # healthcheck uses it to read /healthz.
 FROM ubuntu:24.04
 
+COPY --chmod=0755 deploy/with-secrets.sh /usr/local/bin/with-secrets
 COPY engine/target/release/modelling /usr/local/bin/modelling
 
-ENTRYPOINT ["/usr/local/bin/modelling"]
+ENTRYPOINT ["with-secrets", "modelling"]
