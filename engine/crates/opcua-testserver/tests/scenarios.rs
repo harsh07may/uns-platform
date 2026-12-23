@@ -16,6 +16,10 @@ use opcua_testserver::server::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+/// The server listens on IPv4 only, and `localhost` may resolve to `::1` first,
+/// which the OPC UA client does not fall back from.
+const HOST: &str = "127.0.0.1";
+
 fn scenario_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../../testdata/scenarios/{name}"))
 }
@@ -34,6 +38,7 @@ async fn serve(test: &str, scenario: &str, opts: ServerOptions) -> Started {
         ServerOptions {
             port: 0,
             pki_dir: Some(pki_dir(test)),
+            host: Some(HOST.to_string()),
             ..opts
         },
     )
@@ -61,7 +66,7 @@ async fn session_for(
     mode: MessageSecurityMode,
     identity: IdentityToken,
 ) -> Result<Arc<Session>, String> {
-    let endpoint = format!("opc.tcp://localhost:{port}/");
+    let endpoint = format!("opc.tcp://{HOST}:{port}/");
     let (session, loop_) = client(test)
         .connect_to_matching_endpoint((endpoint.as_str(), policy.to_str(), mode), identity)
         .await
