@@ -112,6 +112,10 @@ and shows the Modbus refusal as the reason it asks for a register map.
 
 ## Working agreements
 
+- `deploy/compose.yml` is the product and needs only Docker;
+  `deploy/compose.test.yml` is the test stack on top. A fixed credential, a
+  published port or a fixture belongs in the second. `make test-install` is
+  the check that the first still installs from nothing.
 - Postgres is the source of truth for model configuration. The JSON fixtures in
   `testdata/models/` only seed it.
 - `schemas/` holds the contracts. The six message schemas generate Go and Rust

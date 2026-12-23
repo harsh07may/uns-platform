@@ -14,8 +14,53 @@ of protocols, and the absence of standards-based models.
 
 New to the project? `docs/what-this-is.md` explains what it does and what
 every term means, without assuming any of the vocabulary this file uses.
-`CLAUDE.md` states what the project is for, and `docs/roadmap.md` is the
-current order of work.
+`CLAUDE.md` states what the project is for, and
+`docs/strategy/2026-12-21-platform-parity.md` is the current order of work.
+
+## Installing it
+
+Needs Docker 26 or later with Compose, and nothing else.
+
+```bash
+docker compose -f deploy/compose.yml up -d --wait
+```
+
+The first start builds the images, which takes several minutes. Then open
+<http://localhost:8088> and create the administrator. **Whoever opens a new
+install first becomes its administrator**, so do that before anyone else can
+reach the machine. The platform starts empty, and healthy.
+
+- **Collecting from a device.** An install comes with one gateway, called
+  `edge`. Configure it under **Gateways** by that name; it is not listed until
+  it has been given something to collect.
+- **A device without encryption** is refused, and many older PLCs and OPC UA
+  servers offer none. `ALLOW_UNENCRYPTED_DEVICES=1` in `deploy/.env` allows them.
+- **Choices**: the site name, the port and a few more are in
+  `deploy/.env.example`. Copy it to `deploy/.env`. Choose `SITE` before drawing
+  a model: it is the first level of the tree, and every model's root starts
+  with it.
+- **Activating a model** takes effect when the engine next starts:
+  `docker compose -f deploy/compose.yml restart modelling`.
+- **Charts over history**: add `--profile grafana` for Grafana on port 3000. The
+  password for `admin` is in its container:
+  `docker compose -f deploy/compose.yml exec grafana cat /secrets/admin-password`.
+- **Scripts** sign in with an API token from **Admin**. The install also has a
+  bootstrap token with administrator rights, for when nobody can sign in:
+  `docker compose -f deploy/compose.yml exec control cat /secrets/bootstrap-token`.
+
+Certificates and passwords are made on the first start and kept in the
+`uns-platform_state` volume; there are no defaults to change. Back it up together
+with `uns-platform_timescale-data`: the database cannot be opened without it.
+
+| | |
+| --- | --- |
+| Stop, keeping everything | `docker compose -f deploy/compose.yml down` |
+| Upgrade | `git pull`, then `docker compose -f deploy/compose.yml up -d --build --wait` |
+| Delete it **and all its data** | `docker compose -f deploy/compose.yml down -v` |
+
+`make up` and `make down` are the same commands, for a machine with `make`. The
+console is served over plain http: put it behind something that does HTTPS, and
+set `CONTROL_SECURE_COOKIES=true`, before people sign in across a network.
 
 ## Layout
 
@@ -29,13 +74,18 @@ current order of work.
 | `engine/crates/opcua-testserver/` | Rust. A scripted OPC UA server, so a drill reproduces. |
 | `e2e/` | The drills. A separate Go module, behind the `e2e` build tag. |
 | `web/` | React. The console: the screen a person sees the platform in, and configures it from. It says so when the read API is not answering. Has its own README. |
-| `deploy/` | Compose stack, broker config, database schema, certificates. |
+| `deploy/` | The product (`compose.yml`), the test stack on top of it (`compose.test.yml`), broker config, database schema, first-start setup (`init/`), images. |
 | `docs/decisions/` | ADRs. Read these before changing what they decide. |
 | `docs/plan-1-rulings.md` | Every smaller judgement call, with what it costs if it is wrong. |
 | `testdata/scenarios/` | What the test server plays. |
 | `testdata/models/` | The two seeded models, and a README on their conventions. |
 
-## Getting the stack up
+## Developing: the test stack
+
+The product with test servers and a demo line on top, fixed passwords, and
+every service's port published for the tests. It is for a developer's machine,
+never for a plant. It uses port 8088 too, so stop one before starting the other
+(or give the product another `UNS_PORT`); their data is separate.
 
 Needs Docker, Go 1.24+, a Rust toolchain, Node 20+, and `cargo-typify`
 (`make tools`).
@@ -44,13 +94,14 @@ Needs Docker, Go 1.24+, a Rust toolchain, Node 20+, and `cargo-typify`
 make stack-up
 ```
 
-That issues the certificates, builds the three images and waits for every
+That issues the certificates, builds the images and waits for every
 container to report healthy. It takes a few minutes the first time, most of it
 Rust. `make stack-down` removes the containers and their volumes.
 
-The images package binaries built on the host rather than compiling inside the
+These images package binaries built on the host rather than compiling inside the
 container, because the build sandbox gives containers no route to crates.io.
-`make stack-up` runs those builds for you.
+`make stack-up` runs those builds for you. The product's images, under
+`deploy/release/`, compile inside Docker; `make images` builds them.
 
 ## Opening the console
 
@@ -61,8 +112,8 @@ An administrator adds people under **Admin** with one of three roles: *admin*
 (everything), *editor* (devices and models), *viewer* (read only). The console
 hides what a role cannot do and the API refuses it regardless.
 
-`CONTROL_API_TOKEN` (`local-development-token` locally) is still accepted as a
-bearer token with administrator rights, for scripts, the e2e suite and
+`CONTROL_API_TOKEN` (`local-development-token` in the test stack, generated in
+an install) is still accepted as a bearer token with administrator rights, for scripts, the e2e suite and
 break-glass; the audit trail names it `token:bootstrap`. Integrations get their
 own tokens, with a role each, under **Admin → API tokens**.
 
@@ -137,9 +188,7 @@ control API on `:9105`; with nothing else running it falls back to a fixture
 built from this repository's own `testdata/models/` and says so in a banner on
 the page.
 
-It asks for a bearer token on first load — paste `local-development-token`,
-the default of `CONTROL_API_TOKEN` in the compose file. A token is never
-compiled into the bundle; the console holds it for the tab. With it, the
+It asks you to sign in, as the served console does. The
 console configures a gateway on any of the three protocols, browses a device
 to discover what it offers, and drafts, checks, saves and activates a line's
 model. `web/README.md` has the rest.
@@ -155,6 +204,14 @@ curl -sH "Authorization: Bearer local-development-token" \
 
 
 ## Running the tests
+
+```bash
+make test-install
+```
+
+Installs the product from nothing, beside whatever else is running, and checks
+that it is empty, healthy, asks for an administrator, configures its gateway
+and survives a restart. Then it removes it. Needs Docker and Go.
 
 ```bash
 make test
@@ -226,8 +283,8 @@ variable, and holds no tag names: what to model is in the database.
 | `--checkpoint-secs` | 10 | How often state is saved. It is also saved on shutdown. |
 | `--replay-batch` | 5000 | Rows per query during the start-up replay. |
 
-Port **9104**. `/healthz` answers 503 until a model has loaded, while a
-checkpoint cannot be saved, and if the processing task has stopped beating; it
+Port **9104**. `/healthz` answers 503 until the stored models have been read,
+when every one of them was rejected, while a checkpoint cannot be saved, and if the processing task has stopped beating; it
 answers 200 through a replay, however long.
 
 **The two seeded models.** `testdata/models/` holds `rig.json` (an assembly
@@ -249,10 +306,9 @@ and restart the service, which seeds every file at each boot and replaces a
 revision it has seen before, or write the `models` tables directly, which is
 what the control API will do. Two things are easy to miss:
 
-- **The broker's ACL needs a line for the model's `root`.** Mosquitto's ACL has
-  grants and no denials, so the engine is granted `demo/#` and nothing broader.
-  A model rooted elsewhere is silent: its publishes are refused. Add
-  `topic write <root>/#` for `user modelling` in `deploy/mosquitto/acl`.
+- **A model's `root` starts with the site.** Mosquitto's ACL has grants and no
+  denials, so the engine is granted `<SITE>/#` and nothing broader: `demo/#` in
+  the test stack. A model rooted elsewhere is silent: its publishes are refused.
 - **The engine reads models at boot.** Restart it after changing the tables.
 
 **How far back history reaches.** `samples` is compressed after 7 days and
@@ -391,9 +447,9 @@ Do not point a webhook, an alarm, or any counter kept outside the engine at
 `events/*` until this is fixed. See
 `docs/decisions/0004-events-are-not-replayed.md`.
 
-**Both containers run as root** and the broker's dev ACL grants `tester`
-`readwrite #`. Neither is fit for a line; both are deliberate for a dev stack
-and belong to the hardening work, not here.
+**The containers run as root**, in an install too, which is not fit for a line
+and belongs to the hardening work. The `tester` identity, which may read and
+write every topic, exists only in the test stack.
 
 ## Changing a contract
 
@@ -437,5 +493,4 @@ Deliberate, with reasons, so none of them reads as something nobody noticed.
   range. Bounded by `appendInterval`. "Every value change is written to disk
   before it is published" is true of everything that reaches the buffer, not of
   the few milliseconds ahead of it.
-- **Both containers run as root** and the dev ACL grants `tester` `readwrite
-  #`. Fine for a laptop stack, not for a line.
+- **The containers run as root.** Fine on a laptop, not for a line.

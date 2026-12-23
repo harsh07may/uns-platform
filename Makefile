@@ -21,7 +21,7 @@ RUST_CONTRACTS_DIR := engine/crates/contracts/src
 CARGO_TYPIFY_VERSION := 0.4.3
 
 .PHONY: tools gen gen-go gen-rust gen-ts gen-topic-vectors \
-	test test-go test-rust test-web test-init fmt \
+	test test-go test-rust test-web test-init test-install fmt \
 	certs testserver-image gateway-image historian-image modelling-image control-image web-image \
 	up down images \
 	stack-up stack-down \
@@ -288,6 +288,11 @@ test-init:
 	docker build -q -f deploy/init/Dockerfile -t uns-init . >/dev/null
 	docker run --rm --entrypoint bash uns-init /init/test.sh
 
+# Installs the product from nothing, beside anything else that is running, and
+# removes it again. The first run compiles the release images.
+test-install:
+	cd e2e && go test -tags install -count=1 -timeout 40m -run TestCleanInstall -v .
+
 test-go:
 	cd gateway && go vet ./... && go test ./...
 	# Go's test cache keys on a package's own files, so a test that reads
@@ -301,7 +306,7 @@ test-go:
 	cd gateway && go test -count=1 ./internal/contracts/ ./internal/publish/ ./topic/
 	# The e2e module compiles only under its build tag, so vet it explicitly;
 	# running it needs the stack and is the `e2e` target's job.
-	cd e2e && go vet -tags e2e ./...
+	cd e2e && go vet -tags e2e ./... && go vet -tags install ./...
 
 test-rust:
 	# --no-fail-fast: cargo runs the integration-test binaries in sequence and

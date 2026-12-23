@@ -136,7 +136,18 @@ Each phase ships something a person can use and ends with every test green.
 Each gets its own implementation plan when it starts; Phase 1's is written:
 `docs/superpowers/plans/2026-12-21-phase-1-users-and-roles.md`.
 
-### Phase 0 — Installable (≈ 1 week)
+### Phase 0 — Installable (≈ 1 week) — *built*
+
+> Two things differ from the list below, for the reasons in
+> `docs/superpowers/plans/2026-12-23-phase-0-installable.md`. The secrets are
+> made by a service that runs on first start, not by `make up`, because a
+> machine with only Docker has no `make`; `deploy/.env` holds choices and no
+> secret. And the product is the compose project `uns-platform`, apart from the
+> test stack's `uns`, so their data cannot mix.
+>
+> Left for Phase 2: activating a model takes effect only when the engine
+> restarts, so an install cannot yet get from a device to a tree without a
+> terminal.
 
 - Split compose: `deploy/compose.yml` (product: broker, timescale, control,
   modelling, historian, runtime `edge`, web) and `deploy/compose.test.yml`

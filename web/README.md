@@ -25,7 +25,7 @@ it cannot show.
 
 ## Running it
 
-To use the console, `make stack-up` already serves it on
+To use the console, an install or `make stack-up` already serves it on
 `http://localhost:8088`. To work on it:
 
 ```

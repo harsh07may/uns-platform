@@ -4,7 +4,7 @@ The same two models as `testdata/models/`, with their KPIs, shift calendars and
 `sealing_fallback_s` still on them. Together they configure all six KPI kinds.
 
 **This is an alternative seed directory, not an additional one.** Nothing seeds
-it by default. The stack in `deploy/docker-compose.yml` mounts
+it by default. The test stack in `deploy/compose.test.yml` mounts
 `../testdata/models` at `/models` and passes `--seed-dir /models`, so these
 files are not loaded unless an operator points it here.
 
@@ -42,12 +42,12 @@ directories at once fails visibly instead of letting two writers share a
 retained topic and a `seq` sequence.
 
 To run the stack on these, change the one mount in
-`deploy/docker-compose.yml` — `../testdata/models:/models:ro` becomes
+`deploy/compose.test.yml` — `../testdata/models:/models:ro` becomes
 `../testdata/models-kpi:/models:ro` — and remove the shipped revisions'
 rows first, since seeding only replaces the revision it writes:
 
 ```bash
-docker compose exec timescale psql -U uns -d uns -c "DELETE FROM models WHERE revision IN ('rig-2026-12-02', 'water-treatment-2026-12-02'); DELETE FROM engine_checkpoints WHERE model IN ('rig-2026-12-02', 'water-treatment-2026-12-02')"
+docker compose -f deploy/compose.yml -f deploy/compose.test.yml exec timescale psql -U uns -d uns -c "DELETE FROM models WHERE revision IN ('rig-2026-12-02', 'water-treatment-2026-12-02'); DELETE FROM engine_checkpoints WHERE model IN ('rig-2026-12-02', 'water-treatment-2026-12-02')"
 ```
 
 The attributes, rules, KPIs and shifts go with the `models` row, which they

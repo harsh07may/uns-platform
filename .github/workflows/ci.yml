@@ -89,6 +89,21 @@ jobs:
       - name: Test
         run: make test-init
 
+  # A machine with Docker and this repository, and nothing built beforehand: a
+  # release image that needed something from the host would fail here. Go is
+  # for the test itself.
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: gateway/go.mod
+          cache-dependency-path: gateway/go.sum
+      - name: Install, use, restart, remove
+        run: make test-install
+
   # The drills need the whole stack, which takes minutes to build and run, so
   # they are a job of their own rather than part of the unit suites.
   e2e:
