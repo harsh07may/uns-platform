@@ -212,8 +212,9 @@ export function Gateways({
             Configure a new gateway
           </button>
           <span className="form__count">
-            The gateway has to be running with the same <code>GW_ID</code>; a configuration for an
-            id nothing answers on is retained and waits.
+            A new install comes with one, called <code>edge</code>. Any other has to be running
+            with the same <code>GW_ID</code>; a configuration for an id nothing answers on is
+            retained and waits.
           </span>
         </div>
       ) : null}

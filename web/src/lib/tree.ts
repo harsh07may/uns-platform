@@ -8,6 +8,17 @@ export function worse(a: Quality, b: Quality): Quality {
 }
 
 /**
+ * The branch the console shows: the one a person picked, or until then the
+ * first line's, so it opens on data rather than on how to find data. Worked out
+ * from the current snapshot every time, because the first one is the bundled
+ * example and naming its line on a real plant would be a lie. Empty when there
+ * is no line.
+ */
+export function branchToShow(picked: string | null, models: { root: string }[]): string {
+  return picked ?? models[0]?.root ?? "";
+}
+
+/**
  * Builds the contextualised tree from a flat list of readings.
  *
  * The UNS path *is* the hierarchy — `demo/lab/assembly/line1/chute_1/state/parts_sorted`

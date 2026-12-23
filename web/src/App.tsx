@@ -11,7 +11,7 @@ import { Users } from "./components/admin/Users";
 import { Tokens } from "./components/admin/Tokens";
 import { Audit } from "./components/admin/Audit";
 import { useSession, type Session } from "./data/useSession";
-import { buildTree, leavesUnder, nodeAt } from "./lib/tree";
+import { branchToShow, buildTree, leavesUnder, nodeAt } from "./lib/tree";
 import { Gateways } from "./components/Gateways";
 import { Lines } from "./components/Lines";
 import { Namespace } from "./components/Namespace";
@@ -61,10 +61,8 @@ function Console({ session }: { session: Session }) {
     : TABS;
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
-  // Open on the first line with tags under it, so the console shows data on
-  // load instead of an explanation of how to find data.
-  const firstModelRoot = snapshot.models[0]?.root ?? "";
-  const [selected, setSelected] = useState(firstModelRoot);
+  const [picked, setPicked] = useState<string | null>(null);
+  const selected = branchToShow(picked, snapshot.models);
 
   // Which tag's history is open. Held as a path rather than as the reading
   // itself, so the panel follows the live value on every poll instead of
@@ -197,7 +195,7 @@ function Console({ session }: { session: Session }) {
           unmounting it loses nothing. */}
       {tab === "tree" ? (
         <div className="shell">
-          <Namespace nodes={tree} selected={selected} onSelect={setSelected} />
+          <Namespace nodes={tree} selected={selected} onSelect={setPicked} />
 
           <main className="main">
             <div className="head">

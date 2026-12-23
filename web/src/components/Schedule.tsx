@@ -52,6 +52,17 @@ export function Schedule({
     previous.current.set(r.path, serialized);
   }
 
+  // No branch to show means no line anywhere: a new install.
+  if (readings.length === 0 && root === "") {
+    return (
+      <p className="empty">
+        There is nothing in the tree yet. Under <b>Gateways</b>, configure <code>edge</code>, the
+        gateway a new install comes with, to read a device. Then turn its tags into a line under{" "}
+        <b>Lines</b>.
+      </p>
+    );
+  }
+
   if (readings.length === 0) {
     return (
       <p className="empty">
