@@ -187,8 +187,8 @@ impl Metrics {
 
     /// Decrements a gauge, saturating at zero.
     pub fn dec(&self, id: Id) {
-        let _ = self.values[id as usize].fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-            Some(v.saturating_sub(1))
+        self.values[id as usize].update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+            v.saturating_sub(1)
         });
     }
 

@@ -5,6 +5,11 @@
 //! bootstrap credential for scripts and break-glass. Each resolves to a
 //! `Principal`, and each handler names the one `Permission` it needs.
 
+// The `Err` here is the refusal itself, an axum `Response` the handler returns
+// as it stands. Boxing it would add an unboxing to every caller to save moving
+// 128 bytes on a request about to make a database round trip.
+#![allow(clippy::result_large_err)]
+
 pub mod admin;
 pub mod cookie;
 pub mod http;

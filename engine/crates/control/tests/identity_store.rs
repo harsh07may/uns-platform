@@ -1,4 +1,6 @@
 //! The identity store against a real Postgres, each test in its own schema.
+//!
+//! `#[ignore]`d because it needs Postgres; `make test-integration` runs it.
 
 mod support;
 
@@ -12,6 +14,7 @@ const HASH: &str =
     "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn email_is_one_account_however_it_is_spelled() {
     let t = isolated().await;
     let u = store::create_user(&t.db, " Ana@Plant.Example ", "Ana", Role::Editor, HASH)
@@ -37,6 +40,7 @@ async fn email_is_one_account_however_it_is_spelled() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn a_disabled_users_session_resolves_to_nobody() {
     let t = isolated().await;
     let u = store::create_user(&t.db, "bo@plant.example", "Bo", Role::Editor, HASH)
@@ -68,6 +72,7 @@ async fn a_disabled_users_session_resolves_to_nobody() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn an_expired_session_resolves_to_nobody() {
     let t = isolated().await;
     let u = store::create_user(&t.db, "cy@plant.example", "Cy", Role::Viewer, HASH)
@@ -90,6 +95,7 @@ async fn an_expired_session_resolves_to_nobody() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn the_last_admin_cannot_be_demoted_or_disabled() {
     let t = isolated().await;
     let a = store::create_user(&t.db, "admin@plant.example", "A", Role::Admin, HASH)
@@ -115,6 +121,7 @@ async fn the_last_admin_cannot_be_demoted_or_disabled() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn a_disabled_admin_does_not_count_as_the_other_admin() {
     let t = isolated().await;
     let a = store::create_user(&t.db, "a@plant.example", "A", Role::Admin, HASH)
@@ -132,6 +139,7 @@ async fn a_disabled_admin_does_not_count_as_the_other_admin() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn updating_someone_who_does_not_exist_is_not_found() {
     let t = isolated().await;
     let r = store::update_user(&t.db, 999_999, Some(Role::Viewer), None, None).await;
@@ -140,6 +148,7 @@ async fn updating_someone_who_does_not_exist_is_not_found() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn setting_a_password_ends_every_session() {
     let t = isolated().await;
     let u = store::create_user(&t.db, "di@plant.example", "Di", Role::Viewer, HASH)
@@ -162,6 +171,7 @@ async fn setting_a_password_ends_every_session() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn the_first_admin_can_be_created_once() {
     let t = isolated().await;
     assert_eq!(store::user_count(&t.db).await.unwrap(), 0);
@@ -179,6 +189,7 @@ async fn the_first_admin_can_be_created_once() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn a_revoked_token_resolves_to_nothing() {
     let t = isolated().await;
     let secret = new_secret();
@@ -217,6 +228,7 @@ async fn a_revoked_token_resolves_to_nothing() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn a_signed_out_session_resolves_to_nobody() {
     let t = isolated().await;
     let u = store::create_user(&t.db, "ed@plant.example", "Ed", Role::Viewer, HASH)
@@ -235,6 +247,7 @@ async fn a_signed_out_session_resolves_to_nobody() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn two_setups_at_once_make_one_admin() {
     // Deterministic, not lucky: the first setup is held open inside a
     // transaction while the second runs, which is the window a real race has.
@@ -264,6 +277,7 @@ async fn two_setups_at_once_make_one_admin() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn accounts_made_before_setup_do_not_complete_it_unless_one_is_an_admin() {
     // A script with the bootstrap token can add people before anyone opens
     // the console; that must not leave an install nobody can administer.

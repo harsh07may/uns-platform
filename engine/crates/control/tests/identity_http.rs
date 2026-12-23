@@ -1,4 +1,6 @@
 //! Who may call what, through the router, against an isolated schema.
+//!
+//! `#[ignore]`d because it needs Postgres; `make test-integration` runs it.
 
 mod support;
 
@@ -20,6 +22,7 @@ async fn latest_actor(t: &support::Isolated, subject: &str) -> String {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn a_viewer_reads_but_cannot_write() {
     let t = isolated().await;
     let app = app(&t);
@@ -53,6 +56,7 @@ async fn a_viewer_reads_but_cannot_write() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn an_editor_writes_models_and_gateways() {
     let t = isolated().await;
     let app = app(&t);
@@ -74,6 +78,7 @@ async fn an_editor_writes_models_and_gateways() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn demotion_applies_to_the_next_request() {
     let t = isolated().await;
     let app = app(&t);
@@ -107,6 +112,7 @@ async fn demotion_applies_to_the_next_request() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn the_bootstrap_token_still_works_and_is_named_in_the_audit() {
     let t = isolated().await;
     let app = app(&t);
@@ -128,6 +134,7 @@ async fn the_bootstrap_token_still_works_and_is_named_in_the_audit() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn a_users_write_is_attributed_to_them() {
     let t = isolated().await;
     let app = app(&t);
@@ -149,6 +156,7 @@ async fn a_users_write_is_attributed_to_them() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn an_api_token_acts_with_its_own_role() {
     use control::identity::secret::{digest, new_secret};
     let t = isolated().await;
@@ -173,6 +181,7 @@ async fn an_api_token_acts_with_its_own_role() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn no_credential_or_a_wrong_one_is_401() {
     let t = isolated().await;
     let app = app(&t);
@@ -207,6 +216,7 @@ async fn user_with_password(t: &support::Isolated, email: &str, role: Role) -> s
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn setup_is_needed_once_and_then_refused() {
     let t = isolated().await;
     let app = app(&t);
@@ -255,6 +265,7 @@ async fn setup_is_needed_once_and_then_refused() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn setup_refuses_a_short_password_or_an_empty_field() {
     let t = isolated().await;
     let app = app(&t);
@@ -272,6 +283,7 @@ async fn setup_refuses_a_short_password_or_an_empty_field() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn sign_in_gives_a_cookie_that_me_accepts() {
     let t = isolated().await;
     let app = app(&t);
@@ -307,6 +319,7 @@ async fn sign_in_gives_a_cookie_that_me_accepts() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn me_names_the_bootstrap_token() {
     let t = isolated().await;
     let app = app(&t);
@@ -324,6 +337,7 @@ async fn me_names_the_bootstrap_token() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn a_wrong_password_and_an_unknown_email_look_the_same() {
     let t = isolated().await;
     let app = app(&t);
@@ -351,6 +365,7 @@ async fn a_wrong_password_and_an_unknown_email_look_the_same() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn a_disabled_user_cannot_sign_in() {
     let t = isolated().await;
     let app = app(&t);
@@ -366,6 +381,7 @@ async fn a_disabled_user_cannot_sign_in() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn the_sixth_failure_is_429_even_with_the_right_password() {
     let t = isolated().await;
     let app = app(&t);
@@ -389,6 +405,7 @@ async fn the_sixth_failure_is_429_even_with_the_right_password() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn sign_out_ends_the_session() {
     let t = isolated().await;
     let app = app(&t);
@@ -413,6 +430,7 @@ async fn sign_out_ends_the_session() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn no_password_reaches_the_audit_trail() {
     let t = isolated().await;
     let app = app(&t);
@@ -468,6 +486,7 @@ fn json(r: &support::Reply) -> serde_json::Value {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn an_admin_creates_a_user_who_can_then_sign_in() {
     let t = isolated().await;
     let app = app(&t);
@@ -502,6 +521,7 @@ async fn an_admin_creates_a_user_who_can_then_sign_in() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn creating_a_user_with_a_role_that_does_not_exist_is_400() {
     let t = isolated().await;
     let app = app(&t);
@@ -520,6 +540,7 @@ async fn creating_a_user_with_a_role_that_does_not_exist_is_400() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn demoting_the_last_admin_is_409() {
     let t = isolated().await;
     let app = app(&t);
@@ -548,6 +569,7 @@ async fn demoting_the_last_admin_is_409() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn a_user_changes_their_own_password_only_with_the_current_one() {
     let t = isolated().await;
     let app = app(&t);
@@ -608,6 +630,7 @@ async fn a_user_changes_their_own_password_only_with_the_current_one() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn a_viewer_cannot_set_someone_elses_password() {
     let t = isolated().await;
     let app = app(&t);
@@ -628,6 +651,7 @@ async fn a_viewer_cannot_set_someone_elses_password() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn an_admin_resets_someone_elses_password_without_theirs() {
     let t = isolated().await;
     let app = app(&t);
@@ -650,6 +674,7 @@ async fn an_admin_resets_someone_elses_password_without_theirs() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn a_token_is_shown_once_and_works_until_revoked() {
     let t = isolated().await;
     let app = app(&t);
@@ -704,6 +729,7 @@ async fn a_token_is_shown_once_and_works_until_revoked() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn the_audit_lists_newest_first_and_caps_the_limit() {
     let t = isolated().await;
     let app = app(&t);
@@ -768,6 +794,7 @@ async fn the_audit_lists_newest_first_and_caps_the_limit() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn an_editor_cannot_reach_any_admin_route() {
     let t = isolated().await;
     let app = app(&t);
@@ -798,6 +825,7 @@ async fn an_editor_cannot_reach_any_admin_route() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn administering_is_audited_under_the_admins_name() {
     let t = isolated().await;
     let app = app(&t);
@@ -832,6 +860,7 @@ async fn administering_is_audited_under_the_admins_name() {
 // ---- Final review fixes ----
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn concurrent_guesses_cannot_outrun_the_throttle() {
     let t = isolated().await;
     let app = app(&t);
@@ -865,6 +894,7 @@ async fn concurrent_guesses_cannot_outrun_the_throttle() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn a_throttled_attempt_writes_no_audit_row() {
     let t = isolated().await;
     let app = app(&t);
@@ -892,6 +922,7 @@ async fn a_throttled_attempt_writes_no_audit_row() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn an_absurdly_long_email_is_refused_before_anything_is_recorded() {
     let t = isolated().await;
     let app = app(&t);
@@ -909,6 +940,7 @@ async fn an_absurdly_long_email_is_refused_before_anything_is_recorded() {
 }
 
 #[tokio::test]
+#[ignore = "needs the compose database"]
 async fn setup_and_sign_in_refuse_a_body_that_is_not_json() {
     // A cross-site page can send text/plain without a preflight; it cannot
     // send application/json without one, and this API never grants one.
