@@ -110,8 +110,8 @@ services:
       GW_KEY: /secrets/tls.key
       GW_DATA_DIR: /var/lib/uns-gateway
       GW_METRICS_ADDR: ":9101"
-      # Off: a device that offers no encryption is refused, and the console
-      # says so. See .env.example.
+      # Off: an OPC UA server or MQTT broker that offers no encryption is
+      # refused, and the console says so. See .env.example.
       GW_ALLOW_INSECURE: ${ALLOW_UNENCRYPTED_DEVICES:-0}
     volumes:
       - *edge-secrets
@@ -300,7 +300,7 @@ services:
       retries: 30
       start_period: 2s
 
-  # Optional: `--profile grafana`. Charts over stored history, read straight
+  # Optional: COMPOSE_PROFILES=grafana in .env. Charts over stored history, read straight
   # from TimescaleDB. Its datasource and dashboards are provisioned from files
   # on every start, so it holds no state worth keeping.
   grafana:

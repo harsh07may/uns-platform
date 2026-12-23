@@ -51,6 +51,12 @@ func TestCleanInstall(t *testing.T) {
 	// --wait fails unless every service becomes healthy.
 	install(t, "up", "-d", "--build", "--wait")
 
+	// The runtime faces the plant network. Broken into, it must hold its own
+	// certificate and nothing else: no CA key, password or other identity.
+	if got := strings.Fields(install(t, "exec", "-T", "edge", "ls", "-A", "/secrets")); strings.Join(got, " ") != "ca.crt tls.crt tls.key" {
+		t.Errorf("edge can see %v, want only its own certificate", got)
+	}
+
 	jar, _ := cookiejar.New(nil)
 	person := &http.Client{Jar: jar, Timeout: 20 * time.Second}
 	call := func(c *http.Client, method, path, body string, want int) []byte {

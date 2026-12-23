@@ -60,6 +60,8 @@ completes_a_half_finished_run() {
     rm "$STATE/edge/tls.key"
     : > "$STATE/pki/historian.crt"
     rm "$STATE/pki/server.key"
+    # openssl rewrites this in place, so it can be cut off too.
+    : > "$STATE/pki/ca.srl"
     init SITE=plant-1 >/dev/null || fail "second run"
     [[ -z "$(find "$STATE" -type f -empty)" ]] || fail "left empty: $(find "$STATE" -type f -empty)"
     [[ -z "$(find "$STATE" -name '*.tmp')" ]] || fail "left temporary files"
@@ -99,6 +101,15 @@ acl_follows_site() {
     grep -qx 'user tester' "$STATE/broker/acl" || fail "EXTRA_ACL was not appended"
 }
 
+says_why_openssl_failed() {
+    init SITE=plant-1 >/dev/null || fail "first run"
+    echo rubbish > "$STATE/pki/ca.key"
+    rm "$STATE/pki/edge.crt"
+    local out
+    if out=$(init SITE=plant-1 2>&1); then fail "signed with a key that is not one"; fi
+    [[ "$out" == *"private key"* ]] || fail "no reason given: $out"
+}
+
 given_secrets_are_used() {
     init SITE=demo DB_PASSWORD=uns CONTROL_TOKEN=local CLIENTS="gw1 historian modelling control broker" >/dev/null || fail "init failed"
     [[ "$(cat "$STATE/historian/db-password")" == uns ]] || fail "database password"
@@ -117,7 +128,7 @@ ca_key_stays_private() {
 
 tests=(creates_every_file second_run_changes_nothing completes_a_half_finished_run
     a_new_ca_reissues_every_certificate refuses_a_bad_site acl_follows_site
-    given_secrets_are_used ca_key_stays_private)
+    says_why_openssl_failed given_secrets_are_used ca_key_stays_private)
 pids=()
 for t in "${tests[@]}"; do
     (export STATE="$work/$t"; mkdir -p "$STATE"; "$t" && echo "ok $t") &

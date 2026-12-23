@@ -1,8 +1,8 @@
 # Usernames come from the client certificate CN (use_identity_as_username).
 #
 # A template: @SITE@ is the first level of the UNS tree, and is filled in when
-# the broker's files are written (deploy/init/init.sh, or `make certs` for the
-# host-run tests). The test stack appends acl.test.
+# the broker's files are written, by deploy/init/init.sh. The test stack
+# appends acl.test.
 
 # One rule for every runtime. A runtime needs a certificate and nothing here:
 # %u is the CN of whoever is asking, so each writes its own raw namespace, its
@@ -45,12 +45,8 @@ topic read _meta/+/metrics
 topic write @SITE@/#
 topic write _meta/modelling/#
 
-# The read API. Read-only everywhere, and not even that widely: it needs the
-# retained gateway configuration and every service's health, and nothing else.
-# It is granted no write at all -- not even its own health -- because this
-# increment serves reads only, and a service with no write grant cannot
-# publish a configuration change even if it were asked to. The write grant
-# arrives with the control API (I6), together with the audit that justifies it.
+# The control API. It reads the retained gateway configuration and every
+# service's health, and writes only the two things marked below.
 user control
 topic read config/+/desired
 topic read config/+/reported

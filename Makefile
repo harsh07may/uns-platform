@@ -129,9 +129,10 @@ VERSION := $(shell git describe --always --dirty 2>/dev/null || echo dev)
 up:
 	UNS_VERSION=$(VERSION) $(PRODUCT) up -d --build --wait
 
-# Keeps the data. `$(PRODUCT) down -v` is what deletes it.
+# Keeps the data; with -v it would delete it. The profile is named so that
+# Grafana, if it was ever started, stops too.
 down:
-	$(PRODUCT) down
+	$(PRODUCT) --profile grafana down
 
 images:
 	UNS_VERSION=$(VERSION) $(PRODUCT) build

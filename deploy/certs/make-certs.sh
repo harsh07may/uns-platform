@@ -25,15 +25,23 @@ read -ra clients <<< "${CLIENTS:-gw1 gw_lab_1 historian modelling control broker
 
 have() { [[ -s "$out/$1.crt" && -s "$out/$1.key" ]]; }
 
+# openssl talks through every success, so it is heard only when it fails.
+quiet() {
+    local said
+    said=$("$@" 2>&1) || { echo "$said" >&2; return 1; }
+}
+
 # issue <name> <CN> <extensions>
 issue() {
     echo "issuing certificate $1"
-    rm -f "$out/$1.crt"
-    openssl req -newkey rsa:2048 -nodes -sha256 \
-        -keyout "$out/$1.key" -out "$out/$1.csr" -subj "/O=uns-local/CN=$2" 2>/dev/null
-    openssl x509 -req -in "$out/$1.csr" -sha256 -days "$days" \
+    # Without its serial file openssl picks a random serial. With one that an
+    # interrupted run left empty, it refuses to sign anything ever again.
+    rm -f "$out/$1.crt" "$out/ca.srl"
+    quiet openssl req -newkey rsa:2048 -nodes -sha256 \
+        -keyout "$out/$1.key" -out "$out/$1.csr" -subj "/O=uns-local/CN=$2"
+    quiet openssl x509 -req -in "$out/$1.csr" -sha256 -days "$days" \
         -CA "$out/ca.crt" -CAkey "$out/ca.key" -CAcreateserial \
-        -extfile <(printf '%b' "$3") -out "$out/$1.crt.tmp" 2>/dev/null
+        -extfile <(printf '%b' "$3") -out "$out/$1.crt.tmp"
     # The host-run tests read these as another user.
     chmod 0644 "$out/$1.crt.tmp"
     mv "$out/$1.crt.tmp" "$out/$1.crt"
@@ -46,9 +54,9 @@ mkdir -p "$out"
 if [[ "${FORCE:-0}" == "1" ]] || ! have ca; then
     rm -f "$out"/*.crt
     echo "issuing CA"
-    openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days "$days" \
+    quiet openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days "$days" \
         -keyout "$out/ca.key" -out "$out/ca.crt.tmp" \
-        -subj "/O=uns-local/CN=uns-local-ca" 2>/dev/null
+        -subj "/O=uns-local/CN=uns-local-ca"
     chmod 0600 "$out/ca.key"
     chmod 0644 "$out/ca.crt.tmp"
     mv "$out/ca.crt.tmp" "$out/ca.crt"

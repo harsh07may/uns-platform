@@ -33,16 +33,20 @@ reach the machine. The platform starts empty, and healthy.
 - **Collecting from a device.** An install comes with one gateway, called
   `edge`. Configure it under **Gateways** by that name; it is not listed until
   it has been given something to collect.
-- **A device without encryption** is refused, and many older PLCs and OPC UA
-  servers offer none. `ALLOW_UNENCRYPTED_DEVICES=1` in `deploy/.env` allows them.
+- **An OPC UA server or MQTT broker without encryption** is refused, and many
+  older ones offer none. `ALLOW_UNENCRYPTED_DEVICES=1` in `deploy/.env` allows
+  them. Modbus TCP has no encryption to ask for, so it is always accepted and
+  its readings always cross the network in the clear.
 - **Choices**: the site name, the port and a few more are in
-  `deploy/.env.example`. Copy it to `deploy/.env`. Choose `SITE` before drawing
+  `deploy/.env.example`. Copy it to `deploy/.env`. If a start then says that
+  `init` did not complete, `docker compose -f deploy/compose.yml logs init` says
+  which choice it refused. Choose `SITE` before drawing
   a model: it is the first level of the tree, and every model's root starts
   with it.
 - **Activating a model** takes effect when the engine next starts:
   `docker compose -f deploy/compose.yml restart modelling`.
-- **Charts over history**: add `--profile grafana` for Grafana on port 3000. The
-  password for `admin` is in its container:
+- **Charts over history**: put `COMPOSE_PROFILES=grafana` in `deploy/.env` and
+  run the start command again for Grafana on port 3000. The password for `admin` is in its container:
   `docker compose -f deploy/compose.yml exec grafana cat /secrets/admin-password`.
 - **Scripts** sign in with an API token from **Admin**. The install also has a
   bootstrap token with administrator rights, for when nobody can sign in:
@@ -54,10 +58,11 @@ with `uns-platform_timescale-data`: the database cannot be opened without it.
 
 | | |
 | --- | --- |
-| Stop, keeping everything | `docker compose -f deploy/compose.yml down` |
+| Stop, keeping everything | `docker compose -f deploy/compose.yml --profile grafana down` |
 | Upgrade | `git pull`, then `docker compose -f deploy/compose.yml up -d --build --wait` |
-| Delete it **and all its data** | `docker compose -f deploy/compose.yml down -v` |
+| Delete it **and all its data** | `docker compose -f deploy/compose.yml --profile grafana down -v` |
 
+`--profile grafana` is there so that Grafana, if you ever started it, goes too.
 `make up` and `make down` are the same commands, for a machine with `make`. The
 console is served over plain http: put it behind something that does HTTPS, and
 set `CONTROL_SECURE_COOKIES=true`, before people sign in across a network.
