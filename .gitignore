@@ -1,6 +1,7 @@
 .superpowers/
 /engine/target/
 /deploy/certs/out/
+/deploy/mosquitto/out/
 /gateway/build/
 /web/node_modules/
 /web/dist/

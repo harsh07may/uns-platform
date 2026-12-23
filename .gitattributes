@@ -7,7 +7,7 @@
 #   deploy/certs/make-certs.sh   `env: 'bash\r': No such file or directory`,
 #                                because the shebang names a program whose
 #                                name ends in a carriage return.
-#   deploy/mosquitto/acl         Every topic pattern gains a trailing \r, so
+#   deploy/mosquitto/acl.*       Every topic pattern gains a trailing \r, so
 #                                `topic write raw/#` never matches `raw/...`.
 #                                The broker starts, reports healthy, and
 #                                silently refuses every publish. This is the

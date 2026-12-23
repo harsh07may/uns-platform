@@ -9,7 +9,7 @@ services:
       - "8883:8883"
     volumes:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      - ./mosquitto/acl:/mosquitto/config/acl:ro
+      - ./mosquitto/out/acl:/mosquitto/config/acl:ro
       - ./certs/out:/mosquitto/certs:ro
       - mosquitto-data:/mosquitto/data
     healthcheck:

@@ -129,6 +129,8 @@ SKIP ?=
 
 certs:
 	deploy/certs/make-certs.sh
+	mkdir -p deploy/mosquitto/out
+	sed "s/@SITE@/demo/g" deploy/mosquitto/acl.template | cat - deploy/mosquitto/acl.test > deploy/mosquitto/out/acl
 
 # Both images package host-built binaries; see deploy/testserver.Dockerfile
 # for why they are not compiled in the container.

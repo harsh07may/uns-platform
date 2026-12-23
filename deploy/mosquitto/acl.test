@@ -1,0 +1,6 @@
+
+# Test and drill identity. Publishes desired configuration and reads anything.
+# Appended to the ACL of the test stack only; a product install has no such
+# identity and no certificate for it.
+user tester
+topic readwrite #
