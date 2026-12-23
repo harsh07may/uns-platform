@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Reading } from "../types/api";
-import { Lamp } from "./Lamp";
+import { qualityTone } from "../lib/tone";
+import { Pill } from "./Pill";
 
 function show(value: Reading["value"]): string {
   if (value === null) return "no value";
@@ -66,14 +67,14 @@ export function Schedule({
   if (readings.length === 0) {
     return (
       <p className="empty">
-        Nothing is published under this branch yet. Pick a branch with a lamp beside it, or check
+        Nothing is published under this branch yet. Pick another branch, or check
         that the gateway feeding it is collecting.
       </p>
     );
   }
 
   return (
-    <div className="schedule-wrap">
+    <div className="card card--table">
     <table className="schedule">
       <thead>
         <tr>
@@ -130,7 +131,7 @@ export function Schedule({
                 {seconds < 60 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds / 60)}m`}
               </td>
               <td className="cell-q">
-                <Lamp quality={r.quality} title={r.quality} /> {r.quality}
+                <Pill tone={qualityTone(r.quality)}>{r.quality}</Pill>
               </td>
               <td className="num cell-seq">{r.seq ?? ""}</td>
               <td className="cell-lineage col-lineage" title={r.source}>

@@ -25,8 +25,7 @@ export function ChangePassword({
 
   return (
     <form
-      className="door"
-      style={{ margin: "12px 20px", maxWidth: 360 }}
+      className="card door"
       onSubmit={async (e) => {
         e.preventDefault();
         if (!ready) return;

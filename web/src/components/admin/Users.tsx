@@ -15,12 +15,13 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
   const run = async (p: Promise<string | null>) => setMessage(await p);
 
   return (
-    <section className="admin">
-      <div className="head"><div className="head__path">People</div></div>
+    <section className="admin card">
+      <h2 className="card__title">People</h2>
       {error ? <p className="door__error">{error}</p> : null}
       {message ? <p className="door__error" role="alert">{message}</p> : null}
       {users ? (
-        <table className="lines__table">
+        <div className="card--table">
+        <table className="table">
           <thead>
             <tr><th>Name</th><th>Email</th><th>Role</th><th>Enabled</th><th>Last sign in</th><th /></tr>
           </thead>
@@ -69,6 +70,7 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
             ))}
           </tbody>
         </table>
+        </div>
       ) : error ? null : <p className="lines__empty">Reading…</p>}
 
       {own && me.id !== undefined ? (
@@ -77,7 +79,6 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
 
       <form
         className="door"
-        style={{ margin: "16px 20px", maxWidth: 420 }}
         onSubmit={async (e) => {
           e.preventDefault();
           const out = await add(form.email, form.name, form.role, form.password);

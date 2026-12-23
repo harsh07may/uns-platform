@@ -18,8 +18,8 @@ function since(iso: string | null): string {
 /** Where the data comes from: one block per gateway, its sources beneath. */
 export function Sources({ gateways }: { gateways: GatewaySummary[] }) {
   return (
-    <section className="sources">
-      <h2 className="section-title">Collecting from</h2>
+    <section className="card">
+      <h2 className="card__title">Collecting from</h2>
       {gateways.map((g) => (
         <div key={g.gateway_id}>
           {g.sources.map((s) => (

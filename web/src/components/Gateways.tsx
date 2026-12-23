@@ -3,7 +3,9 @@ import { lines as failureLines } from "../data/client";
 import type { Editor } from "../data/useConfigEditor";
 import type { Discovery } from "../data/useDiscovery";
 import { landed, type Row, type View } from "../lib/gateways";
+import { verdictTone } from "../lib/tone";
 import { GatewayForm } from "./GatewayForm";
+import { Pill } from "./Pill";
 
 const REPORTED: Record<string, string> = {
   applied: "applied",
@@ -14,7 +16,7 @@ const REPORTED: Record<string, string> = {
 function Verdict({ row }: { row: Row }) {
   return (
     <>
-      <span className={`verdict verdict--${row.verdict}`}>{row.verdict}</span>
+      <Pill tone={verdictTone(row.verdict)}>{row.verdict}</Pill>
       {row.reason.map((r, i) => (
         <div className="lines__detail" key={i}>
           {r}
@@ -112,21 +114,25 @@ export function Gateways({
     : null;
 
   return (
-    <section className="lines">
-      <div className="head">
-        <div className="head__path">Gateways</div>
-        <div className="head__facts">
+    <main className="page">
+      <div className="page__bar">
+        <div className="facts">
           {view ? (
             <>
-              <span className="head__fact">
+              <span className="fact">
                 <b>{rows.length}</b> gateways
               </span>
-              <span className={`head__fact${view.attention > 0 ? " head__fact--warn" : ""}`}>
+              <span className={`fact${view.attention > 0 ? " fact--warn" : ""}`}>
                 <b>{view.attention}</b> not as configured
               </span>
             </>
           ) : null}
         </div>
+        {canWrite && editor.draft === null && !editor.loading ? (
+          <button type="button" className="form__publish" onClick={editor.create}>
+            Configure a new gateway
+          </button>
+        ) : null}
       </div>
 
       {failure ? (
@@ -153,7 +159,8 @@ export function Gateways({
       ) : null}
 
       {rows.length > 0 ? (
-        <table className="lines__table">
+        <div className="card card--table">
+        <table className="table">
           <thead>
             <tr>
               <th>Gateway</th>
@@ -167,7 +174,7 @@ export function Gateways({
             {rows.map((row) => (
               <tr
                 key={row.gateway_id}
-                className={row.attention ? "lines__row lines__row--attention" : "lines__row"}
+                className={row.attention ? "table__row--attention" : undefined}
               >
                 <td className="lines__root">{row.gateway_id}</td>
                 <td className="lines__rev">{row.desired_revision ?? "—"}</td>
@@ -204,19 +211,15 @@ export function Gateways({
             ))}
           </tbody>
         </table>
+        </div>
       ) : null}
 
       {canWrite && editor.draft === null && !editor.loading ? (
-        <div className="gw__new">
-          <button type="button" className="form__publish" onClick={editor.create}>
-            Configure a new gateway
-          </button>
-          <span className="form__count">
-            A new install comes with one, called <code>edge</code>. Any other has to be running
-            with the same <code>GW_ID</code>; a configuration for an id nothing answers on is
-            retained and waits.
-          </span>
-        </div>
+        <p className="page__hint">
+          A new install comes with one, called <code>edge</code>. Any other has to be running with
+          the same <code>GW_ID</code>; a configuration for an id nothing answers on is retained and
+          waits.
+        </p>
       ) : null}
 
       {editor.loading ? <p className="lines__empty">Reading what is retained…</p> : null}
@@ -226,12 +229,10 @@ export function Gateways({
       ) : null}
 
       {canWrite && editor.draft !== null ? (
-        <div className="gw__form">
-          <div className="head">
-            <div className="head__path">
-              {editor.idLocked ? `Configure ${editor.draft.gateway_id}` : "Configure a new gateway"}
-            </div>
-          </div>
+        <section className="card">
+          <h2 className="card__title">
+            {editor.idLocked ? `Configure ${editor.draft.gateway_id}` : "Configure a new gateway"}
+          </h2>
           <GatewayForm
             draft={editor.draft}
             onChange={editor.change}
@@ -243,8 +244,8 @@ export function Gateways({
             warnings={editor.warnings}
             discovery={discovery}
           />
-        </div>
+        </section>
       ) : null}
-    </section>
+    </main>
   );
 }

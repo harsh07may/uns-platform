@@ -12,8 +12,10 @@ export function SignIn({
   const [busy, setBusy] = useState(false);
 
   return (
+    <main className="welcome">
+    <div className="welcome__mark">Namespace</div>
     <form
-      className="door"
+      className="card door"
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
@@ -37,5 +39,6 @@ export function SignIn({
         Sign in
       </button>
     </form>
+    </main>
   );
 }

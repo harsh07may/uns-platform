@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { qualityTone } from "../lib/tone";
+import { Pill } from "./Pill";
 import type { Point } from "../data/useHistory";
 import {
   BAND,
@@ -273,7 +275,7 @@ function PointTable({ points, unit }: { points: Point[]; unit: string | null }) 
               <td className="cell-tag">{new Date(p.ts).toLocaleString()}</td>
               <td className={`num${p.value === null ? " bad-value" : ""}`}>{label(p.value)}</td>
               <td className="cell-unit">{unit ?? ""}</td>
-              <td className="cell-q">{p.quality}</td>
+              <td className="cell-q"><Pill tone={qualityTone(p.quality)}>{p.quality}</Pill></td>
               <td className="num">{p.seq ?? ""}</td>
             </tr>
           ))}

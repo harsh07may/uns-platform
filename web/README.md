@@ -95,17 +95,20 @@ The rest take `Overview` and `Point[]` and do not care.
 ## Design grammar
 
 Status colour follows IEC 60073: green normal, amber warning, red fault — the
-convention the people who will use this already read on panel lamps. Nothing
-else on the page is saturated, so a lamp is the only thing competing for
-attention. Light and dark both ship; dark is `prefers-color-scheme` with a
-`data-theme` override.
+convention the people who will use this already read on panel lamps. A status
+is never colour alone: each tone has its own icon, and a word wherever there is
+room for one. `src/lib/tone.ts` decides which status gets which; draw it with
+`Pill`, or with `Lamp` where the word does not fit. Blue is for things you can
+do. Light and dark both ship and follow `prefers-color-scheme`.
+
+Fonts (Inter, Poppins for headings, JetBrains Mono for codes) are bundled from
+npm rather than fetched: a plant network often has no way out to a font server.
 
 **The state band does not reuse those three.** `filling` is not a status, it is
 an identity, and a fault red standing for "the fourth state this tag happens to
 have" tells a controls engineer something untrue at a glance. States get a
 separate five-slot categorical palette (`--slot-0`…`--slot-4`), validated in
-both themes against this console's own surfaces. In light mode it falls below
-3:1 against the page, which obligates visible labels: every segment wide enough
+both themes against this console's own surfaces. Every segment wide enough
 carries its state's name, the legend names every state, and *Show table* lists
 all of them. A segment too narrow for its whole name carries none — a clipped
 `fillin` is not a state.
