@@ -7,9 +7,7 @@ import { useLines } from "./data/useLines";
 import { useModelEditor } from "./data/useModelEditor";
 import { useOverview } from "./data/useOverview";
 import { can } from "./data/session";
-import { Users } from "./components/admin/Users";
-import { Tokens } from "./components/admin/Tokens";
-import { Audit } from "./components/admin/Audit";
+import { Admin } from "./components/admin/Admin";
 import { useSession, type Session } from "./data/useSession";
 import { branchToShow, buildTree, leavesUnder, nodeAt } from "./lib/tree";
 import { Gateways } from "./components/Gateways";
@@ -169,11 +167,7 @@ function Console({ session }: { session: Session }) {
       ) : null}
 
       {tab === "admin" && session.me && can(session.me, "user:admin") ? (
-        <main className="page">
-          <Users me={session.me} onUnauthorised={lost} />
-          {can(session.me, "token:admin") ? <Tokens onUnauthorised={lost} /> : null}
-          {can(session.me, "audit:read") ? <Audit onUnauthorised={lost} /> : null}
-        </main>
+        <Admin me={session.me} onUnauthorised={lost} />
       ) : null}
 
       {/* Rendered conditionally rather than hidden: `.shell` sets `display`,

@@ -176,9 +176,9 @@ export function Gateways({
                 key={row.gateway_id}
                 className={row.attention ? "table__row--attention" : undefined}
               >
-                <td className="lines__root">{row.gateway_id}</td>
-                <td className="lines__rev">{row.desired_revision ?? "—"}</td>
-                <td className="lines__rev">
+                <td data-label="Gateway" className="lines__root table__long">{row.gateway_id}</td>
+                <td data-label="Asked for" className="lines__rev">{row.desired_revision ?? "—"}</td>
+                <td data-label="Reported" className="lines__rev">
                   {/* Revision and status together: a rejected revision is
                       reported as that revision, so the number alone agrees
                       with what was asked for while nothing is collecting. */}
@@ -193,7 +193,7 @@ export function Gateways({
                     </>
                   )}
                 </td>
-                <td>
+                <td data-label="State" className="table__long">
                   <Verdict row={row} />
                 </td>
                 <td>

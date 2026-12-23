@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Role } from "../../data/session";
 import { useTokens } from "../../data/useAdmin";
+import { when } from "../../lib/when";
 
 const ROLES: Role[] = ["admin", "editor", "viewer"];
 
@@ -12,7 +13,6 @@ export function Tokens({ onUnauthorised }: { onUnauthorised: () => void }) {
 
   return (
     <section className="admin card">
-      <h2 className="card__title">API tokens</h2>
       {error ? <p className="door__error">{error}</p> : null}
       {message ? <p className="door__error" role="alert">{message}</p> : null}
 
@@ -43,11 +43,11 @@ export function Tokens({ onUnauthorised }: { onUnauthorised: () => void }) {
           <tbody>
             {tokens.map((t) => (
               <tr key={t.id}>
-                <td>{t.name}</td>
-                <td>{t.role}</td>
-                <td>{t.created_by}</td>
-                <td>{t.created_at}</td>
-                <td>{t.last_used ?? "never"}</td>
+                <td data-label="Name" className="table__long">{t.name}</td>
+                <td data-label="Role">{t.role}</td>
+                <td data-label="Created by" className="table__long">{t.created_by}</td>
+                <td data-label="Created" title={t.created_at}>{when(t.created_at)}</td>
+                <td data-label="Last used" title={t.last_used ?? undefined}>{when(t.last_used)}</td>
                 <td>
                   {t.revoked ? "revoked" : (
                     <button type="button" className="form__add"

@@ -129,9 +129,9 @@ export function Lines({
                 key={row.root}
                 className={row.attention ? "table__row--attention" : undefined}
               >
-                <td className="lines__root">{row.root}</td>
-                <td className="lines__rev">{row.active ?? "—"}</td>
-                <td className="lines__rev">
+                <td data-label="Line" className="lines__root table__long">{row.root}</td>
+                <td data-label="Configured" className="lines__rev table__long">{row.active ?? "—"}</td>
+                <td data-label="Running" className="lines__rev table__long">
                   {/* Null and empty are different answers and must not render
                       the same: one is "the engine has not said", the other is
                       "the engine is running nothing for this line". */}
@@ -143,7 +143,7 @@ export function Lines({
                     row.running.join(", ")
                   )}
                 </td>
-                <td>
+                <td data-label="State" className="table__long">
                   <Pill tone={verdictTone(row.verdict)}>{SHORT[row.verdict]}</Pill>
                   <div className="lines__detail">{row.detail}</div>
                 </td>

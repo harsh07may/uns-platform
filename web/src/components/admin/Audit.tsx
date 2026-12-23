@@ -1,10 +1,10 @@
 import { useAudit } from "../../data/useAdmin";
+import { when } from "../../lib/when";
 
 export function Audit({ onUnauthorised }: { onUnauthorised: () => void }) {
   const { entries, error, more, older } = useAudit(onUnauthorised);
   return (
     <section className="admin card">
-      <h2 className="card__title">Audit trail</h2>
       {error ? <p className="door__error">{error}</p> : null}
       {entries ? (
         <div className="card--table">
@@ -15,8 +15,12 @@ export function Audit({ onUnauthorised }: { onUnauthorised: () => void }) {
           <tbody>
             {entries.map((e) => (
               <tr key={e.id}>
-                <td>{e.at}</td><td>{e.actor}</td><td>{e.action}</td>
-                <td>{e.subject}</td><td>{e.outcome}</td><td>{e.detail}</td>
+                <td data-label="When" title={e.at}>{when(e.at)}</td>
+                <td data-label="Actor" className="table__long">{e.actor}</td>
+                <td data-label="Action">{e.action}</td>
+                <td data-label="Subject" className="table__long">{e.subject}</td>
+                <td data-label="Outcome">{e.outcome}</td>
+                <td data-label="Detail" className="table__long">{e.detail}</td>
               </tr>
             ))}
           </tbody>

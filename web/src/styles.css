@@ -346,6 +346,25 @@ button { color: inherit; }
 .lamp--bad { color: var(--bad); }
 .lamp--neutral { color: var(--neutral); }
 
+/* --- tabs within a page ------------------------------------------------- */
+
+.tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); }
+
+.tabs__tab {
+  padding: 8px 14px 9px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tabs__tab:hover { color: var(--fg); }
+.tabs__tab:focus-visible { outline-offset: -2px; }
+.tabs__tab[aria-current="page"] { border-bottom-color: var(--brand); color: var(--brand); font-weight: 600; }
+
 /* --- cards and tables --------------------------------------------------- */
 
 .card {
@@ -392,6 +411,9 @@ button { color: inherit; }
 
 .table__row--attention { background: color-mix(in srgb, var(--warn-bg) 45%, transparent); }
 
+/* A long path, revision or message wraps inside its column rather than pushing
+   the columns after it off the card. */
+.table__long { min-width: 14ch; overflow-wrap: anywhere; }
 .lines__root, .lines__rev { font-family: var(--mono); font-size: 13px; }
 .lines__unknown { color: var(--muted); font-style: italic; }
 .lines__detail { max-width: 68ch; margin-top: 5px; font-size: 13px; color: var(--muted); }
@@ -531,6 +553,9 @@ button { color: inherit; }
 
 .stale-age { color: var(--warn); }
 .bad-value { color: var(--bad); }
+
+/* Room for any number whole. A longer text wraps instead of widening the table. */
+.schedule td:nth-child(2) { max-width: 21.5ch; white-space: normal; overflow-wrap: break-word; }
 
 /* The one piece of motion: a value that changed is tinted for a moment, so a
    reading arriving is visible rather than inferred from a number you were not
@@ -996,7 +1021,7 @@ button { color: inherit; }
 /* Where a value came from and its publication counter are reference: shown
    while there is room for them, and the first is on the tag's own panel
    anyway. Dropping them beats scrolling sideways to reach the quality. */
-@container (max-width: 725px) {
+@container (max-width: 800px) {
   .cell-lineage, .col-lineage { display: none; }
 }
 
@@ -1028,4 +1053,24 @@ button { color: inherit; }
   .main { overflow: visible; }
 
   .source { grid-template-columns: 1fr; }
+}
+
+/* A row of a wide table becomes a block, each value beside its heading. */
+@media (max-width: 640px) {
+  .table, .table tbody { display: block; }
+  .table thead { display: none; }
+  .table tr { display: block; padding: 8px 16px 12px; border-bottom: 1px solid var(--border); }
+  .table tr:last-child { border-bottom: 0; }
+  .table td, .table td:first-child { display: block; min-width: 0; padding: 5px 0; border: 0; }
+  .table td[data-label] { padding-left: 104px; }
+  .table td[data-label]::before {
+    content: attr(data-label);
+    float: left;
+    width: 96px;
+    margin-left: -104px;
+    font-family: var(--font);
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .table td:has(> button) { width: auto; padding: 8px 0 0; text-align: left; }
 }

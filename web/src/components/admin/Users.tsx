@@ -3,6 +3,7 @@ import type { Me } from "../../data/session";
 import type { Role } from "../../data/session";
 import { ChangePassword } from "../ChangePassword";
 import { useUsers } from "../../data/useAdmin";
+import { when } from "../../lib/when";
 
 const ROLES: Role[] = ["admin", "editor", "viewer"];
 
@@ -16,7 +17,6 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
 
   return (
     <section className="admin card">
-      <h2 className="card__title">People</h2>
       {error ? <p className="door__error">{error}</p> : null}
       {message ? <p className="door__error" role="alert">{message}</p> : null}
       {users ? (
@@ -28,9 +28,9 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
           <tbody>
             {users.map((u) => (
               <tr key={u.id}>
-                <td>{u.name}{u.id === me.id ? " (you)" : ""}</td>
-                <td>{u.email}</td>
-                <td>
+                <td data-label="Name" className="table__long">{u.name}{u.id === me.id ? " (you)" : ""}</td>
+                <td data-label="Email" className="table__long">{u.email}</td>
+                <td data-label="Role">
                   <select
                     value={u.role}
                     aria-label={`role of ${u.name}`}
@@ -39,7 +39,7 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
                     {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
                   </select>
                 </td>
-                <td>
+                <td data-label="Enabled">
                   <input
                     type="checkbox"
                     checked={!u.disabled}
@@ -47,7 +47,7 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
                     onChange={(e) => void run(patch(u.id, { disabled: !e.target.checked }))}
                   />
                 </td>
-                <td>{u.last_sign_in ?? "never"}</td>
+                <td data-label="Last sign in" title={u.last_sign_in ?? undefined}>{when(u.last_sign_in)}</td>
                 <td>
                   {u.id === me.id ? (
                     <button type="button" className="form__add" onClick={() => setOwn((o) => !o)}>
