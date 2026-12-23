@@ -37,7 +37,7 @@ topic write _meta/historian/#
 #
 # mosquitto's ACL has grants and no denials, so the modelled tree cannot be
 # "everything but raw/". It is the site, and every model's `root` starts with
-# it. The control API refuses to activate one that does not.
+# it. The control API warns about one that does not: its publishes are refused.
 user modelling
 topic read raw/#
 topic read _meta/+/health

@@ -80,6 +80,15 @@ jobs:
       - name: Test
         run: npm test --prefix web
 
+  # What an install makes for itself on first start: certificates, passwords
+  # and the broker's access rules.
+  init:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: make test-init
+
   # The drills need the whole stack, which takes minutes to build and run, so
   # they are a job of their own rather than part of the unit suites.
   e2e:

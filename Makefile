@@ -21,7 +21,7 @@ RUST_CONTRACTS_DIR := engine/crates/contracts/src
 CARGO_TYPIFY_VERSION := 0.4.3
 
 .PHONY: tools gen gen-go gen-rust gen-ts gen-topic-vectors \
-	test test-go test-rust test-web fmt \
+	test test-go test-rust test-web test-init fmt \
 	certs testserver-image gateway-image historian-image modelling-image control-image web-image \
 	stack-up stack-down \
 	e2e e2e-stack e2e-modelling \
@@ -259,7 +259,13 @@ test-integration:
 	if [ $$status -ne 0 ]; then echo "test-integration: at least one suite failed"; fi; \
 	exit $$status
 
-test: test-go test-rust test-web
+test: test-go test-rust test-web test-init
+
+# What an install makes for itself on first start. Runs inside the image that
+# does it, so it needs Docker and nothing else.
+test-init:
+	docker build -q -f deploy/init/Dockerfile -t uns-init . >/dev/null
+	docker run --rm --entrypoint bash uns-init /init/test.sh
 
 test-go:
 	cd gateway && go vet ./... && go test ./...
