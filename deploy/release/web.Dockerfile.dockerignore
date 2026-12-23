@@ -1,0 +1,6 @@
+*
+!web
+!deploy/web/nginx.conf
+web/node_modules
+web/dist
+web/tsconfig.tsbuildinfo
