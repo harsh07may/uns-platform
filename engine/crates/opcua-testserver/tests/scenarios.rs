@@ -119,6 +119,11 @@ async fn at_ms(t0: Instant, ms: u64) {
 /// either side of that boundary must see the scripted value.
 #[tokio::test]
 async fn scripted_values_follow_schedule() {
+    // Building a client generates an RSA key when its PKI directory is empty,
+    // which takes seconds and blocks this thread -- the one the server's clock
+    // runs on. Left until after `serve`, that clock would start seconds after
+    // `t0` and both reads would land before the step. Generate the key first.
+    drop(client("schedule"));
     let server = serve("schedule", "basic.json", ServerOptions::default()).await;
     let t0 = Instant::now();
     let session = anonymous_session("schedule", server.port).await;
