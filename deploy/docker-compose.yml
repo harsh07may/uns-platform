@@ -298,9 +298,10 @@ services:
       timescale:
         condition: service_healthy
     healthcheck:
-      # /healthz, not the port: 503 until a model has loaded, while a
-      # checkpoint cannot be saved, and when the processing task has stopped
-      # beating. It answers 200 through a replay, which can outlast any
+      # /healthz, not the port: 503 until the stored models have been read,
+      # when every one of them was rejected, while a checkpoint cannot be
+      # saved, and when the processing task has stopped beating. An engine with
+      # no models at all is healthy: that is a new install. It answers 200 through a replay, which can outlast any
       # start_period, so a long one is not mistaken for a hang and restarted
       # into the same replay for good.
       test:

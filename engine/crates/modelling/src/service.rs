@@ -175,6 +175,7 @@ pub async fn boot(
     }
 
     router.set_publishing(true);
+    metrics.set_booted();
     Ok(router)
 }
 
