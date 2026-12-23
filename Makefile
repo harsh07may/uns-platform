@@ -173,8 +173,16 @@ web-image:
 	cd $(WEB_BUILD) && npm ci && npm run build
 	$(COMPOSE) build web
 
+# rig-config publishes one retained message and exits. `up --wait` calls any
+# exit a failure, status 0 included, so it is left out of the services waited
+# on for health and its exit status is checked by itself.
+ONE_SHOT := rig-config
+
 stack-up: certs testserver-image gateway-image historian-image modelling-image control-image web-image
-	$(COMPOSE) up -d --wait
+	$(COMPOSE) up -d
+	$(COMPOSE) up -d --wait $$($(COMPOSE) config --services | grep -vx '$(ONE_SHOT)')
+	@status=$$(docker wait $$($(COMPOSE) ps -aq $(ONE_SHOT))); \
+	if [ "$$status" != 0 ]; then echo "$(ONE_SHOT) exited $$status"; exit 1; fi
 
 stack-down:
 	$(COMPOSE) down -v
