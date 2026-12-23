@@ -24,6 +24,12 @@ import (
 //go:embed schemas/*.schema.json
 var schemaFS embed.FS
 
+// Schemas are registered under an absolute URL of their own. Given a bare file
+// name, the compiler resolves it against the working directory, and that path
+// then appears in every validation error: in what the gateway reports, and in
+// the committed test vectors, which differed on every machine.
+const schemaBase = "embedded:///"
+
 var (
 	compileOnce sync.Once
 	compiled    map[string]*jsonschema.Schema
@@ -58,7 +64,7 @@ func compileAll() (map[string]*jsonschema.Schema, error) {
 		if closeErr != nil {
 			return nil, fmt.Errorf("close embedded %s: %w", base, closeErr)
 		}
-		if err := c.AddResource(base, doc); err != nil {
+		if err := c.AddResource(schemaBase+base, doc); err != nil {
 			return nil, fmt.Errorf("add embedded %s: %w", base, err)
 		}
 		names = append(names, base)
@@ -66,7 +72,7 @@ func compileAll() (map[string]*jsonschema.Schema, error) {
 
 	out := make(map[string]*jsonschema.Schema, len(names))
 	for _, base := range names {
-		s, err := c.Compile(base)
+		s, err := c.Compile(schemaBase + base)
 		if err != nil {
 			return nil, fmt.Errorf("compile %s: %w", base, err)
 		}

@@ -517,3 +517,19 @@ func TestSchemaDefaultsAreApplied(t *testing.T) {
 		t.Errorf("sampling_interval_ms = %d, want the schema default 0", got)
 	}
 }
+
+// A validation error is reported over MQTT and committed in the test vectors,
+// so it must read the same whichever directory the process runs in.
+func TestValidationErrorsDoNotNameTheWorkingDirectory(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = ValidateBytes("gateway-config", []byte(`{"gateway_id":"gw1"}`))
+	if err == nil {
+		t.Fatal("a configuration with no revision or sources was accepted")
+	}
+	if msg := err.Error(); strings.Contains(msg, "file://") || strings.Contains(msg, wd) {
+		t.Errorf("the error names a path on this machine: %s", msg)
+	}
+}
