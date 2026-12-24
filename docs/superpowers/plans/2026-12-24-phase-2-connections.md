@@ -132,6 +132,12 @@
 ### Task C2: New connection
 
 - [ ] Catalogue of three protocols, then settings, Test, browse and pick signals, save and start. Connections list with status and the last error
+- [ ] Simple before complete. The first person to use the gateway form found it confusing (24 December 2026), so this one is judged by that:
+  - One step on the screen at a time: what kind of device, where it is, what to collect, a name.
+  - A step asks only for what has no sensible default. For OPC UA that is the address. Sampling, queues, timeouts and unit ids are under "Advanced", closed, with their defaults shown.
+  - Plain words: "Address" and "Encryption", not "Endpoint", "Security policy" and "Security mode". No revision, source id or environment variable anywhere.
+  - Signals are picked from a list, by name. Typing a node id is the way out, not the way in.
+  - A refusal appears beside the field it is about, and says what to do.
 
 ### Task C3: a connection's signals in the line editor
 
