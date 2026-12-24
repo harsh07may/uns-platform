@@ -7,32 +7,32 @@ import { useLines } from "./data/useLines";
 import { useModelEditor } from "./data/useModelEditor";
 import { useOverview } from "./data/useOverview";
 import { can } from "./data/session";
-import { Users } from "./components/admin/Users";
-import { Tokens } from "./components/admin/Tokens";
-import { Audit } from "./components/admin/Audit";
+import { Admin } from "./components/admin/Admin";
 import { useSession, type Session } from "./data/useSession";
 import { branchToShow, buildTree, leavesUnder, nodeAt } from "./lib/tree";
 import { Gateways } from "./components/Gateways";
+import { Header } from "./components/Header";
 import { Lines } from "./components/Lines";
 import { Namespace } from "./components/Namespace";
-import { PanelStrip } from "./components/PanelStrip";
 import { Schedule } from "./components/Schedule";
 import { Sources } from "./components/Sources";
 import { TagDetail } from "./components/TagDetail";
 import { ChangePassword } from "./components/ChangePassword";
+import { Sidebar, type Destination } from "./components/Sidebar";
 import { SignIn } from "./components/SignIn";
 import { Setup } from "./components/Setup";
 
-/** The three things the console shows. Gateways is the only one that writes. */
+/** The pages of the console. */
 type Tab = "tree" | "lines" | "gateways" | "admin";
 
-/** Labelled "Namespace tree" rather than "Namespace", which is the mark in
- *  the header strip: one word meaning two things on one screen. */
-const TABS: [Tab, string][] = [
-  ["tree", "Namespace tree"],
-  ["lines", "Lines"],
-  ["gateways", "Gateways"],
-];
+/** Labelled "Namespace tree" rather than "Namespace", which is the mark
+ *  above it in the sidebar: one word meaning two things on one screen. */
+const TITLES: Record<Tab, string> = {
+  tree: "Namespace tree",
+  lines: "Lines",
+  gateways: "Gateways",
+  admin: "Admin",
+};
 
 export default function App() {
   const session = useSession();
@@ -56,9 +56,19 @@ function Console({ session }: { session: Session }) {
   const discovery = useDiscovery(lost);
   const models = useModelEditor(lost);
   const gatewayConfigs = useGatewayConfigs(lost);
-  const tabs: [Tab, string][] = can(session.me, "user:admin")
-    ? [...TABS, ["admin", "Admin"]]
-    : TABS;
+  const pages: Tab[] = can(session.me, "user:admin")
+    ? ["tree", "lines", "gateways", "admin"]
+    : ["tree", "lines", "gateways"];
+  const attention: Partial<Record<Tab, number>> = {
+    lines: lines.view?.attention,
+    gateways: gateways.view?.attention,
+  };
+  const destinations: Destination<Tab>[] = pages.map((id) => ({
+    id,
+    label: TITLES[id],
+    icon: id,
+    attention: attention[id] ?? 0,
+  }));
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
   const [picked, setPicked] = useState<string | null>(null);
@@ -81,50 +91,24 @@ function Console({ session }: { session: Session }) {
   );
 
   return (
-    <>
-      <PanelStrip site={snapshot.site} gateways={snapshot.gateways} freshness={snapshot.freshness} />
+    <div className="app">
+      <Sidebar
+        site={snapshot.site}
+        destinations={destinations}
+        current={tab}
+        onGo={setTab}
+        me={session.me}
+        onChangePassword={() => setChanging((c) => !c)}
+        onSignOut={() => void session.signOut()}
+      />
 
-      <p className="gate gate--held">
-        <span className="gate__bar" aria-hidden="true" />
-        <span className="gate__text">
-          Signed in as <b>{session.me?.name}</b> ({session.me?.role})
-        </span>
-        {session.me?.id !== undefined ? (
-          <button className="gate__forget" type="button" onClick={() => setChanging((c) => !c)}>
-            Change password
-          </button>
-        ) : null}
-        <button className="gate__forget" type="button" onClick={() => void session.signOut()}>
-          Sign out
-        </button>
-      </p>
+      <div className="view">
+      <Header title={TITLES[tab]} gateways={snapshot.gateways} freshness={snapshot.freshness} />
 
+      <div className="notices">
       {changing && session.me?.id !== undefined ? (
         <ChangePassword userId={session.me.id} onUnauthorised={lost} onDone={() => setChanging(false)} />
       ) : null}
-
-      <nav className="tabs">
-        {tabs.map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className={tab === id ? "tabs__tab tabs__tab--on" : "tabs__tab"}
-            aria-current={tab === id}
-            onClick={() => setTab(id)}
-          >
-            {label}
-            {/* The count is on the tab because the reason to open it is that
-                something disagrees, and nobody opens a tab to find out that
-                nothing is wrong. */}
-            {id === "lines" && lines.view && lines.view.attention > 0 ? (
-              <span className="tabs__count">{lines.view.attention}</span>
-            ) : null}
-            {id === "gateways" && gateways.view && gateways.view.attention > 0 ? (
-              <span className="tabs__count">{gateways.view.attention}</span>
-            ) : null}
-          </button>
-        ))}
-      </nav>
 
       {snapshot.origin === "fixture" ? (
         <p className="notice">
@@ -158,6 +142,7 @@ function Console({ session }: { session: Session }) {
           </span>
         </p>
       ))}
+      </div>
 
       {tab === "lines" ? (
         <Lines
@@ -182,11 +167,7 @@ function Console({ session }: { session: Session }) {
       ) : null}
 
       {tab === "admin" && session.me && can(session.me, "user:admin") ? (
-        <>
-          <Users me={session.me} onUnauthorised={lost} />
-          {can(session.me, "token:admin") ? <Tokens onUnauthorised={lost} /> : null}
-          {can(session.me, "audit:read") ? <Audit onUnauthorised={lost} /> : null}
-        </>
+        <Admin me={session.me} onUnauthorised={lost} />
       ) : null}
 
       {/* Rendered conditionally rather than hidden: `.shell` sets `display`,
@@ -199,31 +180,31 @@ function Console({ session }: { session: Session }) {
 
           <main className="main">
             <div className="head">
-              <div className="head__path">{selected || "—"}</div>
-              <div className="head__facts">
-                <span className="head__fact">
+              <h2 className="head__path">{selected || "—"}</h2>
+              <div className="facts">
+                <span className="fact">
                   <b>{readings.length}</b> tags
                 </span>
-                <span className="head__fact">
+                <span className="fact">
                   <b>{counts.good}</b> good
                 </span>
                 {counts.stale > 0 ? (
-                  <span className="head__fact">
+                  <span className="fact">
                     <b>{counts.stale}</b> stale
                   </span>
                 ) : null}
                 {counts.bad > 0 ? (
-                  <span className="head__fact">
+                  <span className="fact">
                     <b>{counts.bad}</b> bad
                   </span>
                 ) : null}
                 {model ? (
-                  <span className="head__fact">
+                  <span className="fact">
                     model <b>{model.revision}</b>
                   </span>
                 ) : null}
                 {model ? (
-                  <span className="head__fact">
+                  <span className="fact">
                     <b>{model.rule_count}</b> rules producing {model.events.join(", ")}
                   </span>
                 ) : null}
@@ -245,6 +226,7 @@ function Console({ session }: { session: Session }) {
           </main>
         </div>
       ) : null}
-    </>
+      </div>
+    </div>
   );
 }

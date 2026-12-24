@@ -26,11 +26,11 @@ export const GLYPH = 7.9;
  * is an identity. Reusing a fault red for "the fourth state a tag happens to
  * have" would tell a controls engineer something untrue at a glance.
  *
- * Both modes validated against this console's own surfaces (#e8e6e1 and
- * #151a19) with the six checks: lightness band, chroma floor, CVD separation,
- * normal-vision floor, contrast. Light mode warns on contrast below 3:1, which
- * obligates visible labels -- every band segment wide enough carries its
- * state's name, the legend carries every state, and so does the table view.
+ * Both modes validated against this console's own surfaces (#ffffff and
+ * #070c2e) with the six checks: lightness band, chroma floor, CVD separation,
+ * normal-vision floor, contrast. Colour is still never the only cue: every band
+ * segment wide enough carries its state's name, the legend carries every state,
+ * and so does the table view.
  */
 export const STATE_SLOTS = 5;
 

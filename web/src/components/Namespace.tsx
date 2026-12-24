@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { TreeNode } from "../types/api";
+import { Icon } from "./Icon";
 import { Lamp } from "./Lamp";
 
 /**
@@ -52,7 +53,7 @@ export function Namespace({
           <button
             type="button"
             className="tree-row"
-            style={{ paddingLeft: 10 + depth * 13 }}
+            style={{ paddingLeft: 8 + depth * 12 }}
             aria-current={node.path === selected}
             aria-expanded={branch ? isOpen : undefined}
             onClick={() => {
@@ -60,9 +61,11 @@ export function Namespace({
               if (branch) toggle(node.path);
             }}
           >
-            <span className="tree-row__twist">{branch ? (isOpen ? "▾" : "▸") : ""}</span>
+            <span className={`tree-row__twist${isOpen ? " is-open" : ""}`}>
+              {branch ? <Icon name="chevron" size={14} /> : null}
+            </span>
             <Lamp quality={node.worst_quality} title={`worst quality here: ${node.worst_quality}`} />
-            <span className="tree-row__name">{node.name}</span>
+            <span className="tree-row__name" title={node.name}>{node.name}</span>
             <span className="tree-row__count">{node.leaf_count}</span>
           </button>
           {branch && isOpen ? render(node.children, depth + 1) : null}

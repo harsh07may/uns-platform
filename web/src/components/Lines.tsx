@@ -2,7 +2,9 @@ import type { Failure } from "../data/client";
 import { lines as failureLines } from "../data/client";
 import type { ModelEditor } from "../data/useModelEditor";
 import type { Row, View } from "../lib/lines";
+import { verdictTone } from "../lib/tone";
 import { ModelForm, type ModelFormProps } from "./ModelForm";
+import { Pill } from "./Pill";
 
 const SHORT: Record<Row["verdict"], string> = {
   running: "running",
@@ -42,24 +44,28 @@ export function Lines({
   canWrite: boolean;
 }) {
   return (
-    <section className="lines">
-      <div className="head">
-        <div className="head__path">Lines</div>
-        <div className="head__facts">
+    <main className="page">
+      <div className="page__bar">
+        <div className="facts">
           {view ? (
             <>
-              <span className="head__fact">
+              <span className="fact">
                 <b>{view.rows.length}</b> lines
               </span>
-              <span className={`head__fact${view.attention > 0 ? " head__fact--warn" : ""}`}>
+              <span className={`fact${view.attention > 0 ? " fact--warn" : ""}`}>
                 <b>{view.attention}</b> not as configured
               </span>
-              <span className="head__fact">
+              <span className="fact">
                 engine <b>{view.reporting ? "reporting" : "not reporting"}</b>
               </span>
             </>
           ) : null}
         </div>
+        {canWrite && editor.draft === null && !editor.loading ? (
+          <button type="button" className="form__publish" onClick={() => editor.create("")}>
+            Model a new line
+          </button>
+        ) : null}
       </div>
 
       {failure ? (
@@ -106,7 +112,8 @@ export function Lines({
       ) : null}
 
       {view && view.rows.length > 0 ? (
-        <table className="lines__table">
+        <div className="card card--table">
+        <table className="table">
           <thead>
             <tr>
               <th>Line</th>
@@ -120,11 +127,11 @@ export function Lines({
             {view.rows.map((row) => (
               <tr
                 key={row.root}
-                className={row.attention ? "lines__row lines__row--attention" : "lines__row"}
+                className={row.attention ? "table__row--attention" : undefined}
               >
-                <td className="lines__root">{row.root}</td>
-                <td className="lines__rev">{row.active ?? "—"}</td>
-                <td className="lines__rev">
+                <td data-label="Line" className="lines__root table__long">{row.root}</td>
+                <td data-label="Configured" className="lines__rev table__long">{row.active ?? "—"}</td>
+                <td data-label="Running" className="lines__rev table__long">
                   {/* Null and empty are different answers and must not render
                       the same: one is "the engine has not said", the other is
                       "the engine is running nothing for this line". */}
@@ -136,10 +143,8 @@ export function Lines({
                     row.running.join(", ")
                   )}
                 </td>
-                <td>
-                  <span className={`verdict verdict--${row.verdict.replace(" ", "-")}`}>
-                    {SHORT[row.verdict]}
-                  </span>
+                <td data-label="State" className="table__long">
+                  <Pill tone={verdictTone(row.verdict)}>{SHORT[row.verdict]}</Pill>
                   <div className="lines__detail">{row.detail}</div>
                 </td>
                 <td>
@@ -162,25 +167,16 @@ export function Lines({
             ))}
           </tbody>
         </table>
-      ) : null}
-
-      {canWrite && editor.draft === null && !editor.loading ? (
-        <div className="lines__new">
-          <button type="button" className="form__publish" onClick={() => editor.create("")}>
-            Model a new line
-          </button>
         </div>
       ) : null}
 
       {editor.loading ? <p className="lines__empty">Reading that revision…</p> : null}
 
       {canWrite && editor.draft !== null ? (
-        <section className="lines__editor">
-          <div className="head">
-            <div className="head__path">
-              {editor.base === null ? "A new model" : `From ${editor.base.revision}`}
-            </div>
-          </div>
+        <section className="card">
+          <h2 className="card__title">
+            {editor.base === null ? "A new model" : `From ${editor.base.revision}`}
+          </h2>
           <ModelForm
             editor={editor}
             configs={configs}
@@ -189,6 +185,6 @@ export function Lines({
           />
         </section>
       ) : null}
-    </section>
+    </main>
   );
 }

@@ -3,6 +3,7 @@ import type { Me } from "../../data/session";
 import type { Role } from "../../data/session";
 import { ChangePassword } from "../ChangePassword";
 import { useUsers } from "../../data/useAdmin";
+import { when } from "../../lib/when";
 
 const ROLES: Role[] = ["admin", "editor", "viewer"];
 
@@ -15,21 +16,21 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
   const run = async (p: Promise<string | null>) => setMessage(await p);
 
   return (
-    <section className="admin">
-      <div className="head"><div className="head__path">People</div></div>
+    <section className="admin card">
       {error ? <p className="door__error">{error}</p> : null}
       {message ? <p className="door__error" role="alert">{message}</p> : null}
       {users ? (
-        <table className="lines__table">
+        <div className="card--table">
+        <table className="table">
           <thead>
             <tr><th>Name</th><th>Email</th><th>Role</th><th>Enabled</th><th>Last sign in</th><th /></tr>
           </thead>
           <tbody>
             {users.map((u) => (
               <tr key={u.id}>
-                <td>{u.name}{u.id === me.id ? " (you)" : ""}</td>
-                <td>{u.email}</td>
-                <td>
+                <td data-label="Name" className="table__long">{u.name}{u.id === me.id ? " (you)" : ""}</td>
+                <td data-label="Email" className="table__long">{u.email}</td>
+                <td data-label="Role">
                   <select
                     value={u.role}
                     aria-label={`role of ${u.name}`}
@@ -38,7 +39,7 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
                     {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
                   </select>
                 </td>
-                <td>
+                <td data-label="Enabled">
                   <input
                     type="checkbox"
                     checked={!u.disabled}
@@ -46,7 +47,7 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
                     onChange={(e) => void run(patch(u.id, { disabled: !e.target.checked }))}
                   />
                 </td>
-                <td>{u.last_sign_in ?? "never"}</td>
+                <td data-label="Last sign in" title={u.last_sign_in ?? undefined}>{when(u.last_sign_in)}</td>
                 <td>
                   {u.id === me.id ? (
                     <button type="button" className="form__add" onClick={() => setOwn((o) => !o)}>
@@ -69,6 +70,7 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
             ))}
           </tbody>
         </table>
+        </div>
       ) : error ? null : <p className="lines__empty">Reading…</p>}
 
       {own && me.id !== undefined ? (
@@ -77,7 +79,6 @@ export function Users({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
 
       <form
         className="door"
-        style={{ margin: "16px 20px", maxWidth: 420 }}
         onSubmit={async (e) => {
           e.preventDefault();
           const out = await add(form.email, form.name, form.role, form.password);

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Role } from "../../data/session";
 import { useTokens } from "../../data/useAdmin";
+import { when } from "../../lib/when";
 
 const ROLES: Role[] = ["admin", "editor", "viewer"];
 
@@ -11,8 +12,7 @@ export function Tokens({ onUnauthorised }: { onUnauthorised: () => void }) {
   const [message, setMessage] = useState<string | null>(null);
 
   return (
-    <section className="admin">
-      <div className="head"><div className="head__path">API tokens</div></div>
+    <section className="admin card">
       {error ? <p className="door__error">{error}</p> : null}
       {message ? <p className="door__error" role="alert">{message}</p> : null}
 
@@ -22,7 +22,7 @@ export function Tokens({ onUnauthorised }: { onUnauthorised: () => void }) {
           <span>
             <b>Token {secret.name} created.</b> Copy it now; you will not see this again.
             <span className="notice__detail">
-              <input readOnly value={secret.secret} aria-label="new token secret" style={{ width: "100%", fontFamily: "var(--mono)" }}
+              <input readOnly value={secret.secret} aria-label="new token secret" className="admin__secret"
                 onFocus={(e) => e.currentTarget.select()} />
             </span>
             <span className="notice__detail">
@@ -35,18 +35,19 @@ export function Tokens({ onUnauthorised }: { onUnauthorised: () => void }) {
       ) : null}
 
       {tokens ? (
-        <table className="lines__table">
+        <div className="card--table">
+        <table className="table">
           <thead>
             <tr><th>Name</th><th>Role</th><th>Created by</th><th>Created</th><th>Last used</th><th /></tr>
           </thead>
           <tbody>
             {tokens.map((t) => (
               <tr key={t.id}>
-                <td>{t.name}</td>
-                <td>{t.role}</td>
-                <td>{t.created_by}</td>
-                <td>{t.created_at}</td>
-                <td>{t.last_used ?? "never"}</td>
+                <td data-label="Name" className="table__long">{t.name}</td>
+                <td data-label="Role">{t.role}</td>
+                <td data-label="Created by" className="table__long">{t.created_by}</td>
+                <td data-label="Created" title={t.created_at}>{when(t.created_at)}</td>
+                <td data-label="Last used" title={t.last_used ?? undefined}>{when(t.last_used)}</td>
                 <td>
                   {t.revoked ? "revoked" : (
                     <button type="button" className="form__add"
@@ -57,11 +58,11 @@ export function Tokens({ onUnauthorised }: { onUnauthorised: () => void }) {
             ))}
           </tbody>
         </table>
+        </div>
       ) : error ? null : <p className="lines__empty">Reading…</p>}
 
       <form
         className="door"
-        style={{ margin: "16px 20px", maxWidth: 420 }}
         onSubmit={async (e) => {
           e.preventDefault();
           const out = await create(name, role);

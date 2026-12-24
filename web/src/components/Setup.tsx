@@ -21,8 +21,10 @@ export function Setup({
   const ready = email !== "" && name !== "" && password.length >= MIN_PASSWORD && confirm === password;
 
   return (
+    <main className="welcome">
+    <div className="welcome__mark">Namespace</div>
     <form
-      className="door"
+      className="card door"
       onSubmit={async (e) => {
         e.preventDefault();
         if (!ready) return;
@@ -63,5 +65,6 @@ export function Setup({
         Create administrator
       </button>
     </form>
+    </main>
   );
 }

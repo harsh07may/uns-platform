@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useHistory, WINDOWS } from "../data/useHistory";
 import type { Reading } from "../types/api";
+import { Icon } from "./Icon";
 import { Lamp } from "./Lamp";
 import { Trend } from "./Trend";
 
@@ -28,7 +29,7 @@ export function TagDetail({
   const relative = reading.path.split("/").slice(-3).join("/");
 
   return (
-    <section className="detail" aria-label={`History for ${reading.path}`}>
+    <section className="card detail" aria-label={`History for ${reading.path}`}>
       <div className="detail__head">
         <div>
           <div className="detail__path" title={reading.path}>
@@ -63,7 +64,7 @@ export function TagDetail({
             ))}
           </div>
           <button type="button" className="detail__close" onClick={onClose} aria-label="Close">
-            ✕
+            <Icon name="close" />
           </button>
         </div>
       </div>
