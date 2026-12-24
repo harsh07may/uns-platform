@@ -11,7 +11,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::Utc;
-use modelling::schema::{self, Action, Outcome};
+use modelling::schema::{Action, Outcome};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -64,7 +64,7 @@ async fn views(
                 "id": c.id, "runtime": c.runtime, "key": c.key, "name": c.name,
                 "protocol": c.protocol, "enabled": c.enabled, "version": c.version,
                 "settings": c.settings, "signal_count": c.signals.len(),
-                "has_password": c.sealed_password.is_some(),
+                "has_password": c.has_password(),
                 "status": status(c, &runtime, said, Utc::now(), s.horizon),
                 "created_at": c.created_at.to_rfc3339(), "created_by": c.created_by,
                 "updated_at": c.updated_at.to_rfc3339(), "updated_by": c.updated_by,
@@ -120,7 +120,7 @@ fn document(c: &Connection) -> Value {
     json!({
         "runtime": c.runtime, "key": c.key, "name": c.name, "protocol": c.protocol,
         "enabled": c.enabled, "settings": settings, "signals": c.signals,
-        "has_password": c.sealed_password.is_some(),
+        "has_password": c.has_password(),
     })
 }
 
@@ -129,9 +129,15 @@ fn document(c: &Connection) -> Value {
 fn set_password(s: &AppState, c: &mut Connection, typed: Option<String>) -> Result<(), Response> {
     match typed {
         None => {}
-        Some(p) if p.is_empty() => c.sealed_password = None,
+        Some(p) if p.is_empty() => {
+            c.sealed_password = None;
+            c.forget_password_env();
+        }
         Some(p) => match &s.sealer {
-            Some(sealer) => c.sealed_password = Some(sealer.seal(&p)),
+            Some(sealer) => {
+                c.sealed_password = Some(sealer.seal(&p));
+                c.forget_password_env();
+            }
             None => {
                 return Err(error(
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -208,6 +214,18 @@ pub async fn create(State(s): State<Arc<AppState>>, headers: HeaderMap, bytes: B
     if !found.is_empty() {
         return refuse(&s, Action::ConnectionCreate, &c, p.actor(), found).await;
     }
+    // The first device makes a runtime's document one that is compiled, and
+    // that must not be the end of what it was reading before.
+    if try_or!(store::import_is_due(&s.db).await.map_err(unavailable)) {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "this has just started and is still finding out what is already being read; \
+             try again in a few seconds",
+        );
+    }
+    try_or!(super::publish::adopt(&s, &c.runtime)
+        .await
+        .map_err(unavailable));
     let c = try_or!(store::create(&s.db, &c, p.actor())
         .await
         .map_err(unavailable));
@@ -250,7 +268,7 @@ async fn loses(
     before: &Connection,
     after: Option<&Connection>,
 ) -> Result<Vec<Value>, Response> {
-    let active = schema::load_models(&s.db).await.map_err(unavailable)?;
+    let active = s.transactions.load_models().await.map_err(unavailable)?;
     let all = store::list(&s.db).await.map_err(unavailable)?;
     let changed: Vec<Connection> = all
         .iter()
@@ -316,7 +334,7 @@ pub async fn update(
 
     let mut found = Vec::new();
     if b.password.is_none()
-        && after.sealed_password.is_some()
+        && after.has_password()
         && password_goes_elsewhere(&before.settings, &after.settings)
     {
         found.push(TYPE_IT_AGAIN.to_string());
@@ -442,7 +460,7 @@ async fn ask(
     if let Some(stored) = stored {
         c.runtime = stored.runtime;
         c.sealed_password = stored.sealed_password;
-        if c.sealed_password.is_some()
+        if c.has_password()
             && b.password.is_none()
             && password_goes_elsewhere(&stored.settings, &c.settings)
         {

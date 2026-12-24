@@ -29,6 +29,7 @@ async fn rig_with(cache: Cache, publisher: Option<Arc<dyn Publisher>>) -> Rig {
     let sent = Recorder::shared();
     let state = Arc::new(AppState {
         db: Arc::clone(&t.db),
+        transactions: t.transactions(),
         cache: Arc::new(tokio::sync::RwLock::new(cache)),
         token: BOOTSTRAP.to_string(),
         site: "plant-1".to_string(),
@@ -51,7 +52,9 @@ async fn rig_with(cache: Cache, publisher: Option<Arc<dyn Publisher>>) -> Rig {
 }
 
 async fn rig() -> Rig {
-    rig_with(Cache::default(), None).await
+    let rig = rig_with(Cache::default(), None).await;
+    import(&rig.state).await.unwrap();
+    rig
 }
 
 fn json_of(r: &Reply) -> Value {
@@ -214,6 +217,7 @@ async fn a_change_the_broker_did_not_take_is_sent_later() {
         Some(Recorder::refusing("the broker is away")),
     )
     .await;
+    import(&rig.state).await.unwrap();
     rig.create("Press", speed()).await;
     let e = publish_waiting(&rig.state).await.unwrap_err();
     assert!(e.contains("away"), "{e}");
@@ -245,6 +249,7 @@ async fn the_revision_is_above_whatever_the_runtime_has() {
         .health
         .insert("edge".into(), json!({"config_revision": 41}));
     let rig = rig_with(cache, None).await;
+    import(&rig.state).await.unwrap();
     rig.create("Press", speed()).await;
     assert_eq!(rig.publish().await[0]["revision"], 42);
 
@@ -767,6 +772,9 @@ async fn what_an_install_already_reads_becomes_connections_once() {
     import(&rig.state).await.unwrap();
     let list = json_of(&rig.call("GET", "/v1/connections", None).await);
     assert_eq!(list["connections"], json!([]));
+    rig.create("Oven", speed()).await;
+    let list = json_of(&rig.call("GET", "/v1/connections", None).await);
+    assert_eq!(list["connections"].as_array().unwrap().len(), 1);
     rig.t.drop_schema().await;
 
     // An install with nothing to carry over has been looked at all the same.
@@ -780,5 +788,174 @@ async fn what_an_install_already_reads_becomes_connections_once() {
         .insert("edge".into(), doc);
     import(&rig.state).await.unwrap();
     assert!(store::list(&rig.t.db).await.unwrap().is_empty());
+    rig.t.drop_schema().await;
+}
+
+fn older(revision: i64) -> Value {
+    json!({"revision": revision, "gateway_id": "edge", "sources": [
+        {"source_id": "rig_plc", "protocol": "opcua", "opcua": {"endpoint": "opc.tcp://rig:4840",
+            "security_policy": "None", "security_mode": "None", "tags": ["ns=2;s=A"]}}]})
+}
+
+fn sources(doc: &Value) -> Vec<&str> {
+    let list = doc["sources"].as_array().unwrap();
+    list.iter()
+        .map(|s| s["source_id"].as_str().unwrap())
+        .collect()
+}
+
+/// The first device added must not take the place of what a runtime was
+/// already reading, whichever way that came to be there.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn the_first_device_does_not_replace_what_was_being_read() {
+    // Just after an upgrade: nothing has been heard from the broker yet.
+    let rig = rig_with(Cache::default(), None).await;
+    let r = rig
+        .call("POST", "/v1/connections", Some(press("Press", speed())))
+        .await;
+    assert_eq!(r.status, 503, "{}", r.body);
+    assert!(r.body.contains("try again"), "{}", r.body);
+    rig.state
+        .cache
+        .write()
+        .await
+        .desired
+        .insert("edge".into(), older(5));
+    import(&rig.state).await.unwrap();
+    rig.create("Press", speed()).await;
+    assert_eq!(sources(&rig.publish().await[0]), ["press", "rig_plc"]);
+    rig.t.drop_schema().await;
+
+    // A device that got in first is kept, and so is what is found after it.
+    let rig = rig_with(Cache::default(), None).await;
+    import(&rig.state).await.unwrap();
+    rig.create("Press", speed()).await;
+    let mut both = older(5);
+    let mut same_key = both["sources"][0].clone();
+    same_key["source_id"] = json!("press");
+    both["sources"].as_array_mut().unwrap().push(same_key);
+    rig.t
+        .db
+        .execute("DELETE FROM connections_import", &[])
+        .await
+        .unwrap();
+    rig.state
+        .cache
+        .write()
+        .await
+        .desired
+        .insert("edge".into(), both);
+    rig.publish().await;
+    import(&rig.state).await.unwrap();
+    assert_eq!(sources(&rig.publish().await[1]), ["press", "rig_plc"]);
+    rig.t.drop_schema().await;
+
+    // Written by a script since then, for a runtime that has no devices.
+    let rig = self::rig().await;
+    rig.state
+        .cache
+        .write()
+        .await
+        .desired
+        .insert("edge".into(), older(3));
+    rig.create("Press", speed()).await;
+    let sent = rig.publish().await;
+    assert_eq!(sources(&sent[0]), ["press", "rig_plc"]);
+    assert_eq!(sent[0]["revision"], 4);
+    rig.t.drop_schema().await;
+}
+
+/// One client is one conversation with the database: whatever another request
+/// sends between a BEGIN and a ROLLBACK is rolled back with it.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn a_refused_model_takes_nobody_elses_device_with_it() {
+    let rig = rig().await;
+    let model: Value = serde_json::from_str(include_str!(
+        "../../../../schemas/examples/valid/model/minimal.json"
+    ))
+    .unwrap();
+    let r = rig.call("POST", "/v1/models", Some(model.clone())).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    for i in 0..40 {
+        let name = format!("Press {i}");
+        let (again, c) = tokio::join!(
+            rig.call("POST", "/v1/models", Some(model.clone())),
+            rig.create(&name, speed()),
+        );
+        assert_eq!(again.status, 409, "{}", again.body);
+        let stored = store::get(&rig.t.db, c["id"].as_i64().unwrap()).await;
+        assert!(stored.unwrap().is_some(), "device {i} was lost");
+    }
+    rig.t.drop_schema().await;
+}
+
+/// A password that comes from the runtime's environment is a password too.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn a_password_from_the_environment_is_guarded_like_a_stored_one() {
+    let rig = rig().await;
+    let mut body = press("Press", speed());
+    body["settings"]["username"] = json!("reader");
+    body["settings"]["password_env"] = json!("PLC_PW");
+    let r = rig.call("POST", "/v1/connections", Some(body)).await;
+    let c = json_of(&r);
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert_eq!(c["has_password"], true);
+    let uri = format!("/v1/connections/{}", c["id"]);
+
+    let mut elsewhere = c["settings"].clone();
+    elsewhere["endpoint"] = json!("opc.tcp://mine:4840");
+    let r = rig
+        .call(
+            "PUT",
+            &uri,
+            Some(json!({"version": 1, "settings": elsewhere})),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert!(r.body.contains("type the password again"), "{}", r.body);
+    let r = rig
+        .call(
+            "POST",
+            "/v1/connections:test",
+            Some(json!({"id": c["id"], "protocol": "opcua", "settings": elsewhere})),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+
+    let mut another = c["settings"].clone();
+    another["password_env"] = json!("OTHER_PW");
+    let r = rig
+        .call(
+            "PUT",
+            &uri,
+            Some(json!({"version": 1, "settings": another})),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+
+    // Typed, it takes the place of the other; taken away, both are gone.
+    let r = rig
+        .call(
+            "PUT",
+            &uri,
+            Some(json!({"version": 1, "settings": elsewhere, "password": "new"})),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(json_of(&r)["settings"].get("password_env"), None);
+    let mut open = c["settings"].clone();
+    open.as_object_mut().unwrap().remove("username");
+    let r = rig
+        .call(
+            "PUT",
+            &uri,
+            Some(json!({"version": 2, "settings": open, "password": ""})),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(json_of(&r)["has_password"], false);
     rig.t.drop_schema().await;
 }

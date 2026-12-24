@@ -213,7 +213,9 @@ func (d Driver) browseClientID(req contracts.DiscoveryRequest) string {
 	if prefix == "" {
 		prefix = "uns-gw"
 	}
-	return prefix + "-browse-" + req.SourceId
+	// Of the question, not only the source: every device that is not saved yet
+	// is asked about under one name.
+	return prefix + "-browse-" + req.CorrelationId
 }
 
 // observed accumulates what arrived during the window.

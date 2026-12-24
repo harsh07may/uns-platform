@@ -136,7 +136,7 @@ function Console({ session }: { session: Session }) {
           failure={lines.failure}
           editor={models}
           devices={devices}
-          onRead={connections.get}
+          onRead={(id) => connections.get(id).then((r) => (r.ok ? r.data : null))}
           site={snapshot.site}
           onTree={() => go({ page: "tree" })}
           canWrite={can(session.me, "model:write")}

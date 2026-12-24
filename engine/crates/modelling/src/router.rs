@@ -1048,8 +1048,8 @@ impl Router {
             }
             let changed = stale::on_health(&mut m.stale, &gw, &health);
 
-            // A source the gateway says is gone, or every source of a gateway
-            // that is, cannot be waited for.
+            // A source the gateway says is gone or no longer speaks of, or every
+            // source of a gateway that is gone, cannot be waited for.
             let offline = health.status == HealthStatus::Offline;
             let sources: HashSet<SourceId> = m
                 .model
@@ -1059,7 +1059,7 @@ impl Router {
                 .map(|a| a.source_id())
                 .collect();
             for src in sources {
-                let connected = !offline && health.sources.get(&src.0).is_none_or(|s| s.connected);
+                let connected = !offline && health.sources.get(&src.0).is_some_and(|s| s.connected);
                 note_source_state(&mut m.watermark, &src, connected);
             }
 

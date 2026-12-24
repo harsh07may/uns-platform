@@ -64,6 +64,17 @@ pub async fn import(s: &AppState) -> Result<(), String> {
     Ok(())
 }
 
+/// Makes connections of what `runtime` was told to read by hand, if it has none
+/// yet. The next document it is sent is made from its connections alone.
+pub async fn adopt(s: &AppState, runtime: &str) -> Result<(), tokio_postgres::Error> {
+    let written = s.cache.read().await.desired.get(runtime).cloned();
+    let found = written.as_ref().map(from_configuration).unwrap_or_default();
+    if found.is_empty() {
+        return Ok(());
+    }
+    store::adopt(&s.db, runtime, &found).await
+}
+
 /// Publishes for every runtime that is waiting, and says how many it did.
 pub async fn publish_waiting(s: &AppState) -> Result<usize, String> {
     let waiting = store::unpublished(&s.db).await.map_err(|e| e.to_string())?;

@@ -216,12 +216,20 @@ func session(
 	// notification can name the tag it belongs to.
 	nodeOf := make(map[uint32]string, len(cfg.Opcua.Tags))
 	requests := make([]*ua.MonitoredItemCreateRequest, 0, len(cfg.Opcua.Tags))
-	for i, tag := range cfg.Opcua.Tags {
+	// A tag that cannot be had costs that tag, not the source. Failing the
+	// whole session meant one mistyped or renamed node id stopped all the
+	// others: the gateway retried forever, collected nothing from the other
+	// 999 tags, and logged "StatusBadNodeIDUnknown" every thirty seconds. A
+	// PLC program can be changed under a validated configuration at any time,
+	// so this is not only an operator typo.
+	rejected := make([]string, 0, len(cfg.Opcua.Tags))
+	for _, tag := range cfg.Opcua.Tags {
 		id, err := ua.ParseNodeID(tag)
 		if err != nil {
-			return false, fmt.Errorf("source %s: tag %q: %w", sourceID, tag, err)
+			rejected = append(rejected, fmt.Sprintf("%s (%s)", tag, err))
+			continue
 		}
-		handle := uint32(i + 1)
+		handle := uint32(len(requests) + 1)
 		nodeOf[handle] = tag
 
 		req := opcua.NewMonitoredItemCreateRequestWithDefaults(id, ua.AttributeIDValue, handle)
@@ -233,26 +241,21 @@ func session(
 		requests = append(requests, req)
 	}
 
-	res, err := sub.Monitor(ctx, ua.TimestampsToReturnBoth, requests...)
-	if err != nil {
-		return false, fmt.Errorf("source %s: monitor: %w", sourceID, err)
-	}
-
-	// A tag the server rejects costs that tag, not the source. Failing the
-	// whole session meant one mistyped or renamed node id stopped all the
-	// others: the gateway retried forever, collected nothing from the other
-	// 999 tags, and logged "StatusBadNodeIDUnknown" every thirty seconds. A
-	// PLC program can be changed under a validated configuration at any time,
-	// so this is not only an operator typo.
-	rejected := make([]string, 0, len(res.Results))
-	for i, r := range res.Results {
-		if r.StatusCode != ua.StatusOK {
-			rejected = append(rejected, fmt.Sprintf("%s (%s)", cfg.Opcua.Tags[i], r.StatusCode))
-			delete(nodeOf, uint32(i+1))
+	if len(requests) > 0 {
+		res, err := sub.Monitor(ctx, ua.TimestampsToReturnBoth, requests...)
+		if err != nil {
+			return false, fmt.Errorf("source %s: monitor: %w", sourceID, err)
+		}
+		for i, r := range res.Results {
+			if r.StatusCode != ua.StatusOK {
+				handle := uint32(i + 1)
+				rejected = append(rejected, fmt.Sprintf("%s (%s)", nodeOf[handle], r.StatusCode))
+				delete(nodeOf, handle)
+			}
 		}
 	}
 	if len(rejected) > 0 {
-		slog.Warn("some tags were rejected by the server and are not being collected; "+
+		slog.Warn("some tags were rejected and are not being collected; "+
 			"they are retried on the next reconnect",
 			"source", sourceID, "rejected", len(rejected),
 			"of", len(cfg.Opcua.Tags), "tags", strings.Join(rejected, ", "))

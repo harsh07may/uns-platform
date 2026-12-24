@@ -29,7 +29,9 @@ use crate::store;
 use crate::write;
 
 pub struct AppState {
+    /// For single statements only; see `transactions`.
     pub db: Arc<Client>,
+    pub transactions: crate::transactions::Transactions,
     pub cache: Arc<RwLock<Cache>>,
     pub token: String,
     pub site: String,

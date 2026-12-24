@@ -435,6 +435,7 @@ func TestOneRejectedTagDoesNotStopTheOthers(t *testing.T) {
 	c := run(t, insecureConfig(server, []string{
 		"ns=2;s=Machine.Running",
 		"ns=9;s=Does.Not.Exist",
+		"ns=two;s=Not.A.Node.Id",
 		"ns=2;s=Machine.Temperature",
 	}, 0, 100), true)
 
@@ -457,7 +458,7 @@ func TestOneRejectedTagDoesNotStopTheOthers(t *testing.T) {
 // A source where nothing can be collected is a failure, not a quiet success.
 func TestEveryTagRejectedFailsTheSource(t *testing.T) {
 	server := startServer(t, "basic.json")
-	cfg := insecureConfig(server, []string{"ns=9;s=Nope.One", "ns=9;s=Nope.Two"}, 0, 100)
+	cfg := insecureConfig(server, []string{"ns=9;s=Nope.One", "ns=two;s=Nope.Two"}, 0, 100)
 	c := run(t, cfg, true)
 
 	// It must not report itself connected: there is nothing to collect, and an

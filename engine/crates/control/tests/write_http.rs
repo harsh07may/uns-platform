@@ -239,6 +239,7 @@ async fn rig(scope: &str, writable: &[&str], configs: &[(&str, Value)]) -> Rig {
     let figures = Arc::new(Figures::new());
     let state = Arc::new(AppState {
         db: Arc::clone(&db),
+        transactions: control::transactions::Transactions::on(connect().await),
         cache: Arc::clone(&cache),
         token: TOKEN.to_string(),
         site: "plant-1".to_string(),

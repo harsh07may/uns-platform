@@ -16,7 +16,6 @@ import (
 
 	"uns/gateway/internal/bootstrap"
 	"uns/gateway/internal/contracts"
-	"uns/gateway/internal/seal"
 )
 
 // lastGoodName is the cache file. The temp file written during a save is this
@@ -94,7 +93,7 @@ func validateSource(src *contracts.Source, s bootstrap.Settings) error {
 					"nobody has accepted that for this device",
 				o.SecurityPolicy, o.SecurityMode)
 		}
-		return credentials(s.PasswordKey, o.Username, o.PasswordSealed, o.PasswordEnv)
+		return credentials(o.Username, o.PasswordSealed, o.PasswordEnv)
 
 	case contracts.SourceProtocolMqtt:
 		if src.Mqtt == nil {
@@ -107,7 +106,7 @@ func validateSource(src *contracts.Source, s bootstrap.Settings) error {
 			return fmt.Errorf(
 				"broker %q is unencrypted, and nobody has accepted that for it", m.Broker)
 		}
-		return credentials(s.PasswordKey, m.Username, m.PasswordSealed, m.PasswordEnv)
+		return credentials(m.Username, m.PasswordSealed, m.PasswordEnv)
 
 	case contracts.SourceProtocolModbusTcp:
 		if src.ModbusTcp == nil {
@@ -123,15 +122,11 @@ func validateSource(src *contracts.Source, s bootstrap.Settings) error {
 }
 
 // credentials checks the username/password pair the two authenticating
-// protocols share. The password itself is never in configuration. Checking it
-// here means a bad revision is reported rejected once, instead of the source
-// failing to connect over and over.
-func credentials(key seal.Key, username, sealed, passwordEnv *string) error {
-	password, err := key.Password(sealed, passwordEnv)
-	if err != nil {
-		return err
-	}
-	if password != "" && (username == nil || strings.TrimSpace(*username) == "") {
+// protocols share. Whether the password can be had is not asked here: the
+// driver finds out when it connects, and then only that device is down. A
+// configuration is refused whole.
+func credentials(username, sealed, passwordEnv *string) error {
+	if (sealed != nil || passwordEnv != nil) && (username == nil || strings.TrimSpace(*username) == "") {
 		return errors.New("there is a password but no username")
 	}
 	return nil

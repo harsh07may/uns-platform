@@ -1415,28 +1415,31 @@ fn a_disconnected_source_stops_holding_its_window_open() {
     // is gone cannot be waited for. Every other way a source can stop holding
     // a window is kept out of this test, so only the flag can explain the
     // change: src2 is recent, so the idle timeout has not fired, and src1 has
-    // gone past the end, so the window is waiting on src2 alone.
-    let mut r = live(vec![model()]);
-    running(&mut r, true, at(11, 0, 0), at(11, 0, 1));
-    r.on_raw(
-        "raw/gw2/src2/ns=2;s=Level",
-        &raw(serde_json::json!(1.5), "Double", at(11, 58, 0), 1),
-        at(11, 58, 1),
-    );
-    running(&mut r, false, at(12, 0, 30), at(12, 0, 31));
+    // gone past the end, so the window is waiting on src2 alone. One the
+    // gateway no longer speaks of was turned off, and is as gone.
+    for gone in [&[("src2", false)][..], &[]] {
+        let mut r = live(vec![model()]);
+        running(&mut r, true, at(11, 0, 0), at(11, 0, 1));
+        r.on_raw(
+            "raw/gw2/src2/ns=2;s=Level",
+            &raw(serde_json::json!(1.5), "Double", at(11, 58, 0), 1),
+            at(11, 58, 1),
+        );
+        running(&mut r, false, at(12, 0, 30), at(12, 0, 31));
 
-    let now = at(12, 0, 35);
-    assert!(
-        now - at(11, 58, 0) < Config::default().idle_after,
-        "the premise: src2 has not idled out"
-    );
-    assert!(
-        r.tick(now).is_empty(),
-        "src2 is connected and recent, so it still holds the window"
-    );
+        let now = at(12, 0, 35);
+        assert!(
+            now - at(11, 58, 0) < Config::default().idle_after,
+            "the premise: src2 has not idled out"
+        );
+        assert!(
+            r.tick(now).is_empty(),
+            "src2 is connected and recent, so it still holds the window"
+        );
 
-    r.on_health("gw2", &health("online", &[("src2", false)]), at(12, 0, 36));
-    assert!(!r.tick(at(12, 0, 37)).is_empty());
+        r.on_health("gw2", &health("online", gone), at(12, 0, 36));
+        assert!(!r.tick(at(12, 0, 37)).is_empty());
+    }
 }
 
 #[test]

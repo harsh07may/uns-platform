@@ -92,13 +92,18 @@ async fn rig() -> Rig {
     rig_with(Recorder::shared()).await
 }
 
-async fn rig_with(recorder: Arc<Recorder>) -> Rig {
+async fn connect() -> tokio_postgres::Client {
     let (db, connection) = tokio_postgres::connect(DATABASE_URL, NoTls)
         .await
         .unwrap_or_else(|e| panic!("connect to {DATABASE_URL} (run `make stack-up`): {e}"));
     tokio::spawn(async move {
         let _ = connection.await;
     });
+    db
+}
+
+async fn rig_with(recorder: Arc<Recorder>) -> Rig {
+    let db = connect().await;
     schema::ensure_schema(&db).await.expect("model schema");
     control::identity::store::ensure_schema(&db)
         .await
@@ -114,6 +119,7 @@ async fn rig_with(recorder: Arc<Recorder>) -> Rig {
     let pending: Arc<Pending> = Default::default();
     let state = Arc::new(AppState {
         db: Arc::clone(&db),
+        transactions: control::transactions::Transactions::on(connect().await),
         cache: Arc::new(RwLock::new(Cache::default())),
         token: TOKEN.to_string(),
         site: "plant-1".to_string(),

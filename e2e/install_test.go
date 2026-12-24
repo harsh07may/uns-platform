@@ -193,4 +193,20 @@ func TestCleanInstall(t *testing.T) {
 			t.Fatal("the runtime lost its device across a restart")
 		}
 	}
+
+	// A database that restarts takes everybody's connection with it. The
+	// console has to come back without anybody restarting anything else.
+	install(t, "restart", "timescale")
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
+		resp, err := person.Get(installURL + "/v1/lines")
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the console never came back after the database did: %v %v", resp, err)
+		}
+	}
 }

@@ -362,7 +362,7 @@ the shipped fixtures does.
 | Topic | Who writes it | What |
 | --- | --- | --- |
 | `raw/<gw>/<source>/<node-id>` | gateway | One value change. Retained, QoS 1. |
-| `config/<gw>/desired` | operator | The configuration to run. Retained. |
+| `config/<gw>/desired` | control | The configuration to run, made from the devices in the database. Retained. |
 | `config/<gw>/reported` | gateway | What it did with it. Retained. |
 | `_meta/<gw>/health` | both | `online` or `offline`, plus a per-source `connected` map. Retained; also the last will. |
 | `_meta/<gw>/metrics` | both | Counters and the p95. |

@@ -2,8 +2,8 @@
 //!
 //! Three questions, and nothing else: what the models define, what the newest
 //! stored value is for each of their paths, and how far behind the historian
-//! is. Gateway configuration is deliberately not among them -- it is not in
-//! Postgres at all, and `cache` says why.
+//! is. Gateway configuration is not among them: `connections` holds what it is
+//! made from, and `cache` what each gateway was last sent.
 //!
 //! **The overview is about what is running**, so both model queries here are
 //! restricted to active revisions. A draft is stored in the same tables, and

@@ -31,6 +31,7 @@ pub mod overview;
 pub mod publish;
 pub mod seal;
 pub mod store;
+pub mod transactions;
 pub mod write;
 
 /// The service name, used as the MQTT client id and in its meta topics.

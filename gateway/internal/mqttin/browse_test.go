@@ -106,6 +106,13 @@ func TestABrowseUsesAClientIDOfItsOwn(t *testing.T) {
 	if collecting == browsing {
 		t.Fatalf("both are %q; a browse would close the collecting session", collecting)
 	}
+
+	// Nor may two people trying one broker close each other's.
+	other := browseRequest("site-b/#")
+	other.CorrelationId = "another-question"
+	if d.browseClientID(other) == browsing {
+		t.Fatalf("two browses are both %q", browsing)
+	}
 }
 
 func TestObservedCountsAndKeepsTheFirstPayload(t *testing.T) {

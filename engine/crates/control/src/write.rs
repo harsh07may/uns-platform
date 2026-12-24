@@ -334,7 +334,7 @@ pub fn subject_of(document: Option<&Value>) -> String {
 
 /// The reachability findings for one model, against the stack as it stands.
 async fn findings(state: &AppState, model: &Model) -> Result<Vec<Finding>, ModelError> {
-    let active = schema::load_models(&state.db).await?;
+    let active = state.transactions.load_models().await?;
     let configs = state.cache.read().await.desired.clone();
     Ok(reach::check(
         model,
@@ -442,7 +442,7 @@ pub async fn get_model(
             Ok(p) => p,
             Err(r) => return r,
         };
-    match schema::load_model(&s.db, &revision).await {
+    match s.transactions.load_model(&revision).await {
         Ok(Some(model)) => (
             [(header::CACHE_CONTROL, "no-store")],
             axum::Json(serde_json::to_value(&model).unwrap_or(Value::Null)),
@@ -551,7 +551,7 @@ pub async fn post_model(
         }
     };
 
-    if let Err(e) = schema::store_draft(&s.db, &model, Some(&audit)).await {
+    if let Err(e) = s.transactions.store_draft(&model, Some(&audit)).await {
         return refused_recording(&s, Action::CreateDraft, &model.revision, Some(&audit), &e).await;
     }
     let found = match findings(&s, &model).await {
@@ -591,7 +591,7 @@ pub async fn activate_model(
             Err(r) => return r,
         };
     let audit = actor(&principal, None);
-    let model = match schema::load_model(&s.db, &revision).await {
+    let model = match s.transactions.load_model(&revision).await {
         Ok(Some(m)) => m,
         Ok(None) => {
             let e = ModelError::NoSuchRevision {
@@ -634,7 +634,7 @@ pub async fn activate_model(
             .into_response();
     }
 
-    let done = match schema::activate(&s.db, &revision, Some(&audit)).await {
+    let done = match s.transactions.activate(&revision, Some(&audit)).await {
         Ok(d) => d,
         Err(e) => {
             return refused_recording(&s, Action::Activate, &revision, Some(&audit), &e).await
@@ -667,7 +667,7 @@ pub async fn delete_model(
             Err(r) => return r,
         };
     let audit = actor(&principal, None);
-    match schema::delete_draft(&s.db, &revision, Some(&audit)).await {
+    match s.transactions.delete_draft(&revision, Some(&audit)).await {
         Ok(()) => {
             metrics::inc(&s.figures, Id::WritesAccepted);
             StatusCode::NO_CONTENT.into_response()

@@ -23,6 +23,7 @@ pub async fn connect() -> Client {
 
 pub struct Isolated {
     pub db: Arc<Client>,
+    second: std::sync::Mutex<Option<Client>>,
     pub schema: String,
 }
 
@@ -53,13 +54,25 @@ pub async fn isolated() -> Isolated {
     control::connections::store::ensure_schema(&db)
         .await
         .expect("connections schema");
+    let second = connect().await;
+    second
+        .batch_execute(&format!("SET search_path TO {schema}, public;"))
+        .await
+        .expect("use the test schema");
     Isolated {
         db: Arc::new(db),
+        second: std::sync::Mutex::new(Some(second)),
         schema,
     }
 }
 
 impl Isolated {
+    /// The other connection a router needs. There is one, for one router.
+    pub fn transactions(&self) -> control::transactions::Transactions {
+        let client = self.second.lock().unwrap().take();
+        control::transactions::Transactions::on(client.expect("one router for each schema"))
+    }
+
     pub async fn drop_schema(self) {
         let admin = connect().await;
         admin
@@ -84,6 +97,7 @@ pub fn app(t: &Isolated) -> axum::Router {
     link.connected();
     router(Arc::new(AppState {
         db: Arc::clone(&t.db),
+        transactions: t.transactions(),
         cache: Arc::new(tokio::sync::RwLock::new(Cache::default())),
         token: BOOTSTRAP.to_string(),
         site: "plant-1".to_string(),

@@ -134,7 +134,7 @@ B and C ship together. After B alone there is no way in the console to accept an
 
 ### Task C2: New connection
 
-- [x] Catalogue of three protocols, then settings, Test, browse and pick signals, save and start. Connections list with status and the last error
+- [x] Catalogue of three protocols, then settings, Test, browse and pick signals, save and start. Connections list with status. (Why a device is not connected is said by Test connection; health does not carry the reason yet.)
 - [x] Simple before complete. The first person to use the gateway form found it confusing (24 December 2026), so this one is judged by that:
   - One step on the screen at a time: what kind of device, where it is, what to collect, a name.
   - A step asks only for what has no sensible default. For OPC UA that is the address. Sampling, queues, timeouts and unit ids are under "Advanced", closed, with their defaults shown.

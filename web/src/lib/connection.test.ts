@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   ADVANCED, KINDS, addressOf, blank, draftOf, guessPayload, losses, passwordOf, plainly, pointerOf, readAddress,
-  readRegister, settingsOf, signalProblems, statusWord, suggestName, summary, whereProblems,
+  readRegister, settingsOf, signalProblems, statusWord, suggestName, summary, whereKey, whereProblems,
   type Connection, type Draft, type Protocol,
 } from "./connection.ts";
 
@@ -79,6 +79,16 @@ test("what was saved is what is shown to change", () => {
     assert.deepEqual([again.name, again.signals, again.encrypted], [d.name, d.signals, d.protocol === "modbus_tcp" ? again.encrypted : d.encrypted]);
   }
   assert.equal(addressOf(stored(drafts[1])), "10.0.0.5:1502");
+});
+
+test("an answer is about the settings that were tried, and no others", () => {
+  const d = opcua({ signsIn: true, username: "reader", password: "a" });
+  assert.equal(whereKey({ ...d, name: "Press", signals: [{ address: "a", name: "A" }] }), whereKey(d));
+  const others: Partial<Draft>[] = [
+    { address: "10.0.0.9" }, { encrypted: !d.encrypted }, { signsIn: false }, { username: "x" }, { password: "b" },
+    { advanced: { queue_size: "5" } }, { protocol: "mqtt" },
+  ];
+  for (const over of others) assert.notEqual(whereKey({ ...d, ...over }), whereKey(d), JSON.stringify(over));
 });
 
 test("every advanced setting says what happens if nobody touches it", () => {

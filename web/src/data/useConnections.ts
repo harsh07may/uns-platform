@@ -18,7 +18,7 @@ export interface Connections {
   /** `null` until the API has answered. */
   list: Connection[] | null;
   failure: Failure | null;
-  get: (id: number) => Promise<Connection | null>;
+  get: (id: number) => Promise<Result<Connection>>;
   create: (body: unknown) => Promise<Saved>;
   update: (id: number, body: unknown, confirm?: boolean) => Promise<Saved>;
   remove: (id: number, confirm?: boolean) => Promise<Saved>;
@@ -65,7 +65,7 @@ export function useConnections(onUnauthorised: () => void, pollMs = 3000): Conne
       async (id: number) => {
         const r = await send<Connection>({ path: `/v1/connections/${id}` });
         if (!r.ok && shouldRaiseGate(r.failure)) onUnauthorised();
-        return r.ok ? r.data : null;
+        return r;
       },
       [onUnauthorised],
     ),

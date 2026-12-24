@@ -111,7 +111,8 @@ async fn main() -> Result<()> {
         );
     }
 
-    let db = connect_database(&args.database_url).await?;
+    let (db, mut lost) = connect_database(&args.database_url).await?;
+    let (second, mut second_lost) = connect_database(&args.database_url).await?;
     // Idempotent, and it runs here rather than being left to the engine or the
     // seeder because the audit table is this service's to write: a control API
     // that started first would otherwise refuse nothing, store everything, and
@@ -203,6 +204,7 @@ async fn main() -> Result<()> {
 
     let state = Arc::new(AppState {
         db: Arc::new(db),
+        transactions: control::transactions::Transactions::on(second),
         cache,
         token: args.token,
         site: args.site,
@@ -223,8 +225,14 @@ async fn main() -> Result<()> {
         .await
         .with_context(|| format!("binding {}", args.listen))?;
     tracing::info!(listen = %args.listen, "control API up");
-    axum::serve(listener, router(state)).await?;
-    Ok(())
+    // A database that restarts takes its connections with it, and a client does
+    // not come back. This service keeps nothing, so starting it again is all it
+    // takes; staying up would be answering 503 until somebody noticed.
+    tokio::select! {
+        served = axum::serve(listener, router(state)) => Ok(served?),
+        _ = &mut lost => anyhow::bail!("the database connection is gone; starting again"),
+        _ = &mut second_lost => anyhow::bail!("the database connection is gone; starting again"),
+    }
 }
 
 /// The key for device passwords. An install without one runs, and refuses to
@@ -245,16 +253,19 @@ fn password_key(path: &str) -> Result<Option<control::seal::Sealer>> {
     }
 }
 
-async fn connect_database(url: &str) -> Result<tokio_postgres::Client> {
+/// A connection, and the task that ends when it does.
+async fn connect_database(
+    url: &str,
+) -> Result<(tokio_postgres::Client, tokio::task::JoinHandle<()>)> {
     let (client, connection) = tokio_postgres::connect(url, NoTls)
         .await
         .context("connecting to the database")?;
-    tokio::spawn(async move {
+    let lost = tokio::spawn(async move {
         if let Err(e) = connection.await {
             tracing::error!(error = %e, "database connection closed");
         }
     });
-    Ok(client)
+    Ok((client, lost))
 }
 
 fn connect_broker(args: &Args) -> Result<(AsyncClient, rumqttc::v5::EventLoop)> {

@@ -1,7 +1,9 @@
 //! The gateway half of the control API: what each gateway was told to
 //! collect, what it says it is collecting, and the one write that changes it.
 //!
-//! **Retained MQTT is authoritative and this does not change that.** A `PUT`
+//! A runtime that has connections is not written here: its document is made from
+//! them, in `connections`. For one that has none, retained MQTT is the authority
+//! on what it was told. A `PUT`
 //! publishes to `config/<gw>/desired` and returns `202` with the revision
 //! published -- not `200`, and not "applied". What the gateway did with it
 //! arrives later on `config/<gw>/reported`, and `GET` answers from the cache
@@ -27,7 +29,7 @@ use serde_json::{json, Value};
 
 use modelling::model::Model;
 use modelling::reach::{self, Configs, Finding};
-use modelling::schema::{self, Action, Outcome};
+use modelling::schema::{Action, Outcome};
 
 use crate::http::AppState;
 use crate::metrics::{self, Id};
@@ -497,7 +499,7 @@ pub async fn put_config(
             .into_response();
     }
 
-    let active = match schema::load_models(&s.db).await {
+    let active = match s.transactions.load_models().await {
         Ok(m) => m,
         Err(e) => {
             tracing::error!(error = %e, "could not read the active models");

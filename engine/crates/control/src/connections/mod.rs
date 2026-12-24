@@ -148,6 +148,20 @@ fn unencrypted(settings: &Map<String, Value>) -> bool {
         || broker.is_some_and(|b| b.starts_with("mqtt://"))
 }
 
+impl Connection {
+    /// Stored here, or in the environment of the runtime.
+    pub fn has_password(&self) -> bool {
+        self.sealed_password.is_some() || self.settings.get("password_env").is_some()
+    }
+
+    /// Another password has taken its place, or none has.
+    pub fn forget_password_env(&mut self) {
+        if let Some(settings) = self.settings.as_object_mut() {
+            settings.remove("password_env");
+        }
+    }
+}
+
 /// Whether a stored password would go somewhere it was not typed for. Then it
 /// has to be typed again: otherwise anybody who may edit a connection could
 /// point it at a machine of their own and be told the password.
@@ -156,6 +170,7 @@ pub fn password_goes_elsewhere(before: &Value, after: &Value) -> bool {
         "endpoint",
         "broker",
         "username",
+        "password_env",
         "security_policy",
         "security_mode",
         "allow_unencrypted",
@@ -231,7 +246,7 @@ pub fn problems(c: &Connection) -> Vec<String> {
         out.push("send the password beside the settings, not in them".to_string());
         return out;
     }
-    let has_password = c.sealed_password.is_some() || settings.contains_key("password_env");
+    let has_password = c.has_password();
     let has_username = settings
         .get("username")
         .and_then(Value::as_str)

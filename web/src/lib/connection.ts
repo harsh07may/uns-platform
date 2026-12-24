@@ -255,6 +255,12 @@ export function settingsOf(d: Draft, stored: Record<string, unknown> = {}): Reco
   return out;
 }
 
+/** Everything a test of the connection is a test of. An answer about other
+ *  settings than these says nothing about them. */
+export function whereKey(d: Draft): string {
+  return JSON.stringify([d.protocol, d.address, d.encrypted, d.signsIn, d.username, d.password, d.advanced]);
+}
+
 const isSecure = (s: Record<string, unknown>) =>
   text(s.security_mode) !== "" && s.security_mode !== "None" && s.security_policy !== "None";
 

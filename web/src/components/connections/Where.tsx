@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Device, Tried } from "../../data/useDevice";
-import { ADVANCED, kindOf, whereProblems, type Draft, type Problems } from "../../lib/connection";
+import { ADVANCED, kindOf, whereKey, whereProblems, type Draft, type Problems } from "../../lib/connection";
 import { Folded } from "../Folded";
 import { Pill } from "../Pill";
 import { Reason } from "./Reason";
@@ -19,11 +19,11 @@ export interface StepProps {
 
 /** Where the device is, and whether it answers. */
 export function Where({ draft: d, change, problems, device, hasPassword = false, first = false }: StepProps) {
-  const [tried, setTried] = useState<Tried | "trying" | null>(null);
-  const set = (over: Partial<Draft>) => {
-    setTried(null);
-    change({ ...d, ...over });
-  };
+  // Kept with what it is about: an answer can come after the address changed.
+  const [last, setLast] = useState<{ of: string; answer: Tried | "trying" } | null>(null);
+  const of = whereKey(d);
+  const tried = last?.of === of ? last.answer : null;
+  const set = (over: Partial<Draft>) => change({ ...d, ...over });
   const kind = kindOf(d.protocol);
   const advanced = ADVANCED[d.protocol];
   const ready = Object.keys(whereProblems(d, hasPassword)).length === 0;
@@ -121,8 +121,9 @@ export function Where({ draft: d, change, problems, device, hasPassword = false,
           className="form__add"
           disabled={!ready || tried === "trying"}
           onClick={async () => {
-            setTried("trying");
-            setTried(await device.test(d));
+            setLast({ of, answer: "trying" });
+            const answer = await device.test(d);
+            setLast((l) => (l?.of === of ? { of, answer } : l));
           }}
         >
           {tried === "trying" ? "Trying…" : "Test connection"}

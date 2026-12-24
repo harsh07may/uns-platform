@@ -6,14 +6,15 @@ import type { StepProps } from "./Where";
 
 /** What to collect from it. How that is found depends on what the device can
  *  say about itself; what was chosen is shown the same way for all of them. */
-export function What(props: StepProps) {
+export function What({ canWrite = true, ...props }: StepProps & { canWrite?: boolean }) {
   const { draft: d, change, problems } = props;
   const setSignals = (signals: Signal[]) => change({ ...d, signals });
 
   return (
     <div className="step">
-      {d.protocol === "opcua" ? <BrowseTree {...props} /> : null}
-      {d.protocol === "mqtt" ? <BrowseTopics {...props} /> : null}
+      {/* Asking a device what it has is for those who can choose from it. */}
+      {canWrite && d.protocol === "opcua" ? <BrowseTree {...props} /> : null}
+      {canWrite && d.protocol === "mqtt" ? <BrowseTopics {...props} /> : null}
       {d.protocol === "modbus_tcp" ? <Registers {...props} /> : null}
 
       {problems.signals ? <p className="door__error" role="alert">{problems.signals}</p> : null}

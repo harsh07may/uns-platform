@@ -204,14 +204,22 @@ func TestValidateRejectsInsecureUnlessAllowed(t *testing.T) {
 	}
 }
 
-// A password this gateway cannot open is a revision it cannot run, and is
-// reported as one instead of failing at every attempt to connect.
-func TestValidateOpensTheStoredPassword(t *testing.T) {
-	sealed := "v1.AAAA"
+// A password that cannot be had stops the device it is for, when it is needed.
+// Refusing the configuration for it would stop every other device as well.
+func TestValidateLeavesAPasswordItCannotOpenToItsDevice(t *testing.T) {
+	user, sealed, unset := "reader", "v1.AAAA", "PLC1_PW_THAT_IS_NOT_SET"
 	c := mustParse(t, secureConfig())
-	c.Sources[0].Opcua.PasswordSealed = &sealed
-	if err := Validate(c, settings(t)); err == nil || !strings.Contains(err.Error(), "password") {
-		t.Errorf("got %v, want the password named", err)
+	c.Sources[0].Opcua.Username, c.Sources[0].Opcua.PasswordSealed = &user, &sealed
+	if err := Validate(c, settings(t)); err != nil {
+		t.Errorf("one that cannot be opened refused the whole configuration: %v", err)
+	}
+	c.Sources[0].Opcua.PasswordSealed, c.Sources[0].Opcua.PasswordEnv = nil, &unset
+	if err := Validate(c, settings(t)); err != nil {
+		t.Errorf("one that is not set refused the whole configuration: %v", err)
+	}
+	c.Sources[0].Opcua.Username = nil
+	if err := Validate(c, settings(t)); err == nil || !strings.Contains(err.Error(), "username") {
+		t.Errorf("got %v, want the missing username named", err)
 	}
 }
 
@@ -234,31 +242,6 @@ func TestValidateRejectsMixedSecurity(t *testing.T) {
 					tc.policy, tc.mode)
 			}
 		})
-	}
-}
-
-// The password itself never appears in configuration, so a configuration that
-// names an unset variable would fail at connect time. Catching it here means
-// the revision is reported rejected instead of the source flapping.
-func TestValidateRequiresPasswordEnvSet(t *testing.T) {
-	b := withJSON(t, func(doc map[string]any) {
-		o := opcuaOf(t, doc)
-		o["username"] = "uns_reader"
-		o["password_env"] = "PLC1_PW"
-	})
-	c := mustParse(t, b)
-
-	err := Validate(c, settings(t))
-	if err == nil {
-		t.Fatal("an unset password_env must be rejected")
-	}
-	if !strings.Contains(err.Error(), "PLC1_PW") {
-		t.Errorf("error should name the variable, got: %v", err)
-	}
-
-	t.Setenv("PLC1_PW", "secret")
-	if err := Validate(c, settings(t)); err != nil {
-		t.Errorf("with PLC1_PW set the config should validate: %v", err)
 	}
 }
 

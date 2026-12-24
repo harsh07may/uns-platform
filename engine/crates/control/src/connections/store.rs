@@ -228,19 +228,13 @@ pub async fn compiled(db: &Client, id: &str) -> Result<bool, Error> {
 /// Whether the one look for older configurations is still to be taken.
 pub async fn import_is_due(db: &Client) -> Result<bool, Error> {
     let row = db
-        .query_one(
-            "SELECT NOT EXISTS (SELECT 1 FROM connections_import)
-                AND NOT EXISTS (SELECT 1 FROM runtimes)",
-            &[],
-        )
+        .query_one("SELECT NOT EXISTS (SELECT 1 FROM connections_import)", &[])
         .await?;
     Ok(row.get(0))
 }
 
-/// Stores what was found and that it was looked for, together or not at all:
-/// half of it stored would never be looked for again.
-pub async fn import(db: &Client, found: &[Connection]) -> Result<(), Error> {
-    let rows: Vec<Value> = found
+fn rows(found: &[Connection]) -> Value {
+    found
         .iter()
         .map(|c| {
             json!({
@@ -248,7 +242,12 @@ pub async fn import(db: &Client, found: &[Connection]) -> Result<(), Error> {
                 "settings": c.settings, "signals": c.signals, "by": c.created_by,
             })
         })
-        .collect();
+        .collect()
+}
+
+/// Stores what was found and that it was looked for, together or not at all:
+/// half of it stored would never be looked for again.
+pub async fn import(db: &Client, found: &[Connection]) -> Result<(), Error> {
     db.execute(
         "WITH done AS (
            INSERT INTO connections_import DEFAULT VALUES ON CONFLICT DO NOTHING RETURNING singleton
@@ -257,10 +256,27 @@ pub async fn import(db: &Client, found: &[Connection]) -> Result<(), Error> {
            SELECT f.runtime, f.key, f.name, f.protocol, f.settings, f.signals, f.by, f.by
              FROM done, jsonb_to_recordset($1) AS f(runtime TEXT, key TEXT, name TEXT, protocol TEXT,
                                                    settings JSONB, signals JSONB, by TEXT)
-           RETURNING runtime
+           ON CONFLICT DO NOTHING RETURNING runtime
          )
-         INSERT INTO runtimes (id, wanted) SELECT DISTINCT runtime, 1::bigint FROM c",
-        &[&Value::Array(rows)],
+         INSERT INTO runtimes (id, wanted) SELECT DISTINCT runtime, 1::bigint FROM c
+         ON CONFLICT (id) DO UPDATE SET wanted = runtimes.wanted + 1",
+        &[&rows(found)],
+    )
+    .await?;
+    Ok(())
+}
+
+/// The same for one runtime that has had no connections so far.
+pub async fn adopt(db: &Client, runtime: &str, found: &[Connection]) -> Result<(), Error> {
+    db.execute(
+        "WITH r AS (
+           INSERT INTO runtimes (id, wanted) VALUES ($1, 1) ON CONFLICT DO NOTHING RETURNING id
+         )
+         INSERT INTO connections (runtime, key, name, protocol, settings, signals, created_by, updated_by)
+         SELECT r.id, f.key, f.name, f.protocol, f.settings, f.signals, f.by, f.by
+           FROM r, jsonb_to_recordset($2) AS f(key TEXT, name TEXT, protocol TEXT,
+                                               settings JSONB, signals JSONB, by TEXT)",
+        &[&runtime, &rows(found)],
     )
     .await?;
     Ok(())

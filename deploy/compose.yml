@@ -172,8 +172,8 @@ services:
 
   # The control API: what the console shows, the model lifecycle, and the
   # gateway configuration write path. It writes the `models` tables, and
-  # publishes retained desired configuration -- `config/+/desired` and nothing
-  # else, so it cannot forge a gateway's report of what it is running. An
+  # publishes retained desired configuration -- `config/+/desired`, and
+  # `discover/+/request` to try a device or list what it has -- so it cannot forge a gateway's report of what it is running. An
   # activated model still reaches the plant by the engine reading Postgres,
   # not by this service publishing.
   control:
@@ -215,8 +215,8 @@ services:
       # is down -- a control API that cannot reach Postgres cannot store a
       # draft, and one whose broker connection is gone publishes nothing and
       # serves a view of the gateways frozen at the disconnection. Both read as
-      # unhealthy here so `restart: unless-stopped` can act on them, which is
-      # the historian's precedent in this file.
+      # unhealthy here for whoever is looking. Docker restarts what exits, not
+      # what is unhealthy, so this service exits when the database is lost.
       test:
         - CMD-SHELL
         - |

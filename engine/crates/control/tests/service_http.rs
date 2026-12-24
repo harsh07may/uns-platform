@@ -110,6 +110,7 @@ async fn rig(cache: Cache) -> (Rig, tokio::task::JoinHandle<()>) {
     let cache = Arc::new(RwLock::new(cache));
     let state = Arc::new(AppState {
         db: Arc::clone(&db),
+        transactions: control::transactions::Transactions::on(connect().await.0),
         cache: Arc::clone(&cache),
         token: TOKEN.to_string(),
         site: "plant-1".to_string(),

@@ -1,4 +1,4 @@
-// Command gateway reads OPC UA sources and publishes every value change to
+// Command gateway reads devices over OPC UA, Modbus TCP or MQTT and publishes every value change to
 // the broker, buffering to disk so nothing is lost when the broker, the
 // network or the gateway itself goes away.
 package main
