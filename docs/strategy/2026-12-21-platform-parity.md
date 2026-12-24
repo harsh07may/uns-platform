@@ -233,6 +233,13 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
   one audited service.
 - *Admin → Runtimes → Add runtime* shows a one-line install command with the
   token. Connections can then be assigned to that runtime.
+- Checked against MaestroHub's documentation on 24 December 2026. It has no
+  small collector for a site: a site runs the whole product or nothing, each
+  installation is configured on its own, and its Fleet Manager watches and
+  licenses but pushes no configuration. Configuring every site from one place
+  is the difference worth keeping. What theirs does that ours must state or
+  add: a site keeps its own screens when the link is down, and the buffer is
+  sized from the free disk (ours is a fixed 2 GiB).
 
 ### Phase 6 — Breadth
 
