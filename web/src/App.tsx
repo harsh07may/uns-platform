@@ -98,17 +98,18 @@ function Console({ session }: { session: Session }) {
         current={tab}
         onGo={setTab}
         me={session.me}
-        onChangePassword={() => setChanging((c) => !c)}
+        onChangePassword={() => setChanging(true)}
         onSignOut={() => void session.signOut()}
       />
+
+      {changing && session.me?.id !== undefined ? (
+        <ChangePassword userId={session.me.id} onUnauthorised={lost} onClose={() => setChanging(false)} />
+      ) : null}
 
       <div className="view">
       <Header title={TITLES[tab]} gateways={snapshot.gateways} freshness={snapshot.freshness} />
 
       <div className="notices">
-      {changing && session.me?.id !== undefined ? (
-        <ChangePassword userId={session.me.id} onUnauthorised={lost} onDone={() => setChanging(false)} />
-      ) : null}
 
       {snapshot.origin === "fixture" ? (
         <p className="notice">
