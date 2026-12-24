@@ -58,10 +58,10 @@
 
 **Produces:** `Router::adopt(&mut self, models: Vec<Model>, seqs: HashMap<String, i64>, now: DateTime<Utc>) -> Vec<Message>`. `models` is the whole set to run. Returns the empty retained messages of D4.
 
-- [ ] Failing tests: `a_line_added_while_running_publishes_its_next_reading`; `a_line_that_stays_is_not_disturbed`; `a_line_removed_stops_publishing`; `a_topic_nobody_publishes_any_more_is_cleared`; `a_new_revision_carries_on_each_topics_seq`; `an_older_revision_brought_back_does_not_reuse_a_seq`; `asking_the_broker_again_does_not_republish_what_has_not_changed`; `a_gateway_that_is_offline_does_not_make_a_new_lines_values_look_live`
-- [ ] Implement; the whole crate's tests pass
-- [ ] Mutations: skip the seq carry; clear shared topics; rebuild a line that stays
-- [ ] Commit
+- [x] Failing tests: `a_line_added_while_running_publishes_its_next_reading`; `a_line_that_stays_is_not_disturbed`; `a_line_removed_stops_publishing`; `a_topic_nobody_publishes_any_more_is_cleared`; `a_new_revision_carries_on_each_topics_seq`; `an_older_revision_brought_back_does_not_reuse_a_seq`; `asking_the_broker_again_does_not_republish_what_has_not_changed`; `a_gateway_that_is_offline_does_not_make_a_new_lines_values_look_live`
+- [x] Implement; the whole crate's tests pass
+- [x] Mutations: skip the seq carry; clear shared topics; rebuild a line that stays
+- [x] Commit
 
 ### Task A2: the engine notices
 
@@ -69,17 +69,17 @@
 
 **Produces:** `service::accept(Vec<Model>) -> (Vec<Model>, u64)`, used by `boot` and by the watcher; `schema::active_revisions(&Client) -> Result<Vec<String>, ModelError>`; `service::Watcher::poll(&mut self, &Client) -> Result<Option<Adoption>, BootError>`.
 
-- [ ] Failing tests, `#[ignore]`d for the database: `activating_a_line_is_noticed_once`; `a_line_that_cannot_run_does_not_stop_the_others`. No database: `accept_refuses_a_second_writer_to_a_topic`
-- [ ] A watcher task with its own database connection hands adoptions to the processing task, which saves checkpoints, adopts, publishes and subscribes again. Health is published at once, not at the next 10 s
-- [ ] Commit
+- [x] Failing tests, `#[ignore]`d for the database: `activating_a_line_is_noticed_once`; `a_line_that_cannot_run_does_not_stop_the_others`. No database: `accept_refuses_a_second_writer_to_a_topic`
+- [x] A watcher task with its own database connection hands adoptions to the processing task, which saves checkpoints, adopts, publishes and subscribes again. Health is published at once, not at the next 10 s
+- [x] Commit
 
 ### Task A3: the words, and the whole way through
 
 **Files:** `web/src/lib/lines.ts`, `web/src/components/{ModelForm,Lines}.tsx`, `engine/crates/control/src/write.rs`, `schemas/health.schema.json` and what it generates, `CLAUDE.md`; test `web/src/lib/lines.test.ts`, `e2e/modelling_test.go`.
 
-- [ ] Nothing tells a person to restart the engine. "Behind" and "not running" say it takes a few seconds, and that the engine's log says why if it stays
-- [ ] `TestModellingAdoptsAnActivatedLine`: draft and activate over the API, then see the value on the UNS topic, with the engine's start time unchanged
-- [ ] Commit
+- [x] Nothing tells a person to restart the engine. "Behind" and "not running" say it takes a few seconds, and that the engine's log says why if it stays
+- [x] `TestModellingAdoptsAnActivatedLine`: draft and activate over the API, then see the value on the UNS topic, with the engine's start time unchanged
+- [x] Commit
 
 ## Part B: connections
 
@@ -87,22 +87,22 @@
 
 **Files:** `gateway/cmd/gateway/supervisor.go`, `gateway/internal/config/{apply,config}.go`, `schemas/gateway-config.schema.json` (`sources` may be empty).
 
-- [ ] A source whose settings did not change keeps its session through an apply; a changed one restarts; a removed one stops
-- [ ] A source that does not connect leaves the revision applied and shows `connected: false` in health
-- [ ] An empty `sources` stops collecting, is reported applied and is cached
-- [ ] The tests that pin rollback change to pin this; a configuration that is not valid is still refused whole
+- [x] A source whose settings did not change keeps its session through an apply; a changed one restarts; a removed one stops
+- [x] A source that does not connect leaves the revision applied and shows `connected: false` in health
+- [x] An empty `sources` stops collecting, is reported applied and is cached
+- [x] The tests that pin rollback change to pin this; a configuration that is not valid is still refused whole
 
 ### Task B2: `connections` and `signals`
 
 **Files:** create `engine/crates/control/src/connections/{mod,store,compile,http}.rs`; modify `http.rs`, `main.rs`.
 
-**Produces:** tables `connections (id, key, name, protocol, settings, sealed_password, runtime, enabled, version, …)`, `signals (connection_id, address, name, unit, description, data_type, options)`, `runtimes (id, dirty, published_revision)`; `compile(runtime, &[Connection], revision) -> Value`, a pure function.
+**Produces:** tables `connections (id, runtime, key, name, protocol, settings, signals, enabled, version, …)` and `runtimes (id, wanted, published, revision)`. Signals are in the connection's row, and a runtime is waiting while `published < wanted`: the service shares one database connection between requests, so what must be saved together is one statement; `compile(runtime, &[Connection], revision) -> Value`, a pure function.
 
-- [ ] `GET/POST /v1/connections`, `GET/PUT/DELETE /v1/connections/{id}`, `PUT /v1/connections/{id}/signals`. A stale `version` answers 409
-- [ ] Every compiled document validates with `contracts::shape::validate_document`. A connection that is off, or has no signals yet, is left out
-- [ ] Saving marks the runtime dirty in the same transaction; a publisher clears the mark once the broker has handed the document back
-- [ ] Deleting, or dropping a signal, answers with the lines that use it unless `?confirm=true`
-- [ ] `PUT /v1/gateways/{id}/config` answers 409 for a runtime that has connections
+- [x] `GET/POST /v1/connections`, `GET/PUT/DELETE /v1/connections/{id}`. A stale `version` answers 409
+- [x] Every compiled document validates with `contracts::shape::validate_document`. A connection that is off, or has no signals yet, is left out
+- [x] Saving marks the runtime dirty in the same transaction; a publisher clears the mark once the broker has handed the document back
+- [x] Deleting, or dropping a signal, answers with the lines that use it unless `?confirm=true`
+- [x] `PUT /v1/gateways/{id}/config` answers 409 for a runtime that has connections
 
 ### Task B3: device passwords (D6)
 

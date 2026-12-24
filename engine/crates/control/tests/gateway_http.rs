@@ -154,6 +154,9 @@ async fn rig(cache: Cache, recorder: Arc<Recorder>) -> Rig {
     control::identity::store::ensure_schema(&db)
         .await
         .expect("identity schema");
+    control::connections::store::ensure_schema(&db)
+        .await
+        .expect("connections schema");
     db.execute(
         "DELETE FROM models WHERE revision LIKE 'gwcfg-%' OR root LIKE 'demo/gwcfg%'",
         &[],

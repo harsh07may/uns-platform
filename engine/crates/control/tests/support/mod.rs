@@ -50,6 +50,9 @@ pub async fn isolated() -> Isolated {
     control::identity::store::ensure_schema(&db)
         .await
         .expect("identity schema");
+    control::connections::store::ensure_schema(&db)
+        .await
+        .expect("connections schema");
     Isolated {
         db: Arc::new(db),
         schema,

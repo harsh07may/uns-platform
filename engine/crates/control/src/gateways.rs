@@ -401,6 +401,15 @@ pub async fn put_config(
         Ok(p) => p,
         Err(r) => return r,
     };
+    match crate::connections::store::compiled(&s.db, &gateway).await {
+        Ok(false) => {}
+        Ok(true) => {
+            let why = "this runtime's configuration is made from its connections; change those";
+            record_config(&s, &principal, &gateway, Outcome::Refused, why, None).await;
+            return (StatusCode::CONFLICT, axum::Json(json!({ "error": why }))).into_response();
+        }
+        Err(e) => return crate::identity::http::unavailable(e),
+    }
     let doc: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => {

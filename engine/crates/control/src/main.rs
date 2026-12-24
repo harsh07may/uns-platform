@@ -114,6 +114,9 @@ async fn main() -> Result<()> {
     control::identity::store::ensure_schema(&db)
         .await
         .context("ensuring the identity schema")?;
+    control::connections::store::ensure_schema(&db)
+        .await
+        .context("ensuring the connections schema")?;
     let cache = Arc::new(RwLock::new(Cache::default()));
 
     let figures = Arc::new(control::metrics::Figures::new());
@@ -204,6 +207,8 @@ async fn main() -> Result<()> {
         link,
         pending,
     });
+
+    tokio::spawn(control::connections::publish::run(Arc::clone(&state)));
 
     let listener = tokio::net::TcpListener::bind(&args.listen)
         .await

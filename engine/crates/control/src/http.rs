@@ -117,6 +117,18 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/v1/models/{revision}/activate",
             post(write::activate_model),
         )
+        // Connections: what a person sets up. Each runtime's configuration is
+        // compiled from them; see `connections`.
+        .route(
+            "/v1/connections",
+            get(crate::connections::http::list).post(crate::connections::http::create),
+        )
+        .route(
+            "/v1/connections/{id}",
+            get(crate::connections::http::get)
+                .put(crate::connections::http::update)
+                .delete(crate::connections::http::delete),
+        )
         // The gateway half. `PUT` is the only write this service makes to the
         // broker; everything else here reads what the broker retains.
         .route("/v1/gateways", get(gateways::gateways))

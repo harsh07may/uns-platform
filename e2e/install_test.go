@@ -112,35 +112,33 @@ func TestCleanInstall(t *testing.T) {
 		t.Errorf("a new install must be empty, has %d readings and %d models", len(overview.Readings), len(overview.Models))
 	}
 
-	// The runtime that came with the install receives a configuration and
-	// answers for it: its certificate, the broker's rule for it and its name all
-	// have to agree. Nothing listens at this address, so its answer, 20 s later,
-	// is that the source did not connect. That is still its answer, and only
-	// `edge` can publish it.
-	call(person, "PUT", "/v1/gateways/edge/config", `{"revision":1,"gateway_id":"edge","sources":[{
-		"source_id":"press1","protocol":"modbus_tcp","modbus_tcp":{"host":"127.0.0.1","port":502,"unit_id":1,
-		"poll_interval_ms":1000,"timeout_ms":500,"tags":[
-		{"name":"tonnage","area":"holding_register","address":100,"type":"int32","word_order":"big"}]}}]}`, 202)
-	reported := func() bool {
-		var o struct {
-			Gateways []struct {
-				ID       string `json:"gateway_id"`
-				Reported *int64 `json:"reported_revision"`
+	// A device added in the console reaches the runtime that came with the
+	// install, and the runtime answers for it: its certificate, the broker's
+	// rule for it and its name all have to agree. Nothing listens at this
+	// address, so the answer is that the device is not connected. That is still
+	// its answer, and only `edge` can give it.
+	call(person, "POST", "/v1/connections", `{"name":"Press 1","protocol":"modbus_tcp",
+		"settings":{"host":"127.0.0.1","port":502,"unit_id":1,"poll_interval_ms":1000,"timeout_ms":500},
+		"signals":[{"address":"tonnage","name":"Tonnage","unit":"t",
+			"register":{"area":"holding_register","address":100,"type":"int32","word_order":"big"}}]}`, 201)
+	press := func() string {
+		var got struct {
+			Connections []struct {
+				Key    string
+				Status struct{ State string }
 			}
 		}
-		if err := json.Unmarshal(call(person, "GET", "/v1/overview", "", 200), &o); err != nil {
+		if err := json.Unmarshal(call(person, "GET", "/v1/connections", "", 200), &got); err != nil {
 			t.Fatal(err)
 		}
-		for _, g := range o.Gateways {
-			if g.ID == "edge" && g.Reported != nil && *g.Reported == 1 {
-				return true
-			}
+		if len(got.Connections) != 1 || got.Connections[0].Key != "press_1" {
+			t.Fatalf("want the one connection press_1, got %+v", got.Connections)
 		}
-		return false
+		return got.Connections[0].Status.State
 	}
-	for deadline := time.Now().Add(time.Minute); !reported(); time.Sleep(500 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); press() != "not_connected"; time.Sleep(500 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("edge never reported revision 1: %s", call(person, "GET", "/v1/overview", "", 200))
+			t.Fatalf("the runtime never answered for its device: %s", call(person, "GET", "/v1/connections", "", 200))
 		}
 	}
 
@@ -163,8 +161,8 @@ func TestCleanInstall(t *testing.T) {
 		return ""
 	}
 	call(person, "POST", "/v1/models", `{"revision":"line1-a","root":"plant-1/hall/line1","attributes":[{
-		"id":1,"path":"plant-1/hall/line1/press/state/tonnage","raw_topic":"raw/edge/press1/tonnage",
-		"gateway":"edge","source":"press1","kind":"integer"}]}`, 201)
+		"id":1,"path":"plant-1/hall/line1/press/state/tonnage","raw_topic":"raw/edge/press_1/tonnage",
+		"gateway":"edge","source":"press_1","kind":"integer"}]}`, 201)
 	call(person, "POST", "/v1/models/line1-a/activate", "", 200)
 	for deadline := time.Now().Add(20 * time.Second); line() != "line1-a"; time.Sleep(500 * time.Millisecond) {
 		if time.Now().After(deadline) {
@@ -179,9 +177,9 @@ func TestCleanInstall(t *testing.T) {
 	jar, _ = cookiejar.New(nil)
 	person = &http.Client{Jar: jar, Timeout: 20 * time.Second}
 	call(person, "POST", "/v1/session", `{"email":"first@example.com","password":"correct horse battery"}`, 204)
-	for deadline := time.Now().Add(time.Minute); !reported(); time.Sleep(500 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); press() != "not_connected"; time.Sleep(500 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("edge lost its configuration across a restart")
+			t.Fatal("the runtime lost its device across a restart")
 		}
 	}
 }

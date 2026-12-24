@@ -825,6 +825,9 @@ pub enum Action {
     PasswordSet,
     TokenCreate,
     TokenRevoke,
+    ConnectionCreate,
+    ConnectionUpdate,
+    ConnectionDelete,
 }
 
 impl Action {
@@ -842,6 +845,9 @@ impl Action {
             Action::PasswordSet => "password_set",
             Action::TokenCreate => "token_create",
             Action::TokenRevoke => "token_revoke",
+            Action::ConnectionCreate => "connection_create",
+            Action::ConnectionUpdate => "connection_update",
+            Action::ConnectionDelete => "connection_delete",
         }
     }
 }
