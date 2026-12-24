@@ -21,8 +21,8 @@ import (
 
 // ValidateDiscoveryRequest enforces the rules the request schema does not.
 //
-// **Exactly one connection object, matching `protocol` -- except for
-// modbus_tcp, which carries none.** The asymmetry is the contract, not an
+// **Exactly one connection object, matching `protocol` -- except for a
+// browse over modbus_tcp, which carries none.** The asymmetry is the contract, not an
 // oversight: Modbus TCP has no discovery at all, so there is nothing to
 // connect to and no block to carry. A request naming it is answered with a
 // refusal, which is a real answer and the one the UI shows as the reason it
@@ -51,20 +51,24 @@ func ValidateDiscoveryRequest(r DiscoveryRequest) error {
 }
 
 func exactlyOneConnectionBlock(r DiscoveryRequest) error {
-	present := make([]string, 0, 2)
+	present := make([]string, 0, 3)
 	if r.Opcua != nil {
 		present = append(present, "opcua")
 	}
 	if r.Mqtt != nil {
 		present = append(present, "mqtt")
 	}
+	if r.ModbusTcp != nil {
+		present = append(present, "modbus_tcp")
+	}
 
 	want := string(r.Protocol)
-	// modbus_tcp is the one protocol with no connection block, because it has
-	// no discovery. A request carrying one is a request built by something
-	// that has not read this contract, and answering it would mean browsing a
-	// device over a protocol that cannot be browsed.
-	if r.Protocol == DiscoveryRequestProtocolModbusTcp {
+	// A browse over modbus_tcp carries no connection block, because it has no
+	// discovery. A request carrying one is a request built by something that
+	// has not read this contract, and answering it would mean browsing a
+	// device over a protocol that cannot be browsed. Asking only whether the
+	// device is there is another matter.
+	if r.Protocol == DiscoveryRequestProtocolModbusTcp && r.Mode != DiscoveryRequestModeConnect {
 		if len(present) > 0 {
 			return fmt.Errorf(
 				"source %s: protocol is \"modbus_tcp\", which has no discovery and "+

@@ -230,8 +230,8 @@ func (j *DiscoveredNode) UnmarshalJSON(value []byte) error {
 //
 // The settings block is chosen by `protocol`, the same discriminated-sibling shape
 // gateway-config uses, and for the same reason: neither go-jsonschema nor
-// cargo-typify can express a union. Here there are only two blocks, because
-// modbus_tcp has no discovery -- see the response schema.
+// cargo-typify can express a union. modbus_tcp has no discovery -- see the
+// response schema -- so its block is there for `connect` alone.
 type DiscoveryRequest struct {
 	// Echoed in the response. The asker matches answers by it and ignores any it is
 	// not waiting for, which is what makes two people browsing two devices at once
@@ -242,6 +242,14 @@ type DiscoveryRequest struct {
 	// request that reached the wrong gateway is refused rather than answered: the
 	// same reason gateway-config carries one.
 	GatewayId string `json:"gateway_id"`
+
+	// ModbusTcp corresponds to the JSON schema field "modbus_tcp".
+	ModbusTcp *ModbusTcpConnection `json:"modbus_tcp,omitempty"`
+
+	// What is being asked. `browse` lists what the device offers. `connect` opens a
+	// connection, closes it and lists nothing: it answers whether the settings work,
+	// before anybody saves them.
+	Mode DiscoveryRequestMode `json:"mode,omitempty"`
 
 	// Mqtt corresponds to the JSON schema field "mqtt".
 	Mqtt *MqttConnection `json:"mqtt,omitempty"`
@@ -261,6 +269,36 @@ type DiscoveryRequest struct {
 	// up in the configuration it is running, and discovery never touches that
 	// configuration.
 	SourceId string `json:"source_id"`
+}
+
+type DiscoveryRequestMode string
+
+const DiscoveryRequestModeBrowse DiscoveryRequestMode = "browse"
+const DiscoveryRequestModeConnect DiscoveryRequestMode = "connect"
+
+var enumValues_DiscoveryRequestMode = []interface{}{
+	"browse",
+	"connect",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DiscoveryRequestMode) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_DiscoveryRequestMode {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_DiscoveryRequestMode, v)
+	}
+	*j = DiscoveryRequestMode(v)
+	return nil
 }
 
 type DiscoveryRequestProtocol string
@@ -329,6 +367,9 @@ func (j *DiscoveryRequest) UnmarshalJSON(value []byte) error {
 	}
 	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.GatewayId)); !matched {
 		return fmt.Errorf("field %s pattern match: must match %s", "GatewayId", `^[a-z0-9_]+$`)
+	}
+	if v, ok := raw["mode"]; !ok || v == nil {
+		plain.Mode = "browse"
 	}
 	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.SourceId)); !matched {
 		return fmt.Errorf("field %s pattern match: must match %s", "SourceId", `^[a-z0-9_]+$`)
@@ -894,6 +935,46 @@ func (j *ModbusTag) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Where a Modbus TCP device is. Only for `connect`: Modbus has no discovery, so
+// there is nothing to browse.
+type ModbusTcpConnection struct {
+	// Hostname or IP of the device.
+	Host string `json:"host"`
+
+	// TCP port. 502 is the registered Modbus port.
+	Port int `json:"port,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModbusTcpConnection) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["host"]; raw != nil && !ok {
+		return fmt.Errorf("field host in ModbusTcpConnection: required")
+	}
+	type Plain ModbusTcpConnection
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if len(plain.Host) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "host", 1)
+	}
+	if v, ok := raw["port"]; !ok || v == nil {
+		plain.Port = 502.0
+	}
+	if 65535 < plain.Port {
+		return fmt.Errorf("field %s: must be <= %v", "port", 65535)
+	}
+	if 1 > plain.Port {
+		return fmt.Errorf("field %s: must be >= %v", "port", 1)
+	}
+	*j = ModbusTcpConnection(plain)
+	return nil
+}
+
 // A Modbus TCP device and the registers to poll. Modbus has no subscriptions and
 // no discovery: the gateway polls, and a register map is a document the person
 // must supply, which is why every tag states its own type and word order.
@@ -996,6 +1077,10 @@ func (j *ModbusTcpSettings) UnmarshalJSON(value []byte) error {
 // is quiet during the window is not discovered, which is a property of the
 // protocol and is said plainly in the UI rather than worked around.
 type MqttConnection struct {
+	// Somebody accepted that this device is read without encryption. Without it, a
+	// connection that offers none is refused.
+	AllowUnencrypted bool `json:"allow_unencrypted,omitempty"`
+
 	// Foreign broker URL. mqtt:// sends any credentials in the clear and is accepted
 	// only when the gateway runs with GW_ALLOW_INSECURE=1.
 	BrokerUrl string `json:"broker_url"`
@@ -1011,6 +1096,11 @@ type MqttConnection struct {
 
 	// Name of the environment variable holding that password.
 	PasswordEnv *string `json:"password_env,omitempty"`
+
+	// That user's password, encrypted with a key that only the control API and the
+	// runtimes hold. What is on the broker, in the database or in a backup is this,
+	// and never the password.
+	PasswordSealed *string `json:"password_sealed,omitempty"`
 
 	// What to subscribe to while observing. Subject to the same reserved-namespace
 	// rule as a configured source: a filter that can reach raw/, _meta/ or config/ is
@@ -1038,6 +1128,9 @@ func (j *MqttConnection) UnmarshalJSON(value []byte) error {
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
 	}
+	if v, ok := raw["allow_unencrypted"]; !ok || v == nil {
+		plain.AllowUnencrypted = false
+	}
 	if matched, _ := regexp.MatchString(`^mqtts?://`, string(plain.BrokerUrl)); !matched {
 		return fmt.Errorf("field %s pattern match: must match %s", "BrokerUrl", `^mqtts?://`)
 	}
@@ -1050,6 +1143,11 @@ func (j *MqttConnection) UnmarshalJSON(value []byte) error {
 	if 250 > plain.ObserveMs {
 		return fmt.Errorf("field %s: must be >= %v", "observe_ms", 250)
 	}
+	if plain.PasswordSealed != nil {
+		if matched, _ := regexp.MatchString(`^v1\.[A-Za-z0-9+/]+=*$`, string(*plain.PasswordSealed)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "PasswordSealed", `^v1\.[A-Za-z0-9+/]+=*$`)
+		}
+	}
 	if len(plain.TopicFilter) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "topic_filter", 1)
 	}
@@ -1060,12 +1158,21 @@ func (j *MqttConnection) UnmarshalJSON(value []byte) error {
 // A foreign MQTT broker to collect from. Outbound only: the gateway subscribes to
 // someone else's broker and republishes what it finds into raw/.
 type MqttSettings struct {
+	// Somebody accepted that this device is read without encryption. Without it, a
+	// connection that offers none is refused.
+	AllowUnencrypted bool `json:"allow_unencrypted,omitempty"`
+
 	// URL of the foreign broker, mqtt:// or mqtts://.
 	Broker string `json:"broker"`
 
 	// Name of the environment variable holding that user's password. The password
 	// itself never appears in configuration.
 	PasswordEnv *string `json:"password_env,omitempty"`
+
+	// That user's password, encrypted with a key that only the control API and the
+	// runtimes hold. What is on the broker, in the database or in a backup is this,
+	// and never the password.
+	PasswordSealed *string `json:"password_sealed,omitempty"`
 
 	// How to read a message body. json_value takes the whole body as one value;
 	// json_pointer takes the field named by `pointer`; raw_string takes the bytes as
@@ -1180,8 +1287,16 @@ func (j *MqttSettings) UnmarshalJSON(value []byte) error {
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
 	}
+	if v, ok := raw["allow_unencrypted"]; !ok || v == nil {
+		plain.AllowUnencrypted = false
+	}
 	if matched, _ := regexp.MatchString(`^mqtts?://`, string(plain.Broker)); !matched {
 		return fmt.Errorf("field %s pattern match: must match %s", "Broker", `^mqtts?://`)
+	}
+	if plain.PasswordSealed != nil {
+		if matched, _ := regexp.MatchString(`^v1\.[A-Za-z0-9+/]+=*$`, string(*plain.PasswordSealed)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "PasswordSealed", `^v1\.[A-Za-z0-9+/]+=*$`)
+		}
 	}
 	if plain.Pointer != nil {
 		if matched, _ := regexp.MatchString(`^/`, string(*plain.Pointer)); !matched {
@@ -1199,6 +1314,10 @@ func (j *MqttSettings) UnmarshalJSON(value []byte) error {
 // collection settings -- tags, sampling_interval_ms, queue_size -- are
 // deliberately absent: nothing is being collected.
 type OpcuaConnection struct {
+	// Somebody accepted that this device is read without encryption. Without it, a
+	// connection that offers none is refused.
+	AllowUnencrypted bool `json:"allow_unencrypted,omitempty"`
+
 	// OPC UA endpoint URL.
 	Endpoint string `json:"endpoint"`
 
@@ -1207,10 +1326,17 @@ type OpcuaConnection struct {
 	// to a broker and logged.
 	PasswordEnv *string `json:"password_env,omitempty"`
 
-	// None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
+	// That user's password, encrypted with a key that only the control API and the
+	// runtimes hold. What is on the broker, in the database or in a backup is this,
+	// and never the password.
+	PasswordSealed *string `json:"password_sealed,omitempty"`
+
+	// None is refused unless allow_unencrypted is set, or the gateway runs with
+	// GW_ALLOW_INSECURE=1.
 	SecurityMode OpcuaConnectionSecurityMode `json:"security_mode"`
 
-	// None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
+	// None is refused unless allow_unencrypted is set, or the gateway runs with
+	// GW_ALLOW_INSECURE=1.
 	SecurityPolicy OpcuaConnectionSecurityPolicy `json:"security_policy"`
 
 	// OPC UA user for the read-only session.
@@ -1297,8 +1423,16 @@ func (j *OpcuaConnection) UnmarshalJSON(value []byte) error {
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
 	}
+	if v, ok := raw["allow_unencrypted"]; !ok || v == nil {
+		plain.AllowUnencrypted = false
+	}
 	if matched, _ := regexp.MatchString(`^opc\.tcp://`, string(plain.Endpoint)); !matched {
 		return fmt.Errorf("field %s pattern match: must match %s", "Endpoint", `^opc\.tcp://`)
+	}
+	if plain.PasswordSealed != nil {
+		if matched, _ := regexp.MatchString(`^v1\.[A-Za-z0-9+/]+=*$`, string(*plain.PasswordSealed)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "PasswordSealed", `^v1\.[A-Za-z0-9+/]+=*$`)
+		}
 	}
 	*j = OpcuaConnection(plain)
 	return nil
@@ -1306,12 +1440,21 @@ func (j *OpcuaConnection) UnmarshalJSON(value []byte) error {
 
 // An OPC UA server and the node ids to subscribe to on it.
 type OpcuaSettings struct {
+	// Somebody accepted that this device is read without encryption. Without it, a
+	// connection that offers none is refused.
+	AllowUnencrypted bool `json:"allow_unencrypted,omitempty"`
+
 	// OPC UA endpoint URL.
 	Endpoint string `json:"endpoint"`
 
 	// Name of the environment variable holding that user's password. The password
 	// itself never appears in configuration.
 	PasswordEnv *string `json:"password_env,omitempty"`
+
+	// That user's password, encrypted with a key that only the control API and the
+	// runtimes hold. What is on the broker, in the database or in a backup is this,
+	// and never the password.
+	PasswordSealed *string `json:"password_sealed,omitempty"`
 
 	// Monitored-item queue size, so short pulses between samples are not lost.
 	QueueSize int `json:"queue_size,omitempty"`
@@ -1322,10 +1465,12 @@ type OpcuaSettings struct {
 	// source. The p95 latency target excludes this interval.
 	SamplingIntervalMs int `json:"sampling_interval_ms,omitempty"`
 
-	// None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
+	// None is refused unless allow_unencrypted is set, or the gateway runs with
+	// GW_ALLOW_INSECURE=1.
 	SecurityMode OpcuaSettingsSecurityMode `json:"security_mode"`
 
-	// None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
+	// None is refused unless allow_unencrypted is set, or the gateway runs with
+	// GW_ALLOW_INSECURE=1.
 	SecurityPolicy OpcuaSettingsSecurityPolicy `json:"security_policy"`
 
 	// Node IDs to monitor.
@@ -1418,8 +1563,16 @@ func (j *OpcuaSettings) UnmarshalJSON(value []byte) error {
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
 	}
+	if v, ok := raw["allow_unencrypted"]; !ok || v == nil {
+		plain.AllowUnencrypted = false
+	}
 	if matched, _ := regexp.MatchString(`^opc\.tcp://`, string(plain.Endpoint)); !matched {
 		return fmt.Errorf("field %s pattern match: must match %s", "Endpoint", `^opc\.tcp://`)
+	}
+	if plain.PasswordSealed != nil {
+		if matched, _ := regexp.MatchString(`^v1\.[A-Za-z0-9+/]+=*$`, string(*plain.PasswordSealed)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "PasswordSealed", `^v1\.[A-Za-z0-9+/]+=*$`)
+		}
 	}
 	if v, ok := raw["queue_size"]; !ok || v == nil {
 		plain.QueueSize = 100.0

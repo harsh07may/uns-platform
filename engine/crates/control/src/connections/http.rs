@@ -15,7 +15,11 @@ use modelling::schema::{self, Action, Outcome};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{compile, key_for, problems, status, store, Connection, Retained, Runtime, Signal};
+use super::{
+    compile, key_for, password_goes_elsewhere, problems, question, status, store, Connection,
+    Retained, Runtime, Signal,
+};
+use crate::discover;
 use crate::gateways::model_warnings;
 use crate::http::AppState;
 use crate::identity::guard;
@@ -60,6 +64,7 @@ async fn views(
                 "id": c.id, "runtime": c.runtime, "key": c.key, "name": c.name,
                 "protocol": c.protocol, "enabled": c.enabled, "version": c.version,
                 "settings": c.settings, "signal_count": c.signals.len(),
+                "has_password": c.sealed_password.is_some(),
                 "status": status(c, &runtime, said, Utc::now(), s.horizon),
                 "created_at": c.created_at.to_rfc3339(), "created_by": c.created_by,
                 "updated_at": c.updated_at.to_rfc3339(), "updated_by": c.updated_by,
@@ -106,11 +111,40 @@ pub async fn get(
 
 /// What the trail keeps: the connection as it was saved.
 fn document(c: &Connection) -> Value {
+    let mut settings = c.settings.clone();
+    if let Some(settings) = settings.as_object_mut() {
+        // They are refused there, and a refusal is written down too.
+        settings.remove("password");
+        settings.remove("password_sealed");
+    }
     json!({
         "runtime": c.runtime, "key": c.key, "name": c.name, "protocol": c.protocol,
-        "enabled": c.enabled, "settings": c.settings, "signals": c.signals,
+        "enabled": c.enabled, "settings": settings, "signals": c.signals,
+        "has_password": c.sealed_password.is_some(),
     })
 }
+
+/// Seals a password that was typed. Nothing typed keeps the one there is, and
+/// an empty one takes it away.
+fn set_password(s: &AppState, c: &mut Connection, typed: Option<String>) -> Result<(), Response> {
+    match typed {
+        None => {}
+        Some(p) if p.is_empty() => c.sealed_password = None,
+        Some(p) => match &s.sealer {
+            Some(sealer) => c.sealed_password = Some(sealer.seal(&p)),
+            None => {
+                return Err(error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "this install has no key to store a password with; start it again so that it makes one",
+                ))
+            }
+        },
+    }
+    Ok(())
+}
+
+const TYPE_IT_AGAIN: &str =
+    "type the password again: it was for the address, username and encryption this connection had";
 
 async fn refuse(
     s: &AppState,
@@ -146,13 +180,14 @@ struct New {
     signals: Vec<Signal>,
     runtime: Option<String>,
     enabled: Option<bool>,
+    password: Option<String>,
 }
 
 pub async fn create(State(s): State<Arc<AppState>>, headers: HeaderMap, bytes: Bytes) -> Response {
     let p = try_or!(guard(&headers, &s, Permission::ConnectionWrite).await);
     let b: New = try_or!(body(&headers, &bytes));
     let now = Utc::now();
-    let c = Connection {
+    let mut c = Connection {
         id: 0,
         runtime: b.runtime.unwrap_or_else(|| super::DEFAULT_RUNTIME.into()),
         key: key_for(&b.name),
@@ -161,12 +196,14 @@ pub async fn create(State(s): State<Arc<AppState>>, headers: HeaderMap, bytes: B
         settings: b.settings,
         signals: b.signals,
         enabled: b.enabled.unwrap_or(true),
+        sealed_password: None,
         version: 1,
         created_at: now,
         created_by: p.actor().to_string(),
         updated_at: now,
         updated_by: p.actor().to_string(),
     };
+    try_or!(set_password(&s, &mut c, b.password));
     let found = problems(&c);
     if !found.is_empty() {
         return refuse(&s, Action::ConnectionCreate, &c, p.actor(), found).await;
@@ -196,6 +233,8 @@ struct Change {
     settings: Option<Value>,
     signals: Option<Vec<Signal>>,
     enabled: Option<bool>,
+    /// Left out, the stored one stays. Empty, it is taken away.
+    password: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -275,7 +314,15 @@ pub async fn update(
     after.signals = b.signals.unwrap_or(after.signals);
     after.enabled = b.enabled.unwrap_or(after.enabled);
 
-    let found = problems(&after);
+    let mut found = Vec::new();
+    if b.password.is_none()
+        && after.sealed_password.is_some()
+        && password_goes_elsewhere(&before.settings, &after.settings)
+    {
+        found.push(TYPE_IT_AGAIN.to_string());
+    }
+    try_or!(set_password(&s, &mut after, b.password));
+    found.extend(problems(&after));
     if !found.is_empty() {
         return refuse(&s, Action::ConnectionUpdate, &after, p.actor(), found).await;
     }
@@ -339,4 +386,94 @@ pub async fn delete(
     )
     .await;
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// A device somebody is setting up, or one that is stored and being looked at
+/// again.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ask {
+    protocol: String,
+    settings: Value,
+    runtime: Option<String>,
+    password: Option<String>,
+    /// The connection these settings are of, whose stored password is used if
+    /// none is typed and it is for the same address.
+    id: Option<i64>,
+    /// Where in the device to look.
+    path: Option<String>,
+}
+
+async fn ask(
+    s: &AppState,
+    headers: &HeaderMap,
+    bytes: &Bytes,
+    is_test: bool,
+) -> Result<Value, Response> {
+    let p = guard(headers, s, Permission::ConnectionWrite).await?;
+    let b: Ask = body(headers, bytes)?;
+    let stored = match b.id {
+        Some(id) => Some(
+            store::get(&s.db, id)
+                .await
+                .map_err(unavailable)?
+                .ok_or_else(not_found)?,
+        ),
+        None => None,
+    };
+    let now = Utc::now();
+    let mut c = Connection {
+        id: 0,
+        runtime: b.runtime.unwrap_or_else(|| super::DEFAULT_RUNTIME.into()),
+        key: "test".into(),
+        name: "test".into(),
+        protocol: b.protocol,
+        settings: b.settings,
+        signals: vec![],
+        enabled: true,
+        sealed_password: None,
+        version: 1,
+        created_at: now,
+        created_by: String::new(),
+        updated_at: now,
+        updated_by: String::new(),
+    };
+    let mut found = Vec::new();
+    if let Some(stored) = stored {
+        c.runtime = stored.runtime;
+        c.sealed_password = stored.sealed_password;
+        if c.sealed_password.is_some()
+            && b.password.is_none()
+            && password_goes_elsewhere(&stored.settings, &c.settings)
+        {
+            found.push(TYPE_IT_AGAIN.to_string());
+        }
+    }
+    set_password(s, &mut c, b.password)?;
+    found.extend(problems(&c));
+    if !found.is_empty() {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "error": "these settings cannot be tried", "problems": found })),
+        )
+            .into_response());
+    }
+    let mut answer =
+        discover::ask(s, &p, &c.runtime, &question(&c, is_test, b.path.as_deref())).await?;
+    // The runtime names the source it is speaking of, and this one is nameless.
+    if let Some(why) = answer["error"].as_str() {
+        answer["error"] = json!(why.strip_prefix("source test: ").unwrap_or(why));
+    }
+    Ok(answer)
+}
+
+/// Whether the device answers, before anything is saved.
+pub async fn test(State(s): State<Arc<AppState>>, headers: HeaderMap, bytes: Bytes) -> Response {
+    let answer = try_or!(ask(&s, &headers, &bytes, true).await);
+    Json(json!({ "ok": answer["status"] == "ok", "reason": answer["error"] })).into_response()
+}
+
+/// What the device has to collect.
+pub async fn browse(State(s): State<Arc<AppState>>, headers: HeaderMap, bytes: Bytes) -> Response {
+    Json(try_or!(ask(&s, &headers, &bytes, false).await)).into_response()
 }

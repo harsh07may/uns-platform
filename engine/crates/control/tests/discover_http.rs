@@ -125,6 +125,7 @@ async fn rig_with(recorder: Arc<Recorder>) -> Rig {
         figures: Arc::clone(&figures),
         link: Arc::new(Link::new()),
         pending: Arc::clone(&pending),
+        sealer: None,
     });
     Rig {
         app: router(state),

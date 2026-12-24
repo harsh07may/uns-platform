@@ -108,22 +108,25 @@
 
 **Files:** `deploy/init/init.sh`, `schemas/gateway-config.schema.json` and `discovery-request.schema.json` (`password_sealed` beside `password_env`), `gateway/internal/seal`, `engine/crates/control/src/seal.rs`.
 
-- [ ] One set of vectors, sealed in Rust and opened in Go
-- [ ] No reply, log line, audit row or retained message contains the password. The API says only `has_password`
+- [x] One set of vectors, sealed in Rust and opened in Go
+- [x] No reply, log line, audit row or retained message contains the password. The API says only `has_password`
+- [x] The sealed form is not shown or accepted either, and a stored password has to be typed again when the address, username or encryption changes. Otherwise anybody who may edit a connection could point it at a machine of their own and have the runtime hand the password over
 
 ### Task B4: accepting an unencrypted device (D7)
 
-- [ ] `allow_unencrypted` on the OPC UA and MQTT settings. Without it an unencrypted connection is refused before it is saved, with a sentence that names the tick
+- [x] `allow_unencrypted` on the OPC UA and MQTT settings. Without it an unencrypted connection is refused before it is saved, with a sentence that names the tick
 
 ### Task B5: Test connection
 
-- [ ] `mode: "connect"` on the discovery request: opens a session, or a TCP connection for Modbus, and answers without listing anything. `POST /v1/connections:test`, before anything is saved
+- [x] `mode: "connect"` on the discovery request: opens a session, or a TCP connection for Modbus, and answers without listing anything. `POST /v1/connections:test`, before anything is saved
 
 ### Task B6: existing gateway configurations become connections
 
-- [ ] On first start with no connections, each retained `desired` is imported once: a connection per source, keyed by its `source_id`, so no line's lineage changes. Compiling the result gives the same document back
+- [x] On first start with no connections, each retained `desired` is imported once: a connection per source, keyed by its `source_id`, so no line's lineage changes. Compiling the result gives the same document back
 
 ## Part C: the console
+
+B and C ship together. After B alone there is no way in the console to accept an unencrypted device, and the old gateway form is refused for a runtime that has connections.
 
 ### Task C1: Connect, Model, Explore, Admin
 

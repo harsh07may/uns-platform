@@ -29,6 +29,7 @@ pub mod identity;
 pub mod metrics;
 pub mod overview;
 pub mod publish;
+pub mod seal;
 pub mod store;
 pub mod write;
 

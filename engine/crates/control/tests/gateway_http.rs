@@ -184,6 +184,7 @@ async fn rig(cache: Cache, recorder: Arc<Recorder>) -> Rig {
         figures: Arc::clone(&figures),
         link: Arc::new(Link::new()),
         pending: Default::default(),
+        sealer: None,
     });
     Rig {
         app: router(state),

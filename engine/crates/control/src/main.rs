@@ -69,6 +69,14 @@ struct Args {
     #[arg(long, env = "CONTROL_SECURE_COOKIES", default_value_t = false)]
     secure_cookies: bool,
 
+    /// The key device passwords are sealed with. The runtimes have the same.
+    #[arg(
+        long,
+        env = "CONTROL_PASSWORD_KEY",
+        default_value = "/secrets/password-key"
+    )]
+    password_key: String,
+
     /// The UNS topic prefixes the broker's ACL lets the modelling engine
     /// publish to, repeatable or comma-separated.
     ///
@@ -206,6 +214,7 @@ async fn main() -> Result<()> {
         figures,
         link,
         pending,
+        sealer: password_key(&args.password_key)?,
     });
 
     tokio::spawn(control::connections::publish::run(Arc::clone(&state)));
@@ -216,6 +225,24 @@ async fn main() -> Result<()> {
     tracing::info!(listen = %args.listen, "control API up");
     axum::serve(listener, router(state)).await?;
     Ok(())
+}
+
+/// The key for device passwords. An install without one runs, and refuses to
+/// store a password.
+fn password_key(path: &str) -> Result<Option<control::seal::Sealer>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => control::seal::Sealer::parse(&text)
+            .map(Some)
+            .map_err(|e| anyhow::anyhow!("{path}: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tracing::warn!(
+                path,
+                "there is no key for device passwords, so none can be stored"
+            );
+            Ok(None)
+        }
+        Err(e) => Err(e).with_context(|| format!("reading {path}")),
+    }
 }
 
 async fn connect_database(url: &str) -> Result<tokio_postgres::Client> {

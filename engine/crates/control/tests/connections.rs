@@ -2,7 +2,8 @@
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use control::connections::{
-    compile, key_for, problems, status, Connection, Retained, Runtime, Signal,
+    compile, from_configuration, key_for, password_goes_elsewhere, problems, question, status,
+    Connection, Retained, Runtime, Signal,
 };
 use serde_json::{json, Value};
 
@@ -31,6 +32,7 @@ fn connection(key: &str, protocol: &str, settings: Value, signals: Vec<Signal>) 
         settings,
         signals,
         enabled: true,
+        sealed_password: None,
         version: 1,
         created_at: now(),
         created_by: "t".into(),
@@ -293,4 +295,139 @@ fn a_connection_says_the_first_thing_that_is_true_of_it() {
         state(&press(), &sent, &before, Some(&up)).state,
         "connected"
     );
+}
+
+#[test]
+fn reading_a_device_in_the_clear_has_to_be_accepted_for_that_device() {
+    let mut plain = press();
+    plain.settings["security_policy"] = json!("None");
+    plain.settings["security_mode"] = json!("None");
+    let mut half = press();
+    half.settings["security_mode"] = json!("None");
+    let mut broker = scada();
+    broker.settings["broker"] = json!("mqtt://scada:1883");
+    for mut c in [plain, half, broker] {
+        let found = problems(&c);
+        assert!(found[0].contains("without encryption"), "{found:?}");
+        c.settings["allow_unencrypted"] = json!(false);
+        assert!(!problems(&c).is_empty(), "saying no is not accepting it");
+        c.settings["allow_unencrypted"] = json!(true);
+        assert_eq!(problems(&c), Vec::<String>::new());
+        // The runtime is told too, or it would refuse the device itself.
+        let doc = compile("edge", &[c.clone()], 1);
+        assert_eq!(doc["sources"][0][&c.protocol]["allow_unencrypted"], true);
+    }
+    assert!(problems(&oven()).is_empty(), "Modbus offers nothing else");
+}
+
+#[test]
+fn a_password_is_for_the_runtime_and_needs_a_username() {
+    let mut c = press();
+    c.settings["username"] = json!("reader");
+    assert!(problems(&c)[0].contains("needs a password"));
+    c.sealed_password = Some("v1.c2VhbGVk".into());
+    assert_eq!(problems(&c), Vec::<String>::new());
+    let doc = compile("edge", &[c.clone()], 1);
+    assert_eq!(doc["sources"][0]["opcua"]["password_sealed"], "v1.c2VhbGVk");
+    contracts::shape::validate_document(&doc).unwrap();
+    c.settings["username"] = json!(" ");
+    assert!(problems(&c)[0].contains("needs a username"));
+
+    // Put in the wrong place, it must not be repeated in the answer.
+    for key in ["password", "password_sealed"] {
+        let mut c = press();
+        c.settings[key] = json!("hunter2");
+        let found = problems(&c).join(" ");
+        assert!(found.contains("beside the settings"), "{found}");
+        assert!(!found.contains("hunter2"), "{found}");
+    }
+}
+
+#[test]
+fn a_stored_password_stays_with_the_address_it_was_typed_for() {
+    let before = press().settings;
+    for (key, value) in [
+        ("endpoint", json!("opc.tcp://mine:4840")),
+        ("username", json!("admin")),
+        ("security_mode", json!("None")),
+        ("allow_unencrypted", json!(true)),
+    ] {
+        let mut after = before.clone();
+        after[key] = value;
+        assert!(password_goes_elsewhere(&before, &after), "{key}");
+    }
+    let (before, mut after) = (scada().settings, scada().settings);
+    after["broker"] = json!("mqtts://mine:8883");
+    assert!(password_goes_elsewhere(&before, &after));
+    let mut after = before.clone();
+    after["topic_filter"] = json!("plant/hall/#");
+    assert!(!password_goes_elsewhere(&before, &after));
+}
+
+/// Every question this service can ask is one a runtime answers.
+#[test]
+fn a_question_about_a_device_keeps_to_the_contract() {
+    for mut c in [press(), oven(), scada()] {
+        c.settings["username"] = json!("reader");
+        c.sealed_password = Some("v1.c2VhbGVk".into());
+        if c.protocol == "modbus_tcp" {
+            c.settings.as_object_mut().unwrap().remove("username");
+            c.settings["port"] = json!(1502);
+            c.sealed_password = None;
+        }
+        for test in [true, false] {
+            let mut q = question(&c, test, (!test).then_some("ns=2;s=Folder"));
+            q["gateway_id"] = json!("edge");
+            q["correlation_id"] = json!("0123456789abcdef");
+            contracts::discovery::validate_request(&q).unwrap_or_else(|p| panic!("{q}: {p:?}"));
+            assert_eq!(q["mode"], if test { "connect" } else { "browse" });
+        }
+    }
+    let q = question(&press(), true, None);
+    assert_eq!(q["opcua"]["endpoint"], "opc.tcp://press:4840");
+    assert_eq!(
+        question(&oven(), true, None)["modbus_tcp"]["host"],
+        "10.0.0.5"
+    );
+    assert_eq!(
+        question(&scada(), true, None)["mqtt"]["broker_url"],
+        "mqtts://scada:8883"
+    );
+}
+
+/// What an install reads must not change because of how it is written down.
+#[test]
+fn a_configuration_becomes_the_connections_that_make_it() {
+    let examples = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../schemas/examples/valid/gateway-config"
+    );
+    let mut seen = 0;
+    for entry in std::fs::read_dir(examples).unwrap() {
+        let path = entry.unwrap().path();
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let found = from_configuration(&doc);
+        for c in &found {
+            assert_eq!(problems(c), Vec::<String>::new(), "{path:?}: {}", c.key);
+        }
+        let runtime = doc["gateway_id"].as_str().unwrap();
+        let mut made = compile(runtime, &found, doc["revision"].as_i64().unwrap());
+        // The one thing added: that reading it in the clear was accepted.
+        for source in made["sources"].as_array_mut().unwrap() {
+            let protocol = source["protocol"].as_str().unwrap().to_string();
+            source[&protocol]
+                .as_object_mut()
+                .unwrap()
+                .remove("allow_unencrypted");
+        }
+        assert_eq!(made, doc, "{path:?}");
+        seen += found.len();
+    }
+    assert!(seen >= 4, "only {seen} sources in the examples");
+
+    let mut plain = compile("edge", &[press()], 1);
+    plain["sources"][0]["opcua"]["security_policy"] = json!("None");
+    let c = &from_configuration(&plain)[0];
+    assert_eq!(c.settings["allow_unencrypted"], true);
+    assert_eq!(problems(c), Vec::<String>::new());
 }

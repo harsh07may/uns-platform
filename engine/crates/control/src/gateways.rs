@@ -437,6 +437,12 @@ pub async fn put_config(
     if let Err(p) = addressed_to(&doc, &gateway) {
         problems.push(p);
     }
+    if String::from_utf8_lossy(&body).contains("password_sealed") {
+        problems.push(
+            "password_sealed is not the caller's to send; a connection stores its password itself"
+                .to_string(),
+        );
+    }
     match contracts::shape::validate_document(&doc) {
         Ok(_) => {}
         Err(p) => problems.extend(p),

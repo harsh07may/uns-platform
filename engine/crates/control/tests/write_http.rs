@@ -253,6 +253,7 @@ async fn rig(scope: &str, writable: &[&str], configs: &[(&str, Value)]) -> Rig {
         figures: Arc::clone(&figures),
         link: Arc::new(Link::new()),
         pending: Default::default(),
+        sealer: None,
     });
     Rig {
         app: router(state),

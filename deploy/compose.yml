@@ -110,9 +110,6 @@ services:
       GW_KEY: /secrets/tls.key
       GW_DATA_DIR: /var/lib/uns-gateway
       GW_METRICS_ADDR: ":9101"
-      # Off: an OPC UA server or MQTT broker that offers no encryption is
-      # refused, and the console says so. See .env.example.
-      GW_ALLOW_INSECURE: ${ALLOW_UNENCRYPTED_DEVICES:-0}
     volumes:
       - *edge-secrets
       # Readings that could not be delivered yet. They survive a restart.

@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{compile, store, Connection, Runtime};
+use super::{compile, from_configuration, store, Connection, Runtime};
 use crate::gateways::{desired_topic, Floor};
 use crate::http::AppState;
 
@@ -30,7 +30,11 @@ pub async fn run(s: Arc<AppState>) {
         if up < SETTLED {
             continue;
         }
-        match publish_waiting(&s).await {
+        let done = match import(&s).await {
+            Ok(()) => publish_waiting(&s).await,
+            Err(e) => Err(e),
+        };
+        match done {
             Ok(_) => failing = false,
             Err(e) if !failing => {
                 failing = true;
@@ -39,6 +43,25 @@ pub async fn run(s: Arc<AppState>) {
             Err(_) => {}
         }
     }
+}
+
+/// Makes connections of the configurations that were written before there were
+/// any, so that what an install already reads is there to be seen and changed.
+pub async fn import(s: &AppState) -> Result<(), String> {
+    let e = |e: tokio_postgres::Error| e.to_string();
+    if !store::import_is_due(&s.db).await.map_err(e)? {
+        return Ok(());
+    }
+    let written = s.cache.read().await.desired.clone();
+    let found: Vec<Connection> = written.values().flat_map(from_configuration).collect();
+    store::import(&s.db, &found).await.map_err(e)?;
+    if !found.is_empty() {
+        tracing::info!(
+            connections = found.len(),
+            "made connections of the configurations there were"
+        );
+    }
+    Ok(())
 }
 
 /// Publishes for every runtime that is waiting, and says how many it did.

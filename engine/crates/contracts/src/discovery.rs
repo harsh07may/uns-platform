@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-use crate::discovery_request::{DiscoveryRequest, DiscoveryRequestProtocol};
+use crate::discovery_request::{DiscoveryRequest, DiscoveryRequestMode, DiscoveryRequestProtocol};
 use crate::discovery_response::{DiscoveryResponse, DiscoveryResponseStatus};
 
 const REQUEST_SCHEMA: &str = include_str!("../../../../schemas/discovery-request.schema.json");
@@ -87,12 +87,12 @@ pub fn check_request(r: &DiscoveryRequest) -> Result<(), Vec<String>> {
 }
 
 /// Exactly one connection object, matching `protocol` -- except for
-/// modbus_tcp, which carries none.
+/// a browse over modbus_tcp, which carries none.
 ///
 /// The asymmetry is the contract. Modbus TCP has no discovery, so there is
-/// nothing to connect to and no block to carry; a request naming it is
-/// answered with a refusal, which is the answer the form shows as the reason it
-/// asks for a register map by hand.
+/// nothing to browse and no block to carry; a request to is answered with a
+/// refusal, which is the answer the form shows as the reason it asks for a
+/// register map by hand. Whether the device is there can be asked all the same.
 fn exactly_one_connection_block(r: &DiscoveryRequest, problems: &mut Vec<String>) {
     let id = r.source_id.as_str();
     let mut present: Vec<&str> = Vec::new();
@@ -102,8 +102,12 @@ fn exactly_one_connection_block(r: &DiscoveryRequest, problems: &mut Vec<String>
     if r.mqtt.is_some() {
         present.push("mqtt");
     }
+    if r.modbus_tcp.is_some() {
+        present.push("modbus_tcp");
+    }
 
-    if r.protocol == DiscoveryRequestProtocol::ModbusTcp {
+    let browse = r.mode != DiscoveryRequestMode::Connect;
+    if browse && r.protocol == DiscoveryRequestProtocol::ModbusTcp {
         if !present.is_empty() {
             problems.push(format!(
                 "source {id}: protocol is \"modbus_tcp\", which has no discovery and \
@@ -117,7 +121,7 @@ fn exactly_one_connection_block(r: &DiscoveryRequest, problems: &mut Vec<String>
     let want = match r.protocol {
         DiscoveryRequestProtocol::Opcua => "opcua",
         DiscoveryRequestProtocol::Mqtt => "mqtt",
-        DiscoveryRequestProtocol::ModbusTcp => unreachable!("handled above"),
+        DiscoveryRequestProtocol::ModbusTcp => "modbus_tcp",
     };
     match present.len() {
         0 => problems.push(format!(

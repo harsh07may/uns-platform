@@ -162,7 +162,7 @@ func (c *collector) forNode(nodeID string) []Sample {
 	defer c.mu.Unlock()
 	var out []Sample
 	for _, s := range c.samples {
-		if s.NodeID == nodeID {
+		if s.Address == nodeID {
 			out = append(out, s)
 		}
 	}
@@ -197,7 +197,7 @@ func run(t *testing.T, cfg contracts.Source, allowInsecure bool) *collector {
 
 	go func() {
 		defer close(done)
-		if err := Run(ctx, cfg, allowInsecure, samples, c.state); err != nil {
+		if err := (Driver{AllowInsecure: allowInsecure}).Run(ctx, cfg, samples, c.state); err != nil {
 			t.Logf("source stopped: %v", err)
 		}
 	}()

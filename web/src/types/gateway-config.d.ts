@@ -40,11 +40,11 @@ export interface OpcuaSettings {
    */
   endpoint: string;
   /**
-   * None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
+   * None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.
    */
   security_policy: "Basic256Sha256" | "None";
   /**
-   * None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
+   * None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.
    */
   security_mode: "SignAndEncrypt" | "None";
   /**
@@ -61,6 +61,14 @@ export interface OpcuaSettings {
    * Name of the environment variable holding that user's password. The password itself never appears in configuration.
    */
   password_env?: string;
+  /**
+   * That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password.
+   */
+  password_sealed?: string;
+  /**
+   * Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused.
+   */
+  allow_unencrypted?: boolean;
   /**
    * Requested sampling interval for this source's tags. 0 asks the server for its fastest. It governs sampling only: the subscription's publishing interval is fixed and short, so raising this adds no delay for the other tags in the source. The p95 latency target excludes this interval.
    */
@@ -162,4 +170,12 @@ export interface MqttSettings {
    * Name of the environment variable holding that user's password. The password itself never appears in configuration.
    */
   password_env?: string;
+  /**
+   * That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password.
+   */
+  password_sealed?: string;
+  /**
+   * Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused.
+   */
+  allow_unencrypted?: boolean;
 }

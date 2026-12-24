@@ -105,6 +105,13 @@ type Browser interface {
 	Browse(ctx context.Context, req contracts.DiscoveryRequest) ([]Node, error)
 }
 
+// Checker is a driver that can say whether a device answers with these
+// settings, without listing or reading anything on it. It is what "Test
+// connection" asks, before the settings are saved.
+type Checker interface {
+	Check(ctx context.Context, req contracts.DiscoveryRequest) error
+}
+
 // Node is one entry in a source's address space.
 //
 // This is the seam's own shape, kept in plain strings so a driver can fill it

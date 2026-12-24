@@ -6,10 +6,10 @@ import (
 	"fmt"
 
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eclipse/paho.golang/autopaho"
@@ -41,9 +41,22 @@ const defaultObserveMs = 3000
 // filter the moment the subscription is made, so a plant that retains its last
 // values is discovered almost in full, immediately. One that does not is
 // discovered at the rate it publishes.
-func (d Driver) Browse(
+func (d Driver) Browse(ctx context.Context, req contracts.DiscoveryRequest) ([]driver.Node, error) {
+	return d.observe(ctx, req, func(m *contracts.MqttConnection) time.Duration {
+		return time.Duration(observeMs(m)) * time.Millisecond
+	})
+}
+
+// Check connects, subscribes to the filter and leaves again.
+func (d Driver) Check(ctx context.Context, req contracts.DiscoveryRequest) error {
+	_, err := d.observe(ctx, req, func(*contracts.MqttConnection) time.Duration { return 0 })
+	return err
+}
+
+func (d Driver) observe(
 	ctx context.Context,
 	req contracts.DiscoveryRequest,
+	window func(*contracts.MqttConnection) time.Duration,
 ) ([]driver.Node, error) {
 	if req.Protocol != contracts.DiscoveryRequestProtocolMqtt || req.Mqtt == nil {
 		return nil, fmt.Errorf("source %s is not an mqtt discovery request", req.SourceId)
@@ -57,9 +70,9 @@ func (d Driver) Browse(
 	if err := contracts.ValidateDiscoveryRequest(req); err != nil {
 		return nil, discover.Refuse("%s", err.Error())
 	}
-	// Refused rather than failed: no retry makes an unencrypted broker
-	// acceptable to a gateway started without the opt-in.
-	if err := insecureRefusal(m.BrokerUrl, d.AllowInsecure); err != nil {
+	// Refused rather than failed: no retry makes an unencrypted broker one
+	// that somebody accepted.
+	if err := insecureRefusal(m.BrokerUrl, d.AllowInsecure || m.AllowUnencrypted); err != nil {
 		return nil, discover.Refuse("source %s: %s", req.SourceId, err.Error())
 	}
 
@@ -69,19 +82,11 @@ func (d Driver) Browse(
 			req.SourceId, m.BrokerUrl, err)
 	}
 
-	var password []byte
-	if m.PasswordEnv != nil && *m.PasswordEnv != "" {
-		v, ok := os.LookupEnv(*m.PasswordEnv)
-		if !ok {
-			return nil, discover.Refuse(
-				"source %s: %s is not set in the environment; the password itself "+
-					"never appears in a request, so there is nothing to connect with",
-				req.SourceId, *m.PasswordEnv)
-		}
-		password = []byte(v)
+	password, err := d.Passwords.Password(m.PasswordSealed, m.PasswordEnv)
+	if err != nil {
+		return nil, discover.Refuse("source %s: %s", req.SourceId, err)
 	}
 
-	window := time.Duration(observeMs(m)) * time.Millisecond
 	seen := &observed{first: make(map[string]int)}
 
 	// A connection of its own, with a client id of its own, so a browse cannot
@@ -89,6 +94,7 @@ func (d Driver) Browse(
 	// a broker closes the older session when a second connection claims the
 	// same id, and that would stop collection to run a browse.
 	connected := make(chan struct{})
+	var lastError atomic.Pointer[error]
 	var once sync.Once
 	cfg := autopaho.ClientConfig{
 		ServerUrls:                    []*url.URL{u},
@@ -97,7 +103,7 @@ func (d Driver) Browse(
 		SessionExpiryInterval:         0,
 		ConnectTimeout:                10 * time.Second,
 		ConnectUsername:               deref(m.Username),
-		ConnectPassword:               password,
+		ConnectPassword:               []byte(password),
 		TlsCfg:                        tlsConfig(u.Hostname()),
 		OnConnectionUp: func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
 			sub, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -116,6 +122,7 @@ func (d Driver) Browse(
 			// time someone asked to listen for.
 			once.Do(func() { close(connected) })
 		},
+		OnConnectError: func(err error) { lastError.Store(&err) },
 		ClientConfig: paho.ClientConfig{
 			ClientID: d.browseClientID(req),
 			OnPublishReceived: []func(paho.PublishReceived) (bool, error){
@@ -143,13 +150,16 @@ func (d Driver) Browse(
 	case <-ctx.Done():
 		// The budget ran out before the broker answered at all. A failure, not
 		// a refusal: the broker may simply have been busy.
+		if why := lastError.Load(); why != nil {
+			return nil, fmt.Errorf("source %s: %w", req.SourceId, *why)
+		}
 		return nil, fmt.Errorf(
 			"source %s: %s did not accept a subscription to %q within the time allowed",
 			req.SourceId, m.BrokerUrl, m.TopicFilter)
 	}
 
 	select {
-	case <-time.After(window):
+	case <-time.After(window(m)):
 	case <-ctx.Done():
 		// Out of budget mid-window. What arrived so far is a true partial
 		// answer and is better than nothing, so it is returned rather than

@@ -185,6 +185,34 @@ func TestValidateRejectsInsecureUnlessAllowed(t *testing.T) {
 	if err := Validate(c, s); err != nil {
 		t.Errorf("security None must be accepted with GW_ALLOW_INSECURE: %v", err)
 	}
+
+	// Accepted for this one device, whatever the gateway's switch says.
+	s.AllowInsecure = false
+	c.Sources[0].Opcua.AllowUnencrypted = true
+	if err := Validate(c, s); err != nil {
+		t.Errorf("security None must be accepted for a device somebody accepted it for: %v", err)
+	}
+	broker := contracts.Source{SourceId: "b", Protocol: contracts.SourceProtocolMqtt,
+		Mqtt: &contracts.MqttSettings{Broker: "mqtt://b:1883", TopicFilter: "x/#"}}
+	c.Sources = append(c.Sources, broker)
+	if err := Validate(c, s); err == nil {
+		t.Error("accepting it for one device must not accept it for another")
+	}
+	c.Sources[1].Mqtt.AllowUnencrypted = true
+	if err := Validate(c, s); err != nil {
+		t.Errorf("an mqtt:// broker somebody accepted: %v", err)
+	}
+}
+
+// A password this gateway cannot open is a revision it cannot run, and is
+// reported as one instead of failing at every attempt to connect.
+func TestValidateOpensTheStoredPassword(t *testing.T) {
+	sealed := "v1.AAAA"
+	c := mustParse(t, secureConfig())
+	c.Sources[0].Opcua.PasswordSealed = &sealed
+	if err := Validate(c, settings(t)); err == nil || !strings.Contains(err.Error(), "password") {
+		t.Errorf("got %v, want the password named", err)
+	}
 }
 
 // Half-insecure is still insecure: a policy and a mode that disagree must not

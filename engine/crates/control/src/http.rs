@@ -62,6 +62,9 @@ pub struct AppState {
     /// here, between the handler that asked and the event loop that hears
     /// the reply.
     pub pending: Arc<crate::discover::Pending>,
+    /// Seals the device passwords people type. `None` when the install has no
+    /// key, and then a password is refused rather than stored in the clear.
+    pub sealer: Option<crate::seal::Sealer>,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -122,6 +125,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/v1/connections",
             get(crate::connections::http::list).post(crate::connections::http::create),
+        )
+        .route("/v1/connections:test", post(crate::connections::http::test))
+        .route(
+            "/v1/connections:browse",
+            post(crate::connections::http::browse),
         )
         .route(
             "/v1/connections/{id}",

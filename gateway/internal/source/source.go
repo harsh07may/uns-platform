@@ -22,7 +22,6 @@ import (
 	"log/slog"
 	"math/big"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -31,6 +30,7 @@ import (
 
 	"uns/gateway/internal/contracts"
 	"uns/gateway/internal/driver"
+	"uns/gateway/internal/seal"
 )
 
 // Sample and StateFunc are the neutral types, re-exported so this package's
@@ -42,20 +42,17 @@ type (
 
 // Driver is the OPC UA driver, for the supervisor to dispatch to.
 type Driver struct {
-	// AllowInsecure permits an unencrypted session. It is a gateway-wide
-	// setting, not a per-source one -- a configuration cannot turn encryption
-	// off for itself -- so it is bound here, when the driver is constructed,
-	// rather than read from the source.
+	// AllowInsecure permits an unencrypted session to any device. It is for
+	// the test stack. Otherwise each device needs somebody to have accepted
+	// that for it: `allow_unencrypted` in its own settings.
 	AllowInsecure bool
+
+	// Passwords opens the ones people typed into the console.
+	Passwords seal.Key
 }
 
 // Protocol answers to the `protocol` discriminator in gateway-config.
 func (Driver) Protocol() string { return "opcua" }
-
-// Run satisfies driver.Driver.
-func (d Driver) Run(ctx context.Context, cfg contracts.Source, out chan<- Sample, state StateFunc) error {
-	return Run(ctx, cfg, d.AllowInsecure, out, state)
-}
 
 // quality maps an OPC UA status code onto the platform's two-value quality.
 //
@@ -82,10 +79,9 @@ const (
 // value changes to out. It reconnects with exponential backoff and
 // re-subscribes, and returns only when ctx is done: an OPC UA server that
 // restarts, or a PLC put into STOP, must not end the gateway's work.
-func Run(
+func (d Driver) Run(
 	ctx context.Context,
 	cfg contracts.Source,
-	allowInsecure bool,
 	out chan<- Sample,
 	state StateFunc,
 ) error {
@@ -99,13 +95,12 @@ func Run(
 		return fmt.Errorf("source %s has no tags", cfg.SourceId)
 	}
 
-	// An unencrypted configuration without the gateway-wide opt-in can never
-	// succeed, so it is refused here rather than inside an attempt. Left to
-	// the retry loop it would be indistinguishable from an unreachable server:
-	// the deploy would sit out connectWait and then be reported failed, with
-	// the actual reason only in the log.
+	// An unencrypted session nobody accepted can never succeed, so it is
+	// refused here rather than inside an attempt. Left to the retry loop it
+	// would look like a server that cannot be reached.
 	conn := connectionOf(cfg)
-	if err := insecureRefusal(conn, allowInsecure); err != nil {
+	conn.key = d.Passwords
+	if err := insecureRefusal(conn, d.AllowInsecure); err != nil {
 		return err
 	}
 
@@ -127,7 +122,7 @@ func Run(
 			return nil
 		}
 
-		connected, err := session(ctx, cfg, allowInsecure, out, state, certDER, key)
+		connected, err := session(ctx, cfg, conn, d.AllowInsecure, out, state, certDER, key)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -179,6 +174,7 @@ func Run(
 func session(
 	ctx context.Context,
 	cfg contracts.Source,
+	conn connection,
 	allowInsecure bool,
 	out chan<- Sample,
 	state StateFunc,
@@ -187,7 +183,7 @@ func session(
 ) (bool, error) {
 	sourceID := string(cfg.SourceId)
 
-	opts, err := clientOptions(ctx, connectionOf(cfg), allowInsecure, certDER, key)
+	opts, err := clientOptions(ctx, conn, allowInsecure, certDER, key)
 	if err != nil {
 		return false, err
 	}
@@ -417,21 +413,25 @@ type connection struct {
 	policy      string
 	mode        string
 	username    string
-	passwordEnv string
+	sealed      *string
+	passwordEnv *string
+	// Somebody accepted that this device is read without encryption.
+	allowUnencrypted bool
+	key              seal.Key
 }
 
 func connectionOf(cfg contracts.Source) connection {
 	c := connection{
-		sourceID: string(cfg.SourceId),
-		endpoint: string(cfg.Opcua.Endpoint),
-		policy:   string(cfg.Opcua.SecurityPolicy),
-		mode:     string(cfg.Opcua.SecurityMode),
+		sourceID:         string(cfg.SourceId),
+		endpoint:         string(cfg.Opcua.Endpoint),
+		policy:           string(cfg.Opcua.SecurityPolicy),
+		mode:             string(cfg.Opcua.SecurityMode),
+		sealed:           cfg.Opcua.PasswordSealed,
+		passwordEnv:      cfg.Opcua.PasswordEnv,
+		allowUnencrypted: cfg.Opcua.AllowUnencrypted,
 	}
 	if cfg.Opcua.Username != nil {
 		c.username = *cfg.Opcua.Username
-	}
-	if cfg.Opcua.PasswordEnv != nil {
-		c.passwordEnv = *cfg.Opcua.PasswordEnv
 	}
 	return c
 }
@@ -447,16 +447,16 @@ func connectionOfRequest(req contracts.DiscoveryRequest) connection {
 		return connection{sourceID: req.SourceId}
 	}
 	c := connection{
-		sourceID: req.SourceId,
-		endpoint: string(req.Opcua.Endpoint),
-		policy:   string(req.Opcua.SecurityPolicy),
-		mode:     string(req.Opcua.SecurityMode),
+		sourceID:         req.SourceId,
+		endpoint:         string(req.Opcua.Endpoint),
+		policy:           string(req.Opcua.SecurityPolicy),
+		mode:             string(req.Opcua.SecurityMode),
+		sealed:           req.Opcua.PasswordSealed,
+		passwordEnv:      req.Opcua.PasswordEnv,
+		allowUnencrypted: req.Opcua.AllowUnencrypted,
 	}
 	if req.Opcua.Username != nil {
 		c.username = *req.Opcua.Username
-	}
-	if req.Opcua.PasswordEnv != nil {
-		c.passwordEnv = *req.Opcua.PasswordEnv
 	}
 	return c
 }
@@ -472,7 +472,7 @@ func needsCertificate(c connection) bool {
 // Either half being None drops protection, so the two are checked together
 // rather than letting a mixed pair pass whichever branch it is not caught by.
 func insecureRefusal(c connection, allowInsecure bool) error {
-	if allowInsecure {
+	if allowInsecure || c.allowUnencrypted {
 		return nil
 	}
 	if c.policy != string(contracts.OpcuaSettingsSecurityPolicyNone) &&
@@ -480,8 +480,8 @@ func insecureRefusal(c connection, allowInsecure bool) error {
 		return nil
 	}
 	return fmt.Errorf(
-		"source %s: security_policy %q with security_mode %q is unencrypted "+
-			"and GW_ALLOW_INSECURE is not set", c.sourceID, c.policy, c.mode)
+		"source %s: security_policy %q with security_mode %q is unencrypted, "+
+			"and nobody has accepted that for this device", c.sourceID, c.policy, c.mode)
 }
 
 // clientOptions builds the gopcua options for one attempt. Security is taken
@@ -540,14 +540,13 @@ func authOption(c connection) (opcua.Option, ua.UserTokenType, error) {
 	if c.username == "" {
 		return opcua.AuthAnonymous(), ua.UserTokenTypeAnonymous, nil
 	}
-	if c.passwordEnv == "" {
-		return nil, 0, fmt.Errorf("source %s: username %q without password_env",
-			c.sourceID, c.username)
+	password, err := c.key.Password(c.sealed, c.passwordEnv)
+	if err != nil {
+		return nil, 0, fmt.Errorf("source %s: %w", c.sourceID, err)
 	}
-	password := os.Getenv(c.passwordEnv)
 	if password == "" {
-		return nil, 0, fmt.Errorf("source %s: %s is not set in the environment",
-			c.sourceID, c.passwordEnv)
+		return nil, 0, fmt.Errorf("source %s: username %q without a password",
+			c.sourceID, c.username)
 	}
 	return opcua.AuthUsername(c.username, password), ua.UserTokenTypeUserName, nil
 }

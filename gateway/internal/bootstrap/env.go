@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"uns/gateway/internal/seal"
 )
 
 // Settings are the bootstrap settings, all of them fixed for the lifetime of
@@ -25,9 +27,15 @@ type Settings struct {
 	// AllowInsecure permits OPC UA security policy and mode None, for test and
 	// development only. Off unless the environment says otherwise explicitly.
 	AllowInsecure bool
+
+	// PasswordKey opens the device passwords people type into the console.
+	PasswordKey seal.Key
 }
 
-const defaultMetricsAddr = ":9101"
+const (
+	defaultMetricsAddr = ":9101"
+	defaultPasswordKey = "/secrets/password-key"
+)
 
 // FromEnv reads the bootstrap settings. Every connection setting is required:
 // a gateway with a missing certificate path or broker URL cannot do anything
@@ -69,6 +77,15 @@ func FromEnv() (Settings, error) {
 	if s.MetricsAddr == "" {
 		s.MetricsAddr = defaultMetricsAddr
 	}
+	path := os.Getenv("GW_PASSWORD_KEY")
+	if path == "" {
+		path = defaultPasswordKey
+	}
+	key, err := seal.Load(path)
+	if err != nil {
+		return Settings{}, err
+	}
+	s.PasswordKey = key
 	return s, nil
 }
 

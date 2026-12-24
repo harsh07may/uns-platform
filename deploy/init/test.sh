@@ -120,13 +120,29 @@ given_secrets_are_used() {
 ca_key_stays_private() {
     init SITE=plant-1 >/dev/null || fail "init failed"
     [[ "$(cd "$STATE" && find . -name 'ca.key')" == ./pki/ca.key ]] || fail "ca.key is in $(cd "$STATE" && find . -name ca.key)"
-    local loose; loose=$(find "$STATE" -type f \( -name '*.key' -o -name '*password' -o -name '*token' \) -perm /077)
+    local loose; loose=$(find "$STATE" -type f \( -name '*.key' -o -name '*password' -o -name '*-key' -o -name '*token' \) -perm /077)
     [[ -z "$loose" ]] || fail "readable by others: $loose"
     [[ "$(stat -c %u "$STATE/broker/server.key" "$STATE/db/db-password" "$STATE/grafana/admin-password" "$STATE/edge/tls.key" | tr '\n' ' ')" == "1883 70 472 0 " ]] ||
         fail "wrong owners"
 }
 
-tests=(creates_every_file second_run_changes_nothing completes_a_half_finished_run
+the_password_key_is_shared_with_runtimes_only() {
+    init SITE=plant-1 CLIENTS="edge site_b historian modelling control broker tester" >/dev/null || fail "first run"
+    local key; key=$(cat "$STATE/control/password-key")
+    [[ "$key" =~ ^[0-9a-f]{64}$ ]] || fail "not a key: $key"
+    [[ "$(cd "$STATE" && find . -name password-key | sort | tr '\n' ' ')" == "./control/password-key ./edge/password-key ./site_b/password-key " ]] ||
+        fail "it is in $(cd "$STATE" && find . -name password-key | tr '\n' ' ')"
+    # Lost in one place, it comes back from another: a new one would leave
+    # every stored password unreadable.
+    rm "$STATE/control/password-key"
+    init SITE=plant-1 >/dev/null || fail "second run"
+    [[ "$(cat "$STATE/control/password-key")" == "$key" ]] || fail "control has another key"
+    rm "$STATE/edge/password-key"
+    init SITE=plant-1 >/dev/null || fail "third run"
+    [[ "$(cat "$STATE/edge/password-key")" == "$key" ]] || fail "edge has another key"
+}
+
+tests=(the_password_key_is_shared_with_runtimes_only creates_every_file second_run_changes_nothing completes_a_half_finished_run
     a_new_ca_reissues_every_certificate refuses_a_bad_site acl_follows_site
     says_why_openssl_failed given_secrets_are_used ca_key_stays_private)
 pids=()

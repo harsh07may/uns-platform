@@ -86,6 +86,27 @@ put grafana/db-password $grafana < "$state/db/db-password"
 secret grafana/admin-password $grafana ""
 secret control/bootstrap-token $root "${CONTROL_TOKEN:-}"
 
+# Device passwords are sealed with this. control seals and a runtime opens, so
+# those two have it and nobody else does. As with the database's, a second key
+# would leave every stored password unreadable, so a lost one is put back from
+# whoever still has it.
+runtimes=()
+for c in $clients; do
+    case $c in
+    historian | modelling | control | broker | tester) ;;
+    *) runtimes+=("$c") ;;
+    esac
+done
+for r in "${runtimes[@]}"; do
+    if [[ ! -s "$state/control/password-key" && -s "$state/$r/password-key" ]]; then
+        put control/password-key $root < "$state/$r/password-key"
+    fi
+done
+[[ -s "$state/control/password-key" ]] || openssl rand -hex 32 | put control/password-key $root
+for r in "${runtimes[@]}"; do
+    put "$r/password-key" $root < "$state/control/password-key"
+done
+
 {
     sed "s/@SITE@/$SITE/g" "$here/acl.template"
     if [[ -n "${EXTRA_ACL:-}" ]]; then cat "$EXTRA_ACL"; fi

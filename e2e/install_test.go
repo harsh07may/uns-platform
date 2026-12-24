@@ -30,7 +30,7 @@ func install(t *testing.T, args ...string) string {
 		"-f", "../deploy/compose.yml", "-p", installProject}, args...)...)
 	// Set rather than inherited, so a developer's deploy/.env cannot decide
 	// what this test installs.
-	cmd.Env = append(os.Environ(), "UNS_PORT=18088", "SITE=plant-1", "ALLOW_UNENCRYPTED_DEVICES=0")
+	cmd.Env = append(os.Environ(), "UNS_PORT=18088", "SITE=plant-1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("docker compose %s: %v\n%s", strings.Join(args, " "), err, out)
@@ -52,9 +52,10 @@ func TestCleanInstall(t *testing.T) {
 	install(t, "up", "-d", "--build", "--wait")
 
 	// The runtime faces the plant network. Broken into, it must hold its own
-	// certificate and nothing else: no CA key, password or other identity.
-	if got := strings.Fields(install(t, "exec", "-T", "edge", "ls", "-A", "/secrets")); strings.Join(got, " ") != "ca.crt tls.crt tls.key" {
-		t.Errorf("edge can see %v, want only its own certificate", got)
+	// certificate and the key to its devices' passwords, and nothing else: no
+	// CA key, no other password, no other identity.
+	if got := strings.Fields(install(t, "exec", "-T", "edge", "ls", "-A", "/secrets")); strings.Join(got, " ") != "ca.crt password-key tls.crt tls.key" {
+		t.Errorf("edge can see %v, want only what is its own", got)
 	}
 
 	jar, _ := cookiejar.New(nil)
@@ -140,6 +141,16 @@ func TestCleanInstall(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the runtime never answered for its device: %s", call(person, "GET", "/v1/connections", "", 200))
 		}
+	}
+
+	// A device can be tried before it is saved. This goes to the runtime and
+	// back, with a password only the runtime can open: were the two keys not
+	// the same, the reason given would be the password and not the address.
+	tried := call(person, "POST", "/v1/connections:test", `{"protocol":"opcua","password":"typed by a person",
+		"settings":{"endpoint":"opc.tcp://127.0.0.1:1","security_policy":"None","security_mode":"None",
+		"username":"reader","allow_unencrypted":true}}`, 200)
+	if !bytes.Contains(tried, []byte(`"ok":false`)) || !bytes.Contains(tried, []byte("refused")) {
+		t.Errorf("nothing listens there, and testing it said %s", tried)
 	}
 
 	// A line drawn in the console runs without anybody restarting anything.

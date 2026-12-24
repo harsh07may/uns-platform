@@ -9,7 +9,7 @@ use std::sync::Arc;
 use axum::Router;
 use chrono::Duration;
 use control::cache::Cache;
-use control::connections::publish::publish_waiting;
+use control::connections::publish::{import, publish_waiting};
 use control::connections::store;
 use control::http::{router, AppState};
 use control::identity::role::Role;
@@ -40,6 +40,7 @@ async fn rig_with(cache: Cache, publisher: Option<Arc<dyn Publisher>>) -> Rig {
         figures: Arc::new(control::metrics::Figures::new()),
         link: Arc::new(control::health::Link::new()),
         pending: Default::default(),
+        sealer: Some(control::seal::Sealer::parse(&"0f".repeat(32)).unwrap()),
     });
     Rig {
         app: router(Arc::clone(&state)),
@@ -436,5 +437,348 @@ async fn a_runtime_with_connections_takes_no_document_by_hand() {
         .call("PUT", "/v1/gateways/other/config", Some(doc))
         .await;
     assert_eq!(r.status, 202, "{}", r.body);
+    rig.t.drop_schema().await;
+}
+
+const PASSWORD: &str = "hunter2-and-more";
+
+fn locked(name: &str) -> Value {
+    let mut c = press(name, speed());
+    c["settings"]["username"] = json!("reader");
+    c["password"] = json!(PASSWORD);
+    c
+}
+
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn a_password_goes_to_the_runtime_and_nowhere_else() {
+    let rig = rig().await;
+    let r = rig
+        .call("POST", "/v1/connections", Some(locked("Press")))
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let c = json_of(&r);
+    assert_eq!(c["has_password"], true);
+    let uri = format!("/v1/connections/{}", c["id"]);
+
+    let doc = rig.publish().await.remove(0);
+    let sealed = doc["sources"][0]["opcua"]["password_sealed"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(sealed.starts_with("v1.") && !sealed.contains(PASSWORD));
+
+    // What the broker hands back is what this service shows of a runtime.
+    let (topic, payload) = rig.sent.published().remove(0);
+    rig.state.cache.write().await.apply(&topic, &payload);
+
+    // Put in the wrong place, refused, and written down as refused.
+    let mut misplaced = press("Oven", speed());
+    misplaced["settings"]["password"] = json!(PASSWORD);
+    let refused = rig.call("POST", "/v1/connections", Some(misplaced)).await;
+    assert_eq!(refused.status, 422);
+
+    let trail = rig
+        .t
+        .db
+        .query(
+            "SELECT document::text || coalesce(detail, '') FROM control_audit",
+            &[],
+        )
+        .await
+        .unwrap();
+    let mut seen = vec![
+        r.body,
+        refused.body,
+        trail.iter().map(|r| r.get::<_, String>(0)).collect(),
+    ];
+    for uri in [
+        &uri,
+        "/v1/connections",
+        "/v1/gateways/edge/config",
+        "/v1/overview",
+        "/v1/audit",
+    ] {
+        let r = rig.call("GET", uri, None).await;
+        assert_eq!(r.status, 200, "{uri}: {}", r.body);
+        seen.push(r.body);
+    }
+    assert_eq!(trail.len(), 2);
+    for text in seen {
+        assert!(!text.contains(PASSWORD), "the password: {text}");
+        assert!(!text.contains(&sealed), "its sealed form: {text}");
+    }
+    rig.t.drop_schema().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn a_stored_password_is_kept_replaced_or_taken_away() {
+    let rig = rig().await;
+    let id = json_of(
+        &rig.call("POST", "/v1/connections", Some(locked("Press")))
+            .await,
+    )["id"]
+        .clone();
+    let uri = format!("/v1/connections/{id}");
+    let stored = || async {
+        store::get(&rig.t.db, id.as_i64().unwrap())
+            .await
+            .unwrap()
+            .unwrap()
+            .sealed_password
+    };
+    let first = stored().await;
+
+    let r = rig
+        .call("PUT", &uri, Some(json!({"version": 1, "name": "Press 2"})))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(stored().await, first, "renaming it keeps the password");
+
+    // Somebody who may edit it must not be able to have it sent to themselves.
+    let mut mine = locked("x")["settings"].clone();
+    mine["endpoint"] = json!("opc.tcp://mine:4840");
+    let r = rig
+        .call("PUT", &uri, Some(json!({"version": 2, "settings": mine})))
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert!(r.body.contains("type the password again"), "{}", r.body);
+    let r = rig
+        .call(
+            "POST",
+            "/v1/connections:test",
+            Some(json!({"id": id, "protocol": "opcua", "settings": mine})),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert!(
+        rig.sent.published().is_empty(),
+        "nothing was asked of the runtime"
+    );
+
+    let r = rig
+        .call(
+            "PUT",
+            &uri,
+            Some(json!({"version": 2, "settings": mine, "password": "new"})),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_ne!(stored().await, first);
+
+    let mut open = mine.clone();
+    open.as_object_mut().unwrap().remove("username");
+    let r = rig
+        .call(
+            "PUT",
+            &uri,
+            Some(json!({"version": 3, "settings": open, "password": ""})),
+        )
+        .await;
+    assert_eq!(json_of(&r)["has_password"], false, "{}", r.body);
+    assert_eq!(stored().await, None);
+    rig.t.drop_schema().await;
+}
+
+/// Whoever had the sealed form could have a runtime open it for them, so it is
+/// taken from nobody.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn a_sealed_password_is_not_accepted_from_outside() {
+    let rig = rig().await;
+    let opcua = json!({"endpoint": "opc.tcp://mine:4840", "security_policy": "Basic256Sha256",
+        "security_mode": "SignAndEncrypt", "username": "reader", "password_sealed": "v1.c2VhbGVk"});
+    let r = rig
+        .call(
+            "POST",
+            "/v1/gateways/edge/discover",
+            Some(json!({"source_id": "x", "protocol": "opcua", "opcua": opcua})),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    let mut source = opcua.clone();
+    source["tags"] = json!(["a"]);
+    let r = rig
+        .call(
+            "PUT",
+            "/v1/gateways/other/config",
+            Some(json!({"revision": 1, "gateway_id": "other",
+        "sources": [{"source_id": "x", "protocol": "opcua", "opcua": source}]})),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert!(rig.sent.published().is_empty());
+    rig.t.drop_schema().await;
+}
+
+/// Stands in for the runtime: answers the first question put to it.
+fn runtime_answers(
+    rig: &Rig,
+    status: &'static str,
+    why: Option<&'static str>,
+) -> tokio::task::JoinHandle<Value> {
+    let (sent, pending) = (Arc::clone(&rig.sent), Arc::clone(&rig.state.pending));
+    let before = sent.published().len();
+    tokio::spawn(async move {
+        loop {
+            if let Some((topic, payload)) = sent.published().get(before) {
+                let q: Value = serde_json::from_slice(payload).unwrap();
+                assert_eq!(topic, "discover/edge/request");
+                let mut a = json!({"gateway_id": "edge", "correlation_id": q["correlation_id"], "source_id": q["source_id"],
+                    "protocol": q["protocol"], "status": status, "ts": "2026-12-24T09:00:00Z", "truncated": false, "nodes": []});
+                if let Some(why) = why {
+                    a["error"] = json!(why);
+                }
+                pending
+                    .deliver("discover/edge/response", a.to_string().as_bytes())
+                    .await;
+                return q;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+}
+
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn a_connection_is_tested_before_it_is_saved() {
+    let rig = rig().await;
+    let ask = |mut c: Value| {
+        for key in ["name", "signals"] {
+            c.as_object_mut().unwrap().remove(key);
+        }
+        c
+    };
+    let runtime = runtime_answers(&rig, "ok", None);
+    let r = rig
+        .call("POST", "/v1/connections:test", Some(ask(locked("Press"))))
+        .await;
+    assert_eq!(
+        (r.status.as_u16(), json_of(&r)),
+        (200, json!({"ok": true, "reason": null})),
+        "{}",
+        r.body
+    );
+    let q = runtime.await.unwrap();
+    assert_eq!(q["mode"], "connect");
+    assert!(q["opcua"]["password_sealed"]
+        .as_str()
+        .unwrap()
+        .starts_with("v1."));
+    assert!(
+        store::list(&rig.t.db).await.unwrap().is_empty(),
+        "nothing was saved"
+    );
+
+    let runtime = runtime_answers(
+        &rig,
+        "failed",
+        Some("source test: connect: connection refused"),
+    );
+    let r = rig
+        .call("POST", "/v1/connections:test", Some(ask(locked("Press"))))
+        .await;
+    assert_eq!(
+        json_of(&r),
+        json!({"ok": false, "reason": "connect: connection refused"})
+    );
+    runtime.await.unwrap();
+
+    // A stored connection is asked with the password it has.
+    let id = json_of(
+        &rig.call("POST", "/v1/connections", Some(locked("Press")))
+            .await,
+    )["id"]
+        .clone();
+    let runtime = runtime_answers(&rig, "ok", None);
+    let mut again = ask(locked("Press"));
+    again.as_object_mut().unwrap().remove("password");
+    again["id"] = id.clone();
+    again["path"] = json!("ns=2;s=Hall");
+    let r = rig
+        .call("POST", "/v1/connections:browse", Some(again))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let q = runtime.await.unwrap();
+    assert_eq!(
+        (&q["mode"], &q["path"]),
+        (&json!("browse"), &json!("ns=2;s=Hall"))
+    );
+    let stored = store::get(&rig.t.db, id.as_i64().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        q["opcua"]["password_sealed"],
+        stored.sealed_password.unwrap()
+    );
+
+    // The trail says a device was asked, and nothing it was told.
+    let trail = rig
+        .t
+        .db
+        .query(
+            "SELECT document::text FROM control_audit WHERE action = 'discover'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(trail.len(), 3);
+    for row in trail {
+        let text: String = row.get(0);
+        assert!(
+            text.contains("press:4840") && !text.contains("v1."),
+            "{text}"
+        );
+    }
+    rig.t.drop_schema().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn what_an_install_already_reads_becomes_connections_once() {
+    let mut cache = Cache::default();
+    let doc = json!({"revision": 5, "gateway_id": "edge", "sources": [
+        {"source_id": "rig_plc", "protocol": "opcua", "opcua": {"endpoint": "opc.tcp://rig:4840",
+            "security_policy": "None", "security_mode": "None", "tags": ["ns=2;s=A", "ns=2;s=B"]}}]});
+    cache.desired.insert("edge".into(), doc.clone());
+    let rig = rig_with(cache, None).await;
+    import(&rig.state).await.unwrap();
+
+    let list = json_of(&rig.call("GET", "/v1/connections", None).await);
+    let c = &list["connections"][0];
+    assert_eq!(
+        (&c["key"], &c["signal_count"], &c["created_by"]),
+        (&json!("rig_plc"), &json!(2), &json!("import"))
+    );
+    let sent = rig.publish().await;
+    assert_eq!((&sent[0]["revision"], sent.len()), (&json!(6), 1));
+    assert_eq!(
+        sent[0]["sources"][0]["opcua"]["tags"],
+        json!(["ns=2;s=A", "ns=2;s=B"])
+    );
+
+    // Deleted, it stays deleted, though the broker still has the old document.
+    let r = rig
+        .call("DELETE", &format!("/v1/connections/{}", c["id"]), None)
+        .await;
+    assert_eq!(r.status, 204, "{}", r.body);
+    import(&rig.state).await.unwrap();
+    let list = json_of(&rig.call("GET", "/v1/connections", None).await);
+    assert_eq!(list["connections"], json!([]));
+    rig.t.drop_schema().await;
+
+    // An install with nothing to carry over has been looked at all the same.
+    let rig = rig_with(Cache::default(), None).await;
+    import(&rig.state).await.unwrap();
+    rig.state
+        .cache
+        .write()
+        .await
+        .desired
+        .insert("edge".into(), doc);
+    import(&rig.state).await.unwrap();
+    assert!(store::list(&rig.t.db).await.unwrap().is_empty());
     rig.t.drop_schema().await;
 }

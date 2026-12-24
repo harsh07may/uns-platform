@@ -33,7 +33,7 @@ pub mod error {
         }
     }
 }
-#[doc = "Asks a gateway what a device offers, published to discover/<gateway-id>/request. NOT retained: an address space is a point-in-time answer about a device that may be reconfigured between asks, and a retained request would be redelivered to a gateway on every reconnect, so a browse nobody asked for would run after each outage. The gateway answers once on discover/<gateway-id>/response, carrying the same correlation_id.\n\nThis carries a connection, not a source. A source is what gateway-config.schema.json defines, and its tag list is required with minItems 1 -- correctly, since a source with no tags collects nothing -- so a device nobody has chosen tags on yet cannot be expressed as one. What is needed to browse is strictly less than what is needed to collect, and that is the boundary here. The connection fields are therefore spelled twice, once per schema; discovery_parity_test.go holds the two spellings to each other, so a field added to one and not the other fails the build rather than drifting.\n\nThe settings block is chosen by `protocol`, the same discriminated-sibling shape gateway-config uses, and for the same reason: neither go-jsonschema nor cargo-typify can express a union. Here there are only two blocks, because modbus_tcp has no discovery -- see the response schema."]
+#[doc = "Asks a gateway what a device offers, published to discover/<gateway-id>/request. NOT retained: an address space is a point-in-time answer about a device that may be reconfigured between asks, and a retained request would be redelivered to a gateway on every reconnect, so a browse nobody asked for would run after each outage. The gateway answers once on discover/<gateway-id>/response, carrying the same correlation_id.\n\nThis carries a connection, not a source. A source is what gateway-config.schema.json defines, and its tag list is required with minItems 1 -- correctly, since a source with no tags collects nothing -- so a device nobody has chosen tags on yet cannot be expressed as one. What is needed to browse is strictly less than what is needed to collect, and that is the boundary here. The connection fields are therefore spelled twice, once per schema; discovery_parity_test.go holds the two spellings to each other, so a field added to one and not the other fails the build rather than drifting.\n\nThe settings block is chosen by `protocol`, the same discriminated-sibling shape gateway-config uses, and for the same reason: neither go-jsonschema nor cargo-typify can express a union. modbus_tcp has no discovery -- see the response schema -- so its block is there for `connect` alone."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
@@ -41,7 +41,7 @@ pub mod error {
 #[doc = "{"]
 #[doc = "  \"$id\": \"discovery-request.schema.json\","]
 #[doc = "  \"title\": \"DiscoveryRequest\","]
-#[doc = "  \"description\": \"Asks a gateway what a device offers, published to discover/<gateway-id>/request. NOT retained: an address space is a point-in-time answer about a device that may be reconfigured between asks, and a retained request would be redelivered to a gateway on every reconnect, so a browse nobody asked for would run after each outage. The gateway answers once on discover/<gateway-id>/response, carrying the same correlation_id.\\n\\nThis carries a connection, not a source. A source is what gateway-config.schema.json defines, and its tag list is required with minItems 1 -- correctly, since a source with no tags collects nothing -- so a device nobody has chosen tags on yet cannot be expressed as one. What is needed to browse is strictly less than what is needed to collect, and that is the boundary here. The connection fields are therefore spelled twice, once per schema; discovery_parity_test.go holds the two spellings to each other, so a field added to one and not the other fails the build rather than drifting.\\n\\nThe settings block is chosen by `protocol`, the same discriminated-sibling shape gateway-config uses, and for the same reason: neither go-jsonschema nor cargo-typify can express a union. Here there are only two blocks, because modbus_tcp has no discovery -- see the response schema.\","]
+#[doc = "  \"description\": \"Asks a gateway what a device offers, published to discover/<gateway-id>/request. NOT retained: an address space is a point-in-time answer about a device that may be reconfigured between asks, and a retained request would be redelivered to a gateway on every reconnect, so a browse nobody asked for would run after each outage. The gateway answers once on discover/<gateway-id>/response, carrying the same correlation_id.\\n\\nThis carries a connection, not a source. A source is what gateway-config.schema.json defines, and its tag list is required with minItems 1 -- correctly, since a source with no tags collects nothing -- so a device nobody has chosen tags on yet cannot be expressed as one. What is needed to browse is strictly less than what is needed to collect, and that is the boundary here. The connection fields are therefore spelled twice, once per schema; discovery_parity_test.go holds the two spellings to each other, so a field added to one and not the other fails the build rather than drifting.\\n\\nThe settings block is chosen by `protocol`, the same discriminated-sibling shape gateway-config uses, and for the same reason: neither go-jsonschema nor cargo-typify can express a union. modbus_tcp has no discovery -- see the response schema -- so its block is there for `connect` alone.\","]
 #[doc = "  \"type\": \"object\","]
 #[doc = "  \"required\": ["]
 #[doc = "    \"correlation_id\","]
@@ -61,6 +61,17 @@ pub mod error {
 #[doc = "      \"description\": \"Which gateway is being asked. Present although the topic already names it, so a request that reached the wrong gateway is refused rather than answered: the same reason gateway-config carries one.\","]
 #[doc = "      \"type\": \"string\","]
 #[doc = "      \"pattern\": \"^[a-z0-9_]+$\""]
+#[doc = "    },"]
+#[doc = "    \"modbus_tcp\": {"]
+#[doc = "      \"$ref\": \"#/$defs/modbus_tcp_connection\""]
+#[doc = "    },"]
+#[doc = "    \"mode\": {"]
+#[doc = "      \"description\": \"What is being asked. `browse` lists what the device offers. `connect` opens a connection, closes it and lists nothing: it answers whether the settings work, before anybody saves them.\","]
+#[doc = "      \"default\": \"browse\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"browse\","]
+#[doc = "        \"connect\""]
+#[doc = "      ]"]
 #[doc = "    },"]
 #[doc = "    \"mqtt\": {"]
 #[doc = "      \"$ref\": \"#/$defs/mqtt_connection\""]
@@ -97,6 +108,11 @@ pub struct DiscoveryRequest {
     pub correlation_id: DiscoveryRequestCorrelationId,
     #[doc = "Which gateway is being asked. Present although the topic already names it, so a request that reached the wrong gateway is refused rather than answered: the same reason gateway-config carries one."]
     pub gateway_id: DiscoveryRequestGatewayId,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub modbus_tcp: ::std::option::Option<ModbusTcpConnection>,
+    #[doc = "What is being asked. `browse` lists what the device offers. `connect` opens a connection, closes it and lists nothing: it answers whether the settings work, before anybody saves them."]
+    #[serde(default = "defaults::discovery_request_mode")]
+    pub mode: DiscoveryRequestMode,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub mqtt: ::std::option::Option<MqttConnection>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -274,6 +290,89 @@ impl<'de> ::serde::Deserialize<'de> for DiscoveryRequestGatewayId {
             })
     }
 }
+#[doc = "What is being asked. `browse` lists what the device offers. `connect` opens a connection, closes it and lists nothing: it answers whether the settings work, before anybody saves them."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"What is being asked. `browse` lists what the device offers. `connect` opens a connection, closes it and lists nothing: it answers whether the settings work, before anybody saves them.\","]
+#[doc = "  \"default\": \"browse\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"browse\","]
+#[doc = "    \"connect\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum DiscoveryRequestMode {
+    #[serde(rename = "browse")]
+    Browse,
+    #[serde(rename = "connect")]
+    Connect,
+}
+impl ::std::convert::From<&Self> for DiscoveryRequestMode {
+    fn from(value: &DiscoveryRequestMode) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for DiscoveryRequestMode {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Browse => f.write_str("browse"),
+            Self::Connect => f.write_str("connect"),
+        }
+    }
+}
+impl ::std::str::FromStr for DiscoveryRequestMode {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "browse" => Ok(Self::Browse),
+            "connect" => Ok(Self::Connect),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for DiscoveryRequestMode {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for DiscoveryRequestMode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for DiscoveryRequestMode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::default::Default for DiscoveryRequestMode {
+    fn default() -> Self {
+        DiscoveryRequestMode::Browse
+    }
+}
 #[doc = "Which driver would collect from this source, and which settings object applies."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
@@ -432,6 +531,124 @@ impl<'de> ::serde::Deserialize<'de> for DiscoveryRequestSourceId {
             })
     }
 }
+#[doc = "Where a Modbus TCP device is. Only for `connect`: Modbus has no discovery, so there is nothing to browse."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"title\": \"ModbusTcpConnection\","]
+#[doc = "  \"description\": \"Where a Modbus TCP device is. Only for `connect`: Modbus has no discovery, so there is nothing to browse.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"host\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"host\": {"]
+#[doc = "      \"description\": \"Hostname or IP of the device.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"minLength\": 1"]
+#[doc = "    },"]
+#[doc = "    \"port\": {"]
+#[doc = "      \"description\": \"TCP port. 502 is the registered Modbus port.\","]
+#[doc = "      \"default\": 502,"]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"maximum\": 65535.0,"]
+#[doc = "      \"minimum\": 1.0"]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ModbusTcpConnection {
+    #[doc = "Hostname or IP of the device."]
+    pub host: ModbusTcpConnectionHost,
+    #[doc = "TCP port. 502 is the registered Modbus port."]
+    #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 502>")]
+    pub port: ::std::num::NonZeroU64,
+}
+impl ::std::convert::From<&ModbusTcpConnection> for ModbusTcpConnection {
+    fn from(value: &ModbusTcpConnection) -> Self {
+        value.clone()
+    }
+}
+#[doc = "Hostname or IP of the device."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Hostname or IP of the device.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"minLength\": 1"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct ModbusTcpConnectionHost(::std::string::String);
+impl ::std::ops::Deref for ModbusTcpConnectionHost {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<ModbusTcpConnectionHost> for ::std::string::String {
+    fn from(value: ModbusTcpConnectionHost) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&ModbusTcpConnectionHost> for ModbusTcpConnectionHost {
+    fn from(value: &ModbusTcpConnectionHost) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for ModbusTcpConnectionHost {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for ModbusTcpConnectionHost {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for ModbusTcpConnectionHost {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ModbusTcpConnectionHost {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ModbusTcpConnectionHost {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
 #[doc = "A foreign broker to observe. Discovery here is observation, not enumeration: MQTT has no way to ask a broker what topics exist, so the gateway subscribes to the filter for a bounded window and reports what actually arrived. A topic that is quiet during the window is not discovered, which is a property of the protocol and is said plainly in the UI rather than worked around."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
@@ -446,6 +663,11 @@ impl<'de> ::serde::Deserialize<'de> for DiscoveryRequestSourceId {
 #[doc = "    \"topic_filter\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"allow_unencrypted\": {"]
+#[doc = "      \"description\": \"Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused.\","]
+#[doc = "      \"default\": false,"]
+#[doc = "      \"type\": \"boolean\""]
+#[doc = "    },"]
 #[doc = "    \"broker_url\": {"]
 #[doc = "      \"description\": \"Foreign broker URL. mqtt:// sends any credentials in the clear and is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.\","]
 #[doc = "      \"type\": \"string\","]
@@ -461,6 +683,11 @@ impl<'de> ::serde::Deserialize<'de> for DiscoveryRequestSourceId {
 #[doc = "    \"password_env\": {"]
 #[doc = "      \"description\": \"Name of the environment variable holding that password.\","]
 #[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"password_sealed\": {"]
+#[doc = "      \"description\": \"That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"pattern\": \"^v1\\\\.[A-Za-z0-9+/]+=*$\""]
 #[doc = "    },"]
 #[doc = "    \"topic_filter\": {"]
 #[doc = "      \"description\": \"What to subscribe to while observing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery.\","]
@@ -479,6 +706,9 @@ impl<'de> ::serde::Deserialize<'de> for DiscoveryRequestSourceId {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MqttConnection {
+    #[doc = "Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused."]
+    #[serde(default)]
+    pub allow_unencrypted: bool,
     #[doc = "Foreign broker URL. mqtt:// sends any credentials in the clear and is accepted only when the gateway runs with GW_ALLOW_INSECURE=1."]
     pub broker_url: MqttConnectionBrokerUrl,
     #[doc = "How long to listen. Bounded at both ends: too short discovers nothing on a slow line, and an unbounded window would let one request hold a subscription on a foreign broker indefinitely. The ceiling is set below the gateway's own discovery budget (discover.Budget) so that connecting and observing together still fit inside it, and that budget is in turn below the asker's timeout -- so the gateway answers, rather than the asker giving up on a browse that was still going to succeed."]
@@ -487,6 +717,9 @@ pub struct MqttConnection {
     #[doc = "Name of the environment variable holding that password."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub password_env: ::std::option::Option<::std::string::String>,
+    #[doc = "That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub password_sealed: ::std::option::Option<MqttConnectionPasswordSealed>,
     #[doc = "What to subscribe to while observing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery."]
     pub topic_filter: MqttConnectionTopicFilter,
     #[doc = "Username for the foreign broker."]
@@ -563,6 +796,84 @@ impl ::std::convert::TryFrom<::std::string::String> for MqttConnectionBrokerUrl 
     }
 }
 impl<'de> ::serde::Deserialize<'de> for MqttConnectionBrokerUrl {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"pattern\": \"^v1\\\\.[A-Za-z0-9+/]+=*$\""]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct MqttConnectionPasswordSealed(::std::string::String);
+impl ::std::ops::Deref for MqttConnectionPasswordSealed {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<MqttConnectionPasswordSealed> for ::std::string::String {
+    fn from(value: MqttConnectionPasswordSealed) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&MqttConnectionPasswordSealed> for MqttConnectionPasswordSealed {
+    fn from(value: &MqttConnectionPasswordSealed) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for MqttConnectionPasswordSealed {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::new("^v1\\.[A-Za-z0-9+/]+=*$").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^v1\\.[A-Za-z0-9+/]+=*$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for MqttConnectionPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for MqttConnectionPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MqttConnectionPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for MqttConnectionPasswordSealed {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -663,6 +974,11 @@ impl<'de> ::serde::Deserialize<'de> for MqttConnectionTopicFilter {
 #[doc = "    \"security_policy\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"allow_unencrypted\": {"]
+#[doc = "      \"description\": \"Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused.\","]
+#[doc = "      \"default\": false,"]
+#[doc = "      \"type\": \"boolean\""]
+#[doc = "    },"]
 #[doc = "    \"endpoint\": {"]
 #[doc = "      \"description\": \"OPC UA endpoint URL.\","]
 #[doc = "      \"type\": \"string\","]
@@ -672,15 +988,20 @@ impl<'de> ::serde::Deserialize<'de> for MqttConnectionTopicFilter {
 #[doc = "      \"description\": \"Name of the environment variable holding that user's password. The password itself never appears in a request, which is also why a request may be published to a broker and logged.\","]
 #[doc = "      \"type\": \"string\""]
 #[doc = "    },"]
+#[doc = "    \"password_sealed\": {"]
+#[doc = "      \"description\": \"That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"pattern\": \"^v1\\\\.[A-Za-z0-9+/]+=*$\""]
+#[doc = "    },"]
 #[doc = "    \"security_mode\": {"]
-#[doc = "      \"description\": \"None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.\","]
+#[doc = "      \"description\": \"None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.\","]
 #[doc = "      \"enum\": ["]
 #[doc = "        \"SignAndEncrypt\","]
 #[doc = "        \"None\""]
 #[doc = "      ]"]
 #[doc = "    },"]
 #[doc = "    \"security_policy\": {"]
-#[doc = "      \"description\": \"None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.\","]
+#[doc = "      \"description\": \"None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.\","]
 #[doc = "      \"enum\": ["]
 #[doc = "        \"Basic256Sha256\","]
 #[doc = "        \"None\""]
@@ -698,14 +1019,20 @@ impl<'de> ::serde::Deserialize<'de> for MqttConnectionTopicFilter {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct OpcuaConnection {
+    #[doc = "Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused."]
+    #[serde(default)]
+    pub allow_unencrypted: bool,
     #[doc = "OPC UA endpoint URL."]
     pub endpoint: OpcuaConnectionEndpoint,
     #[doc = "Name of the environment variable holding that user's password. The password itself never appears in a request, which is also why a request may be published to a broker and logged."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub password_env: ::std::option::Option<::std::string::String>,
-    #[doc = "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1."]
+    #[doc = "That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub password_sealed: ::std::option::Option<OpcuaConnectionPasswordSealed>,
+    #[doc = "None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1."]
     pub security_mode: OpcuaConnectionSecurityMode,
-    #[doc = "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1."]
+    #[doc = "None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1."]
     pub security_policy: OpcuaConnectionSecurityPolicy,
     #[doc = "OPC UA user for the read-only session."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -792,13 +1119,91 @@ impl<'de> ::serde::Deserialize<'de> for OpcuaConnectionEndpoint {
             })
     }
 }
-#[doc = "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1."]
+#[doc = "That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
 #[doc = r" ```json"]
 #[doc = "{"]
-#[doc = "  \"description\": \"None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.\","]
+#[doc = "  \"description\": \"That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"pattern\": \"^v1\\\\.[A-Za-z0-9+/]+=*$\""]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct OpcuaConnectionPasswordSealed(::std::string::String);
+impl ::std::ops::Deref for OpcuaConnectionPasswordSealed {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<OpcuaConnectionPasswordSealed> for ::std::string::String {
+    fn from(value: OpcuaConnectionPasswordSealed) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&OpcuaConnectionPasswordSealed> for OpcuaConnectionPasswordSealed {
+    fn from(value: &OpcuaConnectionPasswordSealed) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for OpcuaConnectionPasswordSealed {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::new("^v1\\.[A-Za-z0-9+/]+=*$").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^v1\\.[A-Za-z0-9+/]+=*$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for OpcuaConnectionPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for OpcuaConnectionPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for OpcuaConnectionPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for OpcuaConnectionPasswordSealed {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.\","]
 #[doc = "  \"enum\": ["]
 #[doc = "    \"SignAndEncrypt\","]
 #[doc = "    \"None\""]
@@ -867,13 +1272,13 @@ impl ::std::convert::TryFrom<::std::string::String> for OpcuaConnectionSecurityM
         value.parse()
     }
 }
-#[doc = "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1."]
+#[doc = "None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
 #[doc = r" ```json"]
 #[doc = "{"]
-#[doc = "  \"description\": \"None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.\","]
+#[doc = "  \"description\": \"None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.\","]
 #[doc = "  \"enum\": ["]
 #[doc = "    \"Basic256Sha256\","]
 #[doc = "    \"None\""]
@@ -950,5 +1355,15 @@ pub mod defaults {
         <T as ::std::convert::TryFrom<u64>>::Error: ::std::fmt::Debug,
     {
         T::try_from(V).unwrap()
+    }
+    pub(super) fn default_nzu64<T, const V: u64>() -> T
+    where
+        T: ::std::convert::TryFrom<::std::num::NonZeroU64>,
+        <T as ::std::convert::TryFrom<::std::num::NonZeroU64>>::Error: ::std::fmt::Debug,
+    {
+        T::try_from(::std::num::NonZeroU64::try_from(V).unwrap()).unwrap()
+    }
+    pub(super) fn discovery_request_mode() -> super::DiscoveryRequestMode {
+        super::DiscoveryRequestMode::Browse
     }
 }

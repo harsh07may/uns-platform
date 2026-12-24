@@ -6,6 +6,7 @@
 //! needs a new document are saved together. A change saved without the note
 //! would never reach the runtime, and nothing would say so.
 
+use serde_json::{json, Value};
 use tokio_postgres::error::SqlState;
 use tokio_postgres::types::Json;
 use tokio_postgres::{Client, Error, Row};
@@ -22,6 +23,8 @@ CREATE TABLE IF NOT EXISTS connections (
   settings   JSONB NOT NULL,
   signals    JSONB NOT NULL DEFAULT '[]',
   enabled    BOOLEAN NOT NULL DEFAULT true,
+  -- What `crate::seal` made of it. Only a runtime can open it.
+  sealed_password TEXT,
   version    BIGINT NOT NULL DEFAULT 1,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_by TEXT NOT NULL,
@@ -34,6 +37,12 @@ CREATE TABLE IF NOT EXISTS runtimes (
   wanted    BIGINT NOT NULL DEFAULT 0,
   published BIGINT NOT NULL DEFAULT 0,
   revision  BIGINT NOT NULL DEFAULT 0
+);
+-- One row, ever: configurations from before there were connections are looked
+-- for once, on the first start that knows what to do with them.
+CREATE TABLE IF NOT EXISTS connections_import (
+  singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
+  at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ";
 
@@ -80,6 +89,7 @@ fn connection(row: &Row) -> Connection {
         settings: row.get("settings"),
         signals,
         enabled: row.get("enabled"),
+        sealed_password: row.get("sealed_password"),
         version: row.get("version"),
         created_at: row.get("created_at"),
         created_by: row.get("created_by"),
@@ -116,8 +126,8 @@ pub async fn create(db: &Client, c: &Connection, by: &str) -> Result<Connection,
                 &format!(
                     "WITH c AS (
                        INSERT INTO connections
-                         (runtime, key, name, protocol, settings, signals, enabled, created_by, updated_by)
-                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING *
+                         (runtime, key, name, protocol, settings, signals, enabled, created_by, updated_by, sealed_password)
+                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9) RETURNING *
                      ){NOTE}"
                 ),
                 &[
@@ -129,6 +139,7 @@ pub async fn create(db: &Client, c: &Connection, by: &str) -> Result<Connection,
                     &Json(&c.signals),
                     &c.enabled,
                     &by,
+                    &c.sealed_password,
                 ],
             )
             .await;
@@ -148,7 +159,7 @@ pub async fn update(db: &Client, c: &Connection, by: &str) -> Result<Option<Conn
             &format!(
                 "WITH c AS (
                    UPDATE connections
-                      SET name = $3, settings = $4, signals = $5, enabled = $6,
+                      SET name = $3, settings = $4, signals = $5, enabled = $6, sealed_password = $8,
                           version = version + 1, updated_at = now(), updated_by = $7
                     WHERE id = $1 AND version = $2 RETURNING *
                  ){NOTE}"
@@ -161,6 +172,7 @@ pub async fn update(db: &Client, c: &Connection, by: &str) -> Result<Option<Conn
                 &Json(&c.signals),
                 &c.enabled,
                 &by,
+                &c.sealed_password,
             ],
         )
         .await?;
@@ -211,6 +223,47 @@ pub async fn compiled(db: &Client, id: &str) -> Result<bool, Error> {
         )
         .await?;
     Ok(row.get(0))
+}
+
+/// Whether the one look for older configurations is still to be taken.
+pub async fn import_is_due(db: &Client) -> Result<bool, Error> {
+    let row = db
+        .query_one(
+            "SELECT NOT EXISTS (SELECT 1 FROM connections_import)
+                AND NOT EXISTS (SELECT 1 FROM runtimes)",
+            &[],
+        )
+        .await?;
+    Ok(row.get(0))
+}
+
+/// Stores what was found and that it was looked for, together or not at all:
+/// half of it stored would never be looked for again.
+pub async fn import(db: &Client, found: &[Connection]) -> Result<(), Error> {
+    let rows: Vec<Value> = found
+        .iter()
+        .map(|c| {
+            json!({
+                "runtime": c.runtime, "key": c.key, "name": c.name, "protocol": c.protocol,
+                "settings": c.settings, "signals": c.signals, "by": c.created_by,
+            })
+        })
+        .collect();
+    db.execute(
+        "WITH done AS (
+           INSERT INTO connections_import DEFAULT VALUES ON CONFLICT DO NOTHING RETURNING singleton
+         ), c AS (
+           INSERT INTO connections (runtime, key, name, protocol, settings, signals, created_by, updated_by)
+           SELECT f.runtime, f.key, f.name, f.protocol, f.settings, f.signals, f.by, f.by
+             FROM done, jsonb_to_recordset($1) AS f(runtime TEXT, key TEXT, name TEXT, protocol TEXT,
+                                                   settings JSONB, signals JSONB, by TEXT)
+           RETURNING runtime
+         )
+         INSERT INTO runtimes (id, wanted) SELECT DISTINCT runtime, 1::bigint FROM c",
+        &[&Value::Array(rows)],
+    )
+    .await?;
+    Ok(())
 }
 
 /// The runtimes that want a new document, each with the connections it is to be

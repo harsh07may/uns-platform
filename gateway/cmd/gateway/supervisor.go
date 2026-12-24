@@ -53,7 +53,7 @@ func newSupervisor(
 	// enum but absent here is refused by resolve, loudly, rather than started
 	// as a source that reports nothing.
 	drivers := driver.Registry{}
-	drivers.Register(source.Driver{AllowInsecure: settings.AllowInsecure})
+	drivers.Register(source.Driver{AllowInsecure: settings.AllowInsecure, Passwords: settings.PasswordKey})
 	// Modbus TCP has no authentication and no encryption anywhere in the
 	// protocol, so AllowInsecure has nothing to say about it: gating it on
 	// that switch would refuse the only form the protocol has.
@@ -61,7 +61,7 @@ func newSupervisor(
 	// A foreign broker reached over mqtt:// sends the username and password in
 	// the CONNECT packet, which is as unencrypted as OPC UA None -- so this
 	// driver asks the same switch the OPC UA one does.
-	drivers.Register(mqttin.Driver{AllowInsecure: settings.AllowInsecure})
+	drivers.Register(mqttin.Driver{AllowInsecure: settings.AllowInsecure, Passwords: settings.PasswordKey})
 
 	return &supervisor{
 		settings: settings,

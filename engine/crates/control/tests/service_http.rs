@@ -121,6 +121,7 @@ async fn rig(cache: Cache) -> (Rig, tokio::task::JoinHandle<()>) {
         figures: Arc::new(Figures::new()),
         link: Arc::clone(&link),
         pending: Default::default(),
+        sealer: None,
     });
     (
         Rig {

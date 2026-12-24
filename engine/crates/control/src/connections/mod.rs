@@ -61,6 +61,9 @@ pub struct Connection {
     pub settings: Value,
     pub signals: Vec<Signal>,
     pub enabled: bool,
+    /// As `crate::seal` made it. It is compiled into the runtime's document and
+    /// goes nowhere else: not into a reply, and not into the audit trail.
+    pub sealed_password: Option<String>,
     /// Goes up with every change. A change names the version it was made to,
     /// so that two people editing at once cannot undo each other unawares.
     pub version: i64,
@@ -94,6 +97,9 @@ fn source(c: &Connection, tags: Vec<Value>) -> Value {
     let mut settings = c.settings.clone();
     if c.protocol != "mqtt" {
         settings["tags"] = Value::Array(tags);
+    }
+    if let Some(sealed) = &c.sealed_password {
+        settings["password_sealed"] = json!(sealed);
     }
     let mut source = json!({ "source_id": c.key, "protocol": c.protocol });
     source[c.protocol.as_str()] = settings;
@@ -131,6 +137,76 @@ pub fn compile(runtime: &str, connections: &[Connection], revision: i64) -> Valu
     json!({ "revision": revision, "gateway_id": runtime, "sources": sources })
 }
 
+/// Whether these settings put readings, and any password, on the wire in the
+/// clear. Modbus always does and offers nothing else, so there is nothing to
+/// accept.
+fn unencrypted(settings: &Map<String, Value>) -> bool {
+    let is_none = |key: &str| settings.get(key).is_some_and(|v| v == "None");
+    let broker = settings.get("broker").and_then(Value::as_str);
+    is_none("security_policy")
+        || is_none("security_mode")
+        || broker.is_some_and(|b| b.starts_with("mqtt://"))
+}
+
+/// Whether a stored password would go somewhere it was not typed for. Then it
+/// has to be typed again: otherwise anybody who may edit a connection could
+/// point it at a machine of their own and be told the password.
+pub fn password_goes_elsewhere(before: &Value, after: &Value) -> bool {
+    [
+        "endpoint",
+        "broker",
+        "username",
+        "security_policy",
+        "security_mode",
+        "allow_unencrypted",
+    ]
+    .iter()
+    .any(|key| before.get(key) != after.get(key))
+}
+
+/// The question to put to a runtime about a device that may not be saved yet:
+/// whether it answers, or what it has at `path`.
+pub fn question(c: &Connection, test: bool, path: Option<&str>) -> Value {
+    let from: &[(&str, &str)] = match c.protocol.as_str() {
+        "opcua" => &[
+            ("endpoint", "endpoint"),
+            ("security_policy", "security_policy"),
+            ("security_mode", "security_mode"),
+            ("username", "username"),
+            ("password_env", "password_env"),
+            ("allow_unencrypted", "allow_unencrypted"),
+        ],
+        "mqtt" => &[
+            ("broker", "broker_url"),
+            ("topic_filter", "topic_filter"),
+            ("username", "username"),
+            ("password_env", "password_env"),
+            ("allow_unencrypted", "allow_unencrypted"),
+        ],
+        _ => &[("host", "host"), ("port", "port")],
+    };
+    let mut body = json!({
+        "source_id": c.key,
+        "protocol": c.protocol,
+        "mode": if test { "connect" } else { "browse" },
+    });
+    if let Some(path) = path {
+        body["path"] = json!(path);
+    }
+    if c.protocol == "modbus_tcp" && !test {
+        return body;
+    }
+    let mut device: Map<String, Value> = from
+        .iter()
+        .filter_map(|(ours, theirs)| Some((theirs.to_string(), c.settings.get(ours)?.clone())))
+        .collect();
+    if let Some(sealed) = &c.sealed_password {
+        device.insert("password_sealed".into(), json!(sealed));
+    }
+    body[c.protocol.as_str()] = Value::Object(device);
+    body
+}
+
 /// What stops this connection from being saved, in words for the person who is
 /// saving it. The gateway's own rules, applied before it ever sees them.
 pub fn problems(c: &Connection) -> Vec<String> {
@@ -150,6 +226,29 @@ pub fn problems(c: &Connection) -> Vec<String> {
         out.push("settings must be an object".to_string());
         return out;
     };
+    if settings.contains_key("password") || settings.contains_key("password_sealed") {
+        // At once, so that no message below can repeat it.
+        out.push("send the password beside the settings, not in them".to_string());
+        return out;
+    }
+    let has_password = c.sealed_password.is_some() || settings.contains_key("password_env");
+    let has_username = settings
+        .get("username")
+        .and_then(Value::as_str)
+        .is_some_and(|u| !u.trim().is_empty());
+    if has_password && !has_username {
+        out.push("a password needs a username".to_string());
+    }
+    if has_username && !has_password && c.protocol == "opcua" {
+        out.push("a username needs a password".to_string());
+    }
+    if unencrypted(settings) && settings.get("allow_unencrypted") != Some(&json!(true)) {
+        out.push(
+            "this device would be read without encryption: accept that for it, or choose \
+             an encrypted connection"
+                .to_string(),
+        );
+    }
     if settings.contains_key("tags") {
         out.push("choose what to collect with signals, not with tags in the settings".to_string());
     }
@@ -199,6 +298,70 @@ pub fn problems(c: &Connection) -> Vec<String> {
             .collect(),
     }
 }
+
+/// The connections a configuration written before there were any amounts to.
+///
+/// Each source keeps its id as its key, because that is in the raw topics that
+/// running lines refer to. One read without encryption was accepted when it was
+/// written, by whoever held the server's settings, and stays accepted.
+pub fn from_configuration(doc: &Value) -> Vec<Connection> {
+    let now = Utc::now();
+    let text = |v: &Value| v.as_str().map(str::to_string);
+    let Some(runtime) = text(&doc["gateway_id"]) else {
+        return Vec::new();
+    };
+    let sources = doc["sources"].as_array().into_iter().flatten();
+    sources
+        .filter_map(|source| {
+            let (key, protocol) = (text(&source["source_id"])?, text(&source["protocol"])?);
+            let mut settings = source[protocol.as_str()].as_object()?.clone();
+            let tags = match settings.remove("tags") {
+                Some(Value::Array(tags)) => tags,
+                _ => Vec::new(),
+            };
+            let signals = tags
+                .into_iter()
+                .filter_map(|tag| {
+                    let (address, register) = match tag {
+                        Value::String(address) => (address, None),
+                        Value::Object(mut tag) => (text(&tag.remove("name")?)?, Some(tag)),
+                        _ => return None,
+                    };
+                    Some(Signal {
+                        name: address.clone(),
+                        address,
+                        unit: None,
+                        description: None,
+                        data_type: None,
+                        register,
+                    })
+                })
+                .collect();
+            if unencrypted(&settings) {
+                settings.insert("allow_unencrypted".into(), json!(true));
+            }
+            Some(Connection {
+                id: 0,
+                runtime: runtime.clone(),
+                name: key.clone(),
+                key,
+                protocol,
+                settings: Value::Object(settings),
+                signals,
+                enabled: true,
+                sealed_password: None,
+                version: 1,
+                created_at: now,
+                created_by: IMPORTER.into(),
+                updated_at: now,
+                updated_by: IMPORTER.into(),
+            })
+        })
+        .collect()
+}
+
+/// Who the trail says made the connections that were found and not typed.
+pub const IMPORTER: &str = "import";
 
 /// How far a runtime's document has got: `wanted` goes up with every change to
 /// one of its connections, and `published` follows it.

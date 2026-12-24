@@ -34,9 +34,9 @@ reach the machine. The platform starts empty, and healthy.
   `edge`. Configure it under **Gateways** by that name; it is not listed until
   it has been given something to collect.
 - **An OPC UA server or MQTT broker without encryption** is refused, and many
-  older ones offer none. `ALLOW_UNENCRYPTED_DEVICES=1` in `deploy/.env` allows
-  them. Modbus TCP has no encryption to ask for, so it is always accepted and
-  its readings always cross the network in the clear.
+  older ones offer none, until somebody accepts it for that one connection. The
+  audit trail keeps who did. Modbus TCP has no encryption to ask for, so it is
+  always accepted and its readings always cross the network in the clear.
 - **Choices**: the site name, the port and a few more are in
   `deploy/.env.example`. Copy it to `deploy/.env`. If a start then says that
   `init` did not complete, `docker compose -f deploy/compose.yml logs init` says
@@ -384,7 +384,8 @@ from the environment.
 | `GW_METRICS_ADDR` | `:9101` | `/metrics`, `/healthz`. |
 | `GW_BUFFER_MAX_BYTES` | 2 GiB | Buffer cap. At the cap the oldest messages are dropped and counted. |
 | `GW_PUBLISH_CONNECTIONS` | 8 | Broker connections, each with one publish in flight. One connection measured 2,200 msg/s against 17,523 for eight. |
-| `GW_ALLOW_INSECURE` | unset | Permits `security_mode: None` to an OPC UA server. Development only. |
+| `GW_ALLOW_INSECURE` | unset | Permits an unencrypted session to every device. Development only: a connection has `allow_unencrypted` of its own. |
+| `GW_PASSWORD_KEY` | `/secrets/password-key` | The key that opens the device passwords people type into the console. |
 
 The historian takes `--mqtt-host`, `--mqtt-port`, `--ca`, `--cert`, `--key`,
 `--metrics-addr`, and `DATABASE_URL` from the environment.

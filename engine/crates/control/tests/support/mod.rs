@@ -95,6 +95,7 @@ pub fn app(t: &Isolated) -> axum::Router {
         figures: Arc::new(Figures::new()),
         link,
         pending: Default::default(),
+        sealer: None,
     }))
 }
 
