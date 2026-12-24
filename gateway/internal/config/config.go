@@ -61,9 +61,6 @@ func Validate(c *contracts.GatewayConfig, s bootstrap.Settings) error {
 		return fmt.Errorf("configuration is for gateway %q, but this gateway is %q",
 			c.GatewayId, s.GatewayID)
 	}
-	if len(c.Sources) == 0 {
-		return errors.New("configuration has no sources")
-	}
 
 	for i := range c.Sources {
 		src := &c.Sources[i]
@@ -90,13 +87,13 @@ func validateSource(src *contracts.Source, s bootstrap.Settings) error {
 		// caught by.
 		insecure := o.SecurityPolicy == contracts.OpcuaSettingsSecurityPolicyNone ||
 			o.SecurityMode == contracts.OpcuaSettingsSecurityModeNone
-		if insecure && !s.AllowInsecure {
+		if insecure && !s.AllowInsecure && !o.AllowUnencrypted {
 			return fmt.Errorf(
-				"security_policy %q with security_mode %q is unencrypted; "+
-					"set GW_ALLOW_INSECURE=1 to allow it in test and development",
+				"security_policy %q with security_mode %q is unencrypted, and "+
+					"nobody has accepted that for this device",
 				o.SecurityPolicy, o.SecurityMode)
 		}
-		return credentials(o.Username, o.PasswordEnv)
+		return credentials(o.Username, o.PasswordSealed, o.PasswordEnv)
 
 	case contracts.SourceProtocolMqtt:
 		if src.Mqtt == nil {
@@ -105,12 +102,11 @@ func validateSource(src *contracts.Source, s bootstrap.Settings) error {
 		m := src.Mqtt
 		// mqtt:// to a foreign broker is as unencrypted as OPC UA None, and
 		// the same switch governs it.
-		if strings.HasPrefix(m.Broker, "mqtt://") && !s.AllowInsecure {
+		if strings.HasPrefix(m.Broker, "mqtt://") && !s.AllowInsecure && !m.AllowUnencrypted {
 			return fmt.Errorf(
-				"broker %q is unencrypted; use mqtts://, or set GW_ALLOW_INSECURE=1 "+
-					"to allow it in test and development", m.Broker)
+				"broker %q is unencrypted, and nobody has accepted that for it", m.Broker)
 		}
-		return credentials(m.Username, m.PasswordEnv)
+		return credentials(m.Username, m.PasswordSealed, m.PasswordEnv)
 
 	case contracts.SourceProtocolModbusTcp:
 		if src.ModbusTcp == nil {
@@ -126,19 +122,12 @@ func validateSource(src *contracts.Source, s bootstrap.Settings) error {
 }
 
 // credentials checks the username/password pair the two authenticating
-// protocols share. The password lives in the environment, never in
-// configuration. Checking it here means a bad revision is reported rejected
-// once, instead of the source failing to connect over and over.
-func credentials(username, passwordEnv *string) error {
-	if passwordEnv == nil || strings.TrimSpace(*passwordEnv) == "" {
-		return nil
-	}
-	name := *passwordEnv
-	if os.Getenv(name) == "" {
-		return fmt.Errorf("password_env names %q, which is not set in this gateway's environment", name)
-	}
-	if username == nil || strings.TrimSpace(*username) == "" {
-		return fmt.Errorf("password_env names %q but no username is configured", name)
+// protocols share. Whether the password can be had is not asked here: the
+// driver finds out when it connects, and then only that device is down. A
+// configuration is refused whole.
+func credentials(username, sealed, passwordEnv *string) error {
+	if (sealed != nil || passwordEnv != nil) && (username == nil || strings.TrimSpace(*username) == "") {
+		return errors.New("there is a password but no username")
 	}
 	return nil
 }

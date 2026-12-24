@@ -73,7 +73,8 @@ use crate::checkpoint::Checkpoint;
 use crate::kpi::{self, WindowAccum};
 use crate::metrics::{Id, Metrics};
 use crate::model::{
-    AttrId, AttrKind, Attribute, GatewayId, Kpi, KpiId, KpiInput, Model, RuleId, SourceId, Value,
+    published_paths, AttrId, AttrKind, Attribute, GatewayId, Kpi, KpiId, KpiInput, Model, RuleId,
+    SourceId, Value,
 };
 use crate::publish::{self, Message, Publisher, Unmapped};
 use crate::replay::{row_to_sample, StoredRow};
@@ -189,6 +190,11 @@ struct ModelState {
     /// on, so a change that happened during a replay reaches the retained
     /// topic instead of waiting for the next change.
     pending_state: HashMap<AttrId, (Value, Quality, DateTime<Utc>)>,
+    /// Whether a retained reading is said again even when it is what was last
+    /// published. True after a connection, when the broker may have lost the
+    /// tree. False after [`Router::adopt`], which asks for every retained
+    /// reading on behalf of the lines it added.
+    repeat_retained: bool,
 }
 
 impl ModelState {
@@ -225,6 +231,7 @@ impl ModelState {
             replay_floor: HashMap::new(),
             replayed_until: HashMap::new(),
             pending_state: HashMap::new(),
+            repeat_retained: true,
         };
         if let Some(cp) = restored {
             state.restore(cp);
@@ -418,8 +425,22 @@ impl ModelState {
         // what the rules, windows and watermark are fed.
         if matches!(mode, Mode::Retained { .. }) {
             let ts = sample.ts.min(now);
+            let published = &self.publisher;
+            if !self.repeat_retained
+                && published.last_ts.get(&attr.path) == Some(&ts)
+                && published.last_value.get(&attr.path) == Some(&sample.value)
+            {
+                return out;
+            }
+            // A live reading is evidence that its gateway is there. This is
+            // not: the broker holds it however long the gateway has been gone.
+            let quality = match sample.quality {
+                Quality::Good => self.stale.quality(&attr),
+                worse => worse,
+            };
             let sample = Sample {
                 ts,
+                quality,
                 ..sample.clone()
             };
             let rev = self.model.revision.clone();
@@ -578,6 +599,15 @@ impl ModelState {
         }
     }
 
+    /// Holds this model's windows open until each of its gateways has said
+    /// how much it still has buffered.
+    fn hold_until_reported(&mut self, now: DateTime<Utc>) {
+        for gw in self.gateways.clone() {
+            self.watermark.draining.insert(gw.clone());
+            self.depth_at.insert(gw, now);
+        }
+    }
+
     /// The model's draining set with every reading nobody has refreshed
     /// removed, which stops it blocking.
     fn expire_drain_readings(&mut self, now: DateTime<Utc>, stale_after: Duration) {
@@ -719,16 +749,7 @@ impl Router {
         config: Config,
         metrics: Arc<Metrics>,
     ) -> Self {
-        let mut by_raw: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
-        for (mi, m) in models.iter().enumerate() {
-            for (ai, a) in m.attributes.iter().enumerate() {
-                by_raw
-                    .entry(a.raw_topic.clone())
-                    .or_default()
-                    .push((mi, ai));
-            }
-        }
-        let models = models
+        let models: Vec<ModelState> = models
             .into_iter()
             .map(|m| {
                 let cp = restored.remove(&m.revision);
@@ -736,13 +757,83 @@ impl Router {
             })
             .collect();
         Self {
+            by_raw: index(&models),
             models,
-            by_raw,
             config,
             metrics,
             publishing: false,
             unmapped: Unmapped::default(),
         }
+    }
+
+    /// Makes `models` the whole set this router runs, while it runs.
+    ///
+    /// A revision never changes once it is stored, so one that is already here
+    /// is left exactly as it is. One that is new starts clean: nothing is
+    /// replayed into it and no window is carried over, because a changed
+    /// mapping has nothing to carry. Its current values come from the retained
+    /// readings, which the caller asks the broker for by subscribing again.
+    ///
+    /// What does carry over is each topic's `seq`. History tells two rows for
+    /// one instant apart by it, so a revision that began again would have
+    /// its first rows dropped as duplicates. `seqs` is what is known from
+    /// stored checkpoints; a line running until now knows better, and wins.
+    ///
+    /// Returns an empty retained message for each topic nothing publishes any
+    /// more, which removes it from the broker. Left there, its last value
+    /// would go on looking like a live one.
+    pub fn adopt(
+        &mut self,
+        models: Vec<Model>,
+        mut seqs: HashMap<String, i64>,
+        now: DateTime<Utc>,
+    ) -> Vec<Message> {
+        let mut leaving: HashMap<String, ModelState> = std::mem::take(&mut self.models)
+            .into_iter()
+            .map(|m| (m.model.revision.clone(), m))
+            .collect();
+        let mut kept: HashMap<String, ModelState> = models
+            .iter()
+            .filter_map(|m| leaving.remove_entry(&m.revision))
+            .collect();
+        for (topic, seq) in leaving.values().flat_map(|m| &m.publisher.seq) {
+            let known = seqs.entry(topic.clone()).or_insert(*seq);
+            *known = (*known).max(*seq);
+        }
+
+        self.models = models
+            .into_iter()
+            .map(|model| {
+                if let Some(mut m) = kept.remove(&model.revision) {
+                    m.repeat_retained = false;
+                    return m;
+                }
+                let paths = published_paths(&model);
+                let mut m = ModelState::new(model, None, &self.config);
+                m.publisher.seq = paths
+                    .into_iter()
+                    .filter_map(|p| seqs.get(&p).map(|seq| (p, *seq)))
+                    .collect();
+                m.hold_until_reported(now);
+                m
+            })
+            .collect();
+        self.by_raw = index(&self.models);
+
+        let published: HashSet<&str> = self.models.iter().flat_map(retained_paths).collect();
+        let mut gone: Vec<&str> = leaving
+            .values()
+            .flat_map(retained_paths)
+            .filter(|p| !published.contains(p))
+            .collect();
+        gone.sort_unstable();
+        gone.into_iter()
+            .map(|topic| Message {
+                topic: topic.to_string(),
+                payload: Vec::new(),
+                retain: true,
+            })
+            .collect()
     }
 
     pub fn model_count(&self) -> usize {
@@ -957,8 +1048,8 @@ impl Router {
             }
             let changed = stale::on_health(&mut m.stale, &gw, &health);
 
-            // A source the gateway says is gone, or every source of a gateway
-            // that is, cannot be waited for.
+            // A source the gateway says is gone or no longer speaks of, or every
+            // source of a gateway that is gone, cannot be waited for.
             let offline = health.status == HealthStatus::Offline;
             let sources: HashSet<SourceId> = m
                 .model
@@ -968,7 +1059,7 @@ impl Router {
                 .map(|a| a.source_id())
                 .collect();
             for src in sources {
-                let connected = !offline && health.sources.get(&src.0).is_none_or(|s| s.connected);
+                let connected = !offline && health.sources.get(&src.0).is_some_and(|s| s.connected);
                 note_source_state(&mut m.watermark, &src, connected);
             }
 
@@ -1039,10 +1130,8 @@ impl Router {
     /// interval, so every gateway is held until it has spoken.
     pub fn on_connected(&mut self, now: DateTime<Utc>) {
         for m in &mut self.models {
-            for gw in m.gateways.clone() {
-                m.watermark.draining.insert(gw.clone());
-                m.depth_at.insert(gw, now);
-            }
+            m.repeat_retained = true;
+            m.hold_until_reported(now);
         }
     }
 
@@ -1132,6 +1221,27 @@ impl Router {
             None
         }
     }
+}
+
+/// Which model and attribute each raw topic feeds.
+fn index(models: &[ModelState]) -> HashMap<String, Vec<(usize, usize)>> {
+    let mut by_raw: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+    for (mi, m) in models.iter().enumerate() {
+        for (ai, a) in m.model.attributes.iter().enumerate() {
+            by_raw
+                .entry(a.raw_topic.clone())
+                .or_default()
+                .push((mi, ai));
+        }
+    }
+    by_raw
+}
+
+/// The topics this model leaves a retained message on. Not its events, which
+/// are not retained.
+fn retained_paths(m: &ModelState) -> impl Iterator<Item = &str> {
+    let states = m.model.attributes.iter().map(|a| a.path.as_str());
+    states.chain(m.model.kpis.iter().map(|k| k.path.as_str()))
 }
 
 /// Whether the wire carried a value at all.

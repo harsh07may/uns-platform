@@ -196,9 +196,8 @@ pub fn finding_json(f: &Finding) -> Value {
 
 /// What activation costs a model that carries KPIs.
 ///
-/// The engine adopts an activation by restarting, `engine_checkpoints` is keyed
-/// on the revision string, and a newly activated revision therefore finds no
-/// checkpoint: its window accumulators start empty. For a model with no KPIs
+/// The engine takes up a newly activated revision with nothing carried over
+/// from the one it replaces: its window accumulators start empty. For a model with no KPIs
 /// that is invisible -- the next reading publishes and is stored. For a model
 /// with KPIs the current window's figures restart, and saying nothing about
 /// that would be the engine quietly publishing a discontinuity.
@@ -216,9 +215,8 @@ pub fn kpi_restart_warning(model: &Model) -> Option<Value> {
         "refuses": false,
         "paths": topics,
         "message": format!(
-            "the engine adopts this on its next start, and a newly activated revision \
-             has no checkpoint, so the current window of these {} kpi(s) restarts from \
-             empty rather than carrying on",
+            "a newly activated revision starts clean, so the current window of these {} \
+             kpi(s) restarts from empty rather than carrying on",
             topics.len()
         ),
     }))
@@ -336,7 +334,7 @@ pub fn subject_of(document: Option<&Value>) -> String {
 
 /// The reachability findings for one model, against the stack as it stands.
 async fn findings(state: &AppState, model: &Model) -> Result<Vec<Finding>, ModelError> {
-    let active = schema::load_models(&state.db).await?;
+    let active = state.transactions.load_models().await?;
     let configs = state.cache.read().await.desired.clone();
     Ok(reach::check(
         model,
@@ -379,9 +377,9 @@ fn refusals(findings: &[Finding]) -> Vec<Value> {
 /// The two are separate facts and this is the only place they meet. `active`
 /// comes from the database, which is a decision somebody made; `running` comes
 /// from the engine's retained health, which is what that decision came to. The
-/// engine adopts models at start and this API cannot restart it, so a revision
-/// can be active and not running for as long as the process lives -- and
-/// before this reply carried both, nothing in the product said so.
+/// engine takes up an activation a moment later, and refuses one it cannot
+/// run, so a revision can be active and not running -- and before this reply
+/// carried both, nothing in the product said so.
 ///
 /// `running` and `in_step` are `null`, not empty, when the engine has not
 /// said; `engine.why` carries the reason. See `crate::engine`.
@@ -444,7 +442,7 @@ pub async fn get_model(
             Ok(p) => p,
             Err(r) => return r,
         };
-    match schema::load_model(&s.db, &revision).await {
+    match s.transactions.load_model(&revision).await {
         Ok(Some(model)) => (
             [(header::CACHE_CONTROL, "no-store")],
             axum::Json(serde_json::to_value(&model).unwrap_or(Value::Null)),
@@ -553,7 +551,7 @@ pub async fn post_model(
         }
     };
 
-    if let Err(e) = schema::store_draft(&s.db, &model, Some(&audit)).await {
+    if let Err(e) = s.transactions.store_draft(&model, Some(&audit)).await {
         return refused_recording(&s, Action::CreateDraft, &model.revision, Some(&audit), &e).await;
     }
     let found = match findings(&s, &model).await {
@@ -593,7 +591,7 @@ pub async fn activate_model(
             Err(r) => return r,
         };
     let audit = actor(&principal, None);
-    let model = match schema::load_model(&s.db, &revision).await {
+    let model = match s.transactions.load_model(&revision).await {
         Ok(Some(m)) => m,
         Ok(None) => {
             let e = ModelError::NoSuchRevision {
@@ -636,7 +634,7 @@ pub async fn activate_model(
             .into_response();
     }
 
-    let done = match schema::activate(&s.db, &revision, Some(&audit)).await {
+    let done = match s.transactions.activate(&revision, Some(&audit)).await {
         Ok(d) => d,
         Err(e) => {
             return refused_recording(&s, Action::Activate, &revision, Some(&audit), &e).await
@@ -650,7 +648,7 @@ pub async fn activate_model(
         "root": done.root,
         "retired": done.retired,
         "already_active": done.already_active,
-        "adopted": "on the engine's next start",
+        "adopted": "within a few seconds",
         "warnings": notes,
     }))
     .into_response()
@@ -669,7 +667,7 @@ pub async fn delete_model(
             Err(r) => return r,
         };
     let audit = actor(&principal, None);
-    match schema::delete_draft(&s.db, &revision, Some(&audit)).await {
+    match s.transactions.delete_draft(&revision, Some(&audit)).await {
         Ok(()) => {
             metrics::inc(&s.figures, Id::WritesAccepted);
             StatusCode::NO_CONTENT.into_response()

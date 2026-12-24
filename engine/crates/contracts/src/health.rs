@@ -58,7 +58,7 @@ pub mod error {
 #[doc = "      \"type\": \"integer\""]
 #[doc = "    },"]
 #[doc = "    \"revisions\": {"]
-#[doc = "      \"description\": \"Model revisions this service has loaded and is running, in load order. The modelling engine adopts models when it starts and nothing restarts it from outside, so a revision marked active in the database may not be the one running; this is the only thing that says which is. Absent means the service does not answer the question -- a gateway never does, and neither does a last will, because a dead service runs nothing and a retained list would go on claiming it does. An empty array is an answer: loaded nothing.\","]
+#[doc = "      \"description\": \"Model revisions this service has loaded and is running, in load order. The modelling engine takes up a newly activated revision a moment later and refuses one it cannot run, so a revision marked active in the database may not be the one running; this is the only thing that says which is. Absent means the service does not answer the question -- a gateway never does, and neither does a last will, because a dead service runs nothing and a retained list would go on claiming it does. An empty array is an answer: loaded nothing.\","]
 #[doc = "      \"type\": \"array\","]
 #[doc = "      \"items\": {"]
 #[doc = "        \"type\": \"string\","]
@@ -104,7 +104,7 @@ pub struct Health {
     #[doc = "Revision of the configuration the service is running."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub config_revision: ::std::option::Option<i64>,
-    #[doc = "Model revisions this service has loaded and is running, in load order. The modelling engine adopts models when it starts and nothing restarts it from outside, so a revision marked active in the database may not be the one running; this is the only thing that says which is. Absent means the service does not answer the question -- a gateway never does, and neither does a last will, because a dead service runs nothing and a retained list would go on claiming it does. An empty array is an answer: loaded nothing."]
+    #[doc = "Model revisions this service has loaded and is running, in load order. The modelling engine takes up a newly activated revision a moment later and refuses one it cannot run, so a revision marked active in the database may not be the one running; this is the only thing that says which is. Absent means the service does not answer the question -- a gateway never does, and neither does a last will, because a dead service runs nothing and a retained list would go on claiming it does. An empty array is an answer: loaded nothing."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub revisions: ::std::option::Option<Vec<HealthRevisionsItem>>,
     #[doc = "Per-source connection state, keyed by source id. A map, so additionalProperties carries the value schema."]

@@ -663,6 +663,7 @@ dependencies = [
  "contracts",
  "getrandom 0.4.3",
  "modelling",
+ "ring",
  "rumqttc",
  "serde",
  "serde_json",

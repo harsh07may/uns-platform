@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"uns/gateway/internal/bootstrap"
@@ -16,27 +18,30 @@ import (
 	"uns/gateway/internal/source"
 )
 
-// connectWait is how long Apply gives a configuration's sources to come up
-// before declaring the configuration unusable.
-//
-// It has to be longer than one connect attempt and short enough that an
-// operator is not left waiting: a source that cannot reach its endpoint fails
-// fast, and one that is merely slow gets a few retries.
-const connectWait = 20 * time.Second
-
-// supervisor owns the running sources. A configuration is applied by stopping
-// the old set and starting the new one, and a configuration whose sources do
-// not come up is rolled back, so a bad deploy cannot take a line down.
+// supervisor owns the running sources, and treats them one by one. Applying a
+// configuration starts, restarts or stops only the sources it changes, and a
+// source whose device does not answer keeps trying without holding back the
+// rest: one runtime reads many devices, and one of them being switched off is
+// an ordinary day. Which are connected is health's to say.
 type supervisor struct {
 	settings bootstrap.Settings
 	drivers  driver.Registry
 	samples  chan<- source.Sample
 	states   *sourceStates
 
-	mu      sync.Mutex
-	running *contracts.GatewayConfig
-	cancel  context.CancelFunc
-	wg      *sync.WaitGroup
+	// running is read by health while a change is being made, and must not
+	// wait for a device that is slow to let go.
+	running atomic.Pointer[contracts.GatewayConfig]
+
+	mu      sync.Mutex // one change at a time; guards sources
+	sources map[string]*runningSource
+}
+
+// runningSource is one source being read, and what is needed to stop it.
+type runningSource struct {
+	config contracts.Source
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 func newSupervisor(
@@ -48,7 +53,7 @@ func newSupervisor(
 	// enum but absent here is refused by resolve, loudly, rather than started
 	// as a source that reports nothing.
 	drivers := driver.Registry{}
-	drivers.Register(source.Driver{AllowInsecure: settings.AllowInsecure})
+	drivers.Register(source.Driver{AllowInsecure: settings.AllowInsecure, Passwords: settings.PasswordKey})
 	// Modbus TCP has no authentication and no encryption anywhere in the
 	// protocol, so AllowInsecure has nothing to say about it: gating it on
 	// that switch would refuse the only form the protocol has.
@@ -56,13 +61,14 @@ func newSupervisor(
 	// A foreign broker reached over mqtt:// sends the username and password in
 	// the CONNECT packet, which is as unencrypted as OPC UA None -- so this
 	// driver asks the same switch the OPC UA one does.
-	drivers.Register(mqttin.Driver{AllowInsecure: settings.AllowInsecure})
+	drivers.Register(mqttin.Driver{AllowInsecure: settings.AllowInsecure, Passwords: settings.PasswordKey})
 
 	return &supervisor{
 		settings: settings,
 		drivers:  drivers,
 		samples:  samples,
 		states:   states,
+		sources:  make(map[string]*runningSource),
 	}
 }
 
@@ -70,9 +76,9 @@ func newSupervisor(
 // them is started.
 //
 // All of them or none. A configuration naming a protocol this binary has no
-// driver for is refused whole: starting the sources that do have drivers would
-// report the revision applied while one device went uncollected, which is
-// worse than a rollback because nothing says so.
+// driver for is refused whole, and what is running is left alone. A device
+// that is off reports itself down; a source with no driver would report
+// nothing at all, and nobody would know it was not being read.
 func (s *supervisor) resolve(cfg *contracts.GatewayConfig) ([]driver.Driver, error) {
 	out := make([]driver.Driver, len(cfg.Sources))
 	for i := range cfg.Sources {
@@ -87,9 +93,7 @@ func (s *supervisor) resolve(cfg *contracts.GatewayConfig) ([]driver.Driver, err
 
 // Running is the configuration currently in effect, or nil when none is.
 func (s *supervisor) Running() *contracts.GatewayConfig {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.running
+	return s.running.Load()
 }
 
 // Revision is the revision in effect, or 0 when no configuration is.
@@ -100,195 +104,75 @@ func (s *supervisor) Revision() int {
 	return 0
 }
 
-// Apply brings up cfg's sources, rolling back to whatever was running if they
-// do not connect.
+// Apply makes cfg the configuration in effect. It does not wait for devices to
+// answer, and the only error is a configuration this gateway cannot run.
 func (s *supervisor) Apply(ctx context.Context, cfg *contracts.GatewayConfig) error {
-	s.mu.Lock()
-	previous := s.running
-	s.mu.Unlock()
-
-	if err := s.start(ctx, cfg); err == nil {
-		return nil
-	} else if previous == nil {
-		return err
-	} else {
-		// Put back what was working. If that now fails too, say so plainly
-		// rather than reporting the original error and leaving the gateway
-		// quietly idle.
-		applyErr := err
-		if back := s.start(ctx, previous); back != nil {
-			return fmt.Errorf("%w; and restoring revision %d also failed: %v",
-				applyErr, previous.Revision, back)
-		}
-		slog.Warn("configuration could not be applied; previous revision restored",
-			"attempted", cfg.Revision, "running", previous.Revision, "error", applyErr)
-		return applyErr
-	}
-}
-
-// start stops the current sources and runs cfg's, waiting for each to connect.
-func (s *supervisor) start(ctx context.Context, cfg *contracts.GatewayConfig) error {
 	drivers, err := s.resolve(cfg)
 	if err != nil {
 		return err
 	}
 
-	s.stop()
-
-	sourcesCtx, cancel := context.WithCancel(ctx)
-	wg := &sync.WaitGroup{}
-
-	for i := range cfg.Sources {
-		src, d := cfg.Sources[i], drivers[i]
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := d.Run(sourcesCtx, src, s.samples, s.states.set); err != nil {
-				slog.Error("source stopped",
-					"source_id", src.SourceId, "protocol", d.Protocol(), "error", err)
-			}
-		}()
-	}
-
-	// cancel and wg are recorded now so stop can take these sources down, but
-	// the configuration is not in effect until its sources are up. Recording
-	// it as running before the wait left a gateway whose sources had just been
-	// cancelled still reporting that revision in effect -- and HandleDesired
-	// ignores a desired revision at or below the one in effect, so the
-	// retained deploy carrying exactly that revision was dropped on every
-	// reconnect, and rolling back to an earlier one was impossible too.
 	s.mu.Lock()
-	s.cancel, s.wg = cancel, wg
-	s.mu.Unlock()
+	defer s.mu.Unlock()
 
-	if err := s.waitForSources(ctx, cfg); err != nil {
-		s.stop()
-		return err
+	wanted := make(map[string]contracts.Source, len(cfg.Sources))
+	for _, src := range cfg.Sources {
+		wanted[src.SourceId] = src
 	}
-
-	s.mu.Lock()
-	s.running = cfg
-	s.mu.Unlock()
+	s.stop(func(r *runningSource) bool {
+		src, keep := wanted[r.config.SourceId]
+		return !keep || !reflect.DeepEqual(src, r.config)
+	})
+	for i, src := range cfg.Sources {
+		if _, running := s.sources[src.SourceId]; !running {
+			s.start(ctx, src, drivers[i])
+		}
+	}
+	s.running.Store(cfg)
 	return nil
 }
 
-// StartCached brings up the configuration read from disk at start-up and
-// leaves its sources running even if they do not connect in time.
-//
-// Apply's contract is for a deploy: a configuration whose sources do not come
-// up is rolled back, so one bad deploy cannot take a line down. The cached
-// configuration is a different case. There is nothing to roll back to and
-// nobody waiting for a report, and the reason it is being used at all is that
-// the broker is unreachable -- so abandoning it after connectWait left the
-// gateway idle with a configuration it knew was good, unable to be told
-// anything, while its PLC was perhaps still booting. The source's own
-// backoff is the retry; this just stops cancelling it.
-func (s *supervisor) StartCached(ctx context.Context, cfg *contracts.GatewayConfig) error {
-	if err := s.start(ctx, cfg); err == nil {
-		return nil
-	} else {
-		s.mu.Lock()
-		alreadyStopped := s.cancel == nil
-		s.mu.Unlock()
-		if alreadyStopped {
-			// start cancelled the sources on its way out; bring them back and
-			// leave them to keep trying.
-			if again := s.startWithoutWaiting(ctx, cfg); again != nil {
-				return again
-			}
+// start reads src until it is stopped or ctx is done. The caller holds s.mu.
+func (s *supervisor) start(ctx context.Context, src contracts.Source, d driver.Driver) {
+	ctx, cancel := context.WithCancel(ctx)
+	r := &runningSource{config: src, cancel: cancel, done: make(chan struct{})}
+	s.sources[src.SourceId] = r
+
+	// Down until it says otherwise, so a device that has never answered is
+	// reported rather than missing.
+	s.states.set(src.SourceId, false, time.Now())
+	go func() {
+		defer close(r.done)
+		if err := d.Run(ctx, src, s.samples, s.states.set); err != nil {
+			s.states.set(src.SourceId, false, time.Now())
+			slog.Error("source stopped",
+				"source_id", src.SourceId, "protocol", d.Protocol(), "error", err)
 		}
-		return err
-	}
+	}()
 }
 
-// startWithoutWaiting runs cfg's sources and records it as in effect without
-// waiting for them to connect.
-func (s *supervisor) startWithoutWaiting(ctx context.Context, cfg *contracts.GatewayConfig) error {
-	drivers, err := s.resolve(cfg)
-	if err != nil {
-		return err
-	}
-
-	s.stop()
-
-	sourcesCtx, cancel := context.WithCancel(ctx)
-	wg := &sync.WaitGroup{}
-	for i := range cfg.Sources {
-		src, d := cfg.Sources[i], drivers[i]
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := d.Run(sourcesCtx, src, s.samples, s.states.set); err != nil {
-				slog.Error("source stopped",
-					"source_id", src.SourceId, "protocol", d.Protocol(), "error", err)
-			}
-		}()
-	}
-
-	s.mu.Lock()
-	s.running, s.cancel, s.wg = cfg, cancel, wg
-	s.mu.Unlock()
-	return nil
-}
-
-// waitForSources blocks until every source in cfg reports itself connected.
-// Without this a configuration naming an endpoint that does not answer would
-// be reported applied, and the gateway would sit retrying while an operator
-// believed the deploy had worked.
-func (s *supervisor) waitForSources(ctx context.Context, cfg *contracts.GatewayConfig) error {
-	deadline := time.Now().Add(connectWait)
-	for {
-		missing := s.notConnected(cfg)
-		if len(missing) == 0 {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("sources did not connect within %s: %v", connectWait, missing)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(200 * time.Millisecond):
+// stop ends the sources that match and waits for them, so that none is started
+// again while its old session is still publishing. The caller holds s.mu.
+func (s *supervisor) stop(match func(*runningSource) bool) {
+	var stopping []*runningSource
+	for id, r := range s.sources {
+		if match(r) {
+			r.cancel()
+			stopping = append(stopping, r)
+			delete(s.sources, id)
 		}
 	}
-}
-
-func (s *supervisor) notConnected(cfg *contracts.GatewayConfig) []string {
-	states := s.states.snapshot()
-	var missing []string
-	for i := range cfg.Sources {
-		id := string(cfg.Sources[i].SourceId)
-		if st, ok := states[id]; !ok || !st.Connected {
-			missing = append(missing, id)
-		}
-	}
-	return missing
-}
-
-// stop ends the running sources and waits for them, so the next set does not
-// start while the old one is still publishing.
-func (s *supervisor) stop() {
-	s.mu.Lock()
-	cancel, wg := s.cancel, s.wg
-	// No sources running means no configuration in effect. Leaving a revision
-	// behind here is what made a failed apply unrescuable.
-	s.running, s.cancel, s.wg = nil, nil, nil
-	s.mu.Unlock()
-
-	if cancel != nil {
-		cancel()
-	}
-	if wg != nil {
-		wg.Wait()
+	for _, r := range stopping {
+		<-r.done
 	}
 }
 
 // Close stops the sources and forgets the configuration.
 func (s *supervisor) Close() {
-	s.stop()
 	s.mu.Lock()
-	s.running = nil
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	s.stop(func(*runningSource) bool { return true })
+	s.running.Store(nil)
 }
 
 // sourceStates tracks what health reports about each source.

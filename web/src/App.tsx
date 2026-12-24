@@ -1,16 +1,21 @@
 import { useMemo, useState } from "react";
-import { useConfigEditor } from "./data/useConfigEditor";
-import { useDiscovery } from "./data/useDiscovery";
-import { useGateways } from "./data/useGateways";
-import { useGatewayConfigs } from "./data/useGatewayConfigs";
+import { useConnections } from "./data/useConnections";
+import { deviceOf } from "./data/useDevice";
 import { useLines } from "./data/useLines";
 import { useModelEditor } from "./data/useModelEditor";
 import { useOverview } from "./data/useOverview";
+import { useRoute } from "./data/useRoute";
 import { can } from "./data/session";
 import { Admin } from "./components/admin/Admin";
 import { useSession, type Session } from "./data/useSession";
+import { causes, sourcesOf } from "./lib/cause";
+import { statusWord } from "./lib/connection";
+import { pathOf, type Page, type Route } from "./lib/route";
+import { when } from "./lib/when";
 import { branchToShow, buildTree, leavesUnder, nodeAt } from "./lib/tree";
-import { Gateways } from "./components/Gateways";
+import { ConnectionList } from "./components/connections/ConnectionList";
+import { ConnectionPage } from "./components/connections/ConnectionPage";
+import { NewConnection } from "./components/connections/NewConnection";
 import { Header } from "./components/Header";
 import { Lines } from "./components/Lines";
 import { Namespace } from "./components/Namespace";
@@ -22,15 +27,12 @@ import { Sidebar, type Destination } from "./components/Sidebar";
 import { SignIn } from "./components/SignIn";
 import { Setup } from "./components/Setup";
 
-/** The pages of the console. */
-type Tab = "tree" | "lines" | "gateways" | "admin";
-
 /** Labelled "Namespace tree" rather than "Namespace", which is the mark
  *  above it in the sidebar: one word meaning two things on one screen. */
-const TITLES: Record<Tab, string> = {
+const TITLES: Record<Page, string> = {
   tree: "Namespace tree",
   lines: "Lines",
-  gateways: "Gateways",
+  connections: "Devices",
   admin: "Admin",
 };
 
@@ -47,27 +49,31 @@ function Console({ session }: { session: Session }) {
   // A hook that decided for itself what a 401 means would be a second place
   // to get it wrong.
   const lost = session.lost;
-  const [tab, setTab] = useState<Tab>("tree");
+  const [route, go] = useRoute();
+  const tab = route.page;
   const [changing, setChanging] = useState(false);
   const snapshot = useOverview(lost);
   const lines = useLines(lost);
-  const gateways = useGateways(lost);
-  const editor = useConfigEditor(lost);
-  const discovery = useDiscovery(lost);
-  const models = useModelEditor(lost);
-  const gatewayConfigs = useGatewayConfigs(lost);
-  const pages: Tab[] = can(session.me, "user:admin")
-    ? ["tree", "lines", "gateways", "admin"]
-    : ["tree", "lines", "gateways"];
-  const attention: Partial<Record<Tab, number>> = {
+  const models = useModelEditor(lost, (lines.view?.rows ?? []).flatMap((r) => r.revisions.map((v) => v.revision)));
+  const connections = useConnections(lost);
+  const devices = connections.list ?? [];
+  const device = useMemo(() => deviceOf(lost), [lost]);
+  const places: Route[] = [
+    { page: "tree" },
+    { page: "lines" },
+    { page: "connections", at: "list" },
+    ...(can(session.me, "user:admin") ? ([{ page: "admin", section: "people" }] as const) : []),
+  ];
+  const attention: Partial<Record<Page, number>> = {
     lines: lines.view?.attention,
-    gateways: gateways.view?.attention,
+    connections: devices.filter((c) => statusWord(c.status.state)[0] === "bad").length,
   };
-  const destinations: Destination<Tab>[] = pages.map((id) => ({
-    id,
-    label: TITLES[id],
-    icon: id,
-    attention: attention[id] ?? 0,
+  const destinations: Destination<Page>[] = places.map((place) => ({
+    id: place.page,
+    label: TITLES[place.page],
+    icon: place.page,
+    href: pathOf(place),
+    attention: attention[place.page] ?? 0,
   }));
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
@@ -83,7 +89,7 @@ function Console({ session }: { session: Session }) {
   const node = nodeAt(tree, selected);
   const readings = useMemo(() => leavesUnder(tree, selected), [tree, selected]);
   const model = snapshot.models.find((m) => selected.startsWith(m.root));
-  const mismatched = snapshot.gateways.filter((g) => g.config_mismatch);
+  const down = causes(readings, devices);
 
   const counts = readings.reduce(
     (acc, r) => ({ ...acc, [r.quality]: acc[r.quality] + 1 }),
@@ -96,19 +102,20 @@ function Console({ session }: { session: Session }) {
         site={snapshot.site}
         destinations={destinations}
         current={tab}
-        onGo={setTab}
+        onGo={(page) => go(places.find((p) => p.page === page) ?? { page: "tree" })}
         me={session.me}
-        onChangePassword={() => setChanging((c) => !c)}
+        onChangePassword={() => setChanging(true)}
         onSignOut={() => void session.signOut()}
       />
 
+      {changing && session.me?.id !== undefined ? (
+        <ChangePassword userId={session.me.id} onUnauthorised={lost} onClose={() => setChanging(false)} />
+      ) : null}
+
       <div className="view">
-      <Header title={TITLES[tab]} gateways={snapshot.gateways} freshness={snapshot.freshness} />
+      <Header title={TITLES[tab]} connections={devices} freshness={snapshot.freshness} />
 
       <div className="notices">
-      {changing && session.me?.id !== undefined ? (
-        <ChangePassword userId={session.me.id} onUnauthorised={lost} onDone={() => setChanging(false)} />
-      ) : null}
 
       {snapshot.origin === "fixture" ? (
         <p className="notice">
@@ -121,27 +128,6 @@ function Console({ session }: { session: Session }) {
         </p>
       ) : null}
 
-      {/* Not on the Gateways tab: that tab says the same thing per gateway,
-          with the revision it was asked for beside the one it reports, and
-          two copies of one sentence read as two problems. */}
-      {(tab === "gateways" ? [] : mismatched).map((g) => (
-        <p className="notice" key={g.gateway_id}>
-          <span className="notice__bar" aria-hidden="true" />
-          <span>
-            {/* The API says why, per gateway. A single hardcoded sentence here
-                used to claim every mismatch was an unadopted revision, which
-                is wrong for the case that matters most: a gateway reporting
-                the right revision while not collecting a source in it. */}
-            <b>{g.gateway_id}</b> does not match its configuration. The gateway keeps
-            collecting on what it last applied.
-            {g.mismatch_detail.map((d, i) => (
-              <span className="notice__detail" key={i}>
-                {d}
-              </span>
-            ))}
-          </span>
-        </p>
-      ))}
       </div>
 
       {tab === "lines" ? (
@@ -149,25 +135,48 @@ function Console({ session }: { session: Session }) {
           view={lines.view}
           failure={lines.failure}
           editor={models}
-          configs={gatewayConfigs.configs}
-          onNeedConfig={gatewayConfigs.need}
-          gateways={(gateways.view?.rows ?? []).map((r) => r.gateway_id)}
+          devices={devices}
+          onRead={(id) => connections.get(id).then((r) => (r.ok ? r.data : null))}
+          site={snapshot.site}
+          onTree={() => go({ page: "tree" })}
           canWrite={can(session.me, "model:write")}
         />
       ) : null}
 
-      {tab === "gateways" ? (
-        <Gateways
-          view={gateways.view}
-          failure={gateways.failure}
-          editor={editor}
-          discovery={discovery}
+      {route.page === "connections" && route.at === "list" ? (
+        <ConnectionList
+          connections={connections}
           canWrite={can(session.me, "connection:write")}
+          onAdd={() => go({ page: "connections", at: "new" })}
+          onOpen={(id) => go({ page: "connections", at: id })}
+        />
+      ) : null}
+      {route.page === "connections" && route.at === "new" ? (
+        <NewConnection
+          device={device}
+          create={connections.create}
+          onDone={(id) => go({ page: "connections", at: id })}
+          onCancel={() => go({ page: "connections", at: "list" })}
+        />
+      ) : null}
+      {route.page === "connections" && typeof route.at === "number" ? (
+        <ConnectionPage
+          key={route.at}
+          id={route.at}
+          connections={connections}
+          canWrite={can(session.me, "connection:write")}
+          onUnauthorised={lost}
+          onGone={() => go({ page: "connections", at: "list" })}
         />
       ) : null}
 
-      {tab === "admin" && session.me && can(session.me, "user:admin") ? (
-        <Admin me={session.me} onUnauthorised={lost} />
+      {route.page === "admin" && session.me && can(session.me, "user:admin") ? (
+        <Admin
+          me={session.me}
+          section={route.section}
+          onGo={(section) => go({ page: "admin", section })}
+          onUnauthorised={lost}
+        />
       ) : null}
 
       {/* Rendered conditionally rather than hidden: `.shell` sets `display`,
@@ -211,6 +220,20 @@ function Console({ session }: { session: Session }) {
               </div>
             </div>
 
+            {down.map(({ connection: c, tags }) => (
+              <p className="notice" key={c.id}>
+                <span className="notice__bar" aria-hidden="true" />
+                <span>
+                  <b>{c.name}</b> is {statusWord(c.status.state)[1].toLowerCase()}
+                  {c.status.since ? <> since {when(c.status.since)}</> : null}, and{" "}
+                  {tags === 1 ? "one tag here comes" : `${tags} tags here come`} from it.{" "}
+                  <button type="button" className="link" onClick={() => go({ page: "connections", at: c.id })}>
+                    Look at it
+                  </button>
+                </span>
+              </p>
+            ))}
+
             <Schedule
               readings={readings}
               root={node?.path ?? selected}
@@ -222,7 +245,7 @@ function Console({ session }: { session: Session }) {
               <TagDetail reading={open} onClose={() => setOpenTag(null)} onUnauthorised={lost} />
             ) : null}
 
-            <Sources gateways={snapshot.gateways} />
+            <Sources sources={sourcesOf(readings, devices)} onOpen={(id) => go({ page: "connections", at: id })} />
           </main>
         </div>
       ) : null}

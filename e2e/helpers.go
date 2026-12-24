@@ -876,8 +876,8 @@ func waitModellingSettled(t *testing.T) {
 	})
 }
 
-// restartModelling restarts the engine, which re-reads the models table: that
-// is the only way a model seeded by a test is loaded.
+// restartModelling restarts the engine. It would notice a seeded model by
+// itself; the drills restart it to begin from a known state.
 func restartModelling(t *testing.T) {
 	t.Helper()
 	compose(t, "restart", "modelling")
@@ -941,7 +941,7 @@ type modelSpec struct {
 // seedModel writes a model into the engine's tables, in one transaction as the
 // engine's own seeding does, and removes it again when the test ends.
 //
-// The engine reads models at boot, so the caller restarts it. The cleanup
+// The engine notices within seconds. The cleanup
 // removes the model and its checkpoint and restarts the engine again, so a
 // drill's model neither keeps running nor leaves state a later run would
 // restore.

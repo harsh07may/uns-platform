@@ -154,6 +154,9 @@ async fn rig(cache: Cache, recorder: Arc<Recorder>) -> Rig {
     control::identity::store::ensure_schema(&db)
         .await
         .expect("identity schema");
+    control::connections::store::ensure_schema(&db)
+        .await
+        .expect("connections schema");
     db.execute(
         "DELETE FROM models WHERE revision LIKE 'gwcfg-%' OR root LIKE 'demo/gwcfg%'",
         &[],
@@ -170,6 +173,7 @@ async fn rig(cache: Cache, recorder: Arc<Recorder>) -> Rig {
     let figures = Arc::new(Figures::new());
     let state = Arc::new(AppState {
         db: Arc::clone(&db),
+        transactions: control::transactions::Transactions::on(connect().await),
         cache: Arc::new(RwLock::new(cache)),
         token: TOKEN.to_string(),
         site: "plant-1".to_string(),
@@ -181,6 +185,7 @@ async fn rig(cache: Cache, recorder: Arc<Recorder>) -> Rig {
         figures: Arc::clone(&figures),
         link: Arc::new(Link::new()),
         pending: Default::default(),
+        sealer: None,
     });
     Rig {
         app: router(state),

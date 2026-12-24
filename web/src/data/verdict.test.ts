@@ -1,12 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  findingsIn,
+import { isTaken, nextStep, findingsIn,
   problemsIn,
   verdictAfterRefusal,
   verdictOf,
-  verdictOfWrite,
-} from "./verdict.ts";
+  verdictOfWrite, } from "./verdict.ts";
 
 // The bodies here are the control API's, spelled as `write.rs` spells them:
 // `finding_json` for each finding, `refusals`/`warnings` for the two lists.
@@ -163,4 +161,22 @@ test("warnings that come with the refusal replace the stale ones", () => {
     v?.warnings.map((w) => w.kind),
     ["tag_not_collected"],
   );
+});
+
+test("a line starts by itself only when there is nothing to say about it", () => {
+  const finding = [{ kind: "k", message: "m" }];
+  const v = (over: object) => ({ valid: true, problems: [], warnings: [], refusals: [], ...over });
+  assert.equal(nextStep(v({}), false), "go");
+  assert.equal(nextStep(v({ warnings: finding }), false), "ask");
+  assert.equal(nextStep(v({ warnings: finding }), true), "go");
+  // Somebody saying "anyway" is about warnings. It does not overrule a refusal.
+  assert.equal(nextStep(v({ refusals: finding }), true), "stop");
+  assert.equal(nextStep(v({ valid: false }), true), "stop");
+});
+
+test("only a name that is taken is tried again under another", () => {
+  assert.equal(isTaken(409, { error: "", revision: "l1-2", state: "retired" }), true);
+  assert.equal(isTaken(409, { error: "", refusals: [], revision: "l1-2" }), false);
+  assert.equal(isTaken(422, { revision: "l1-2", state: "draft" }), false);
+  assert.equal(isTaken(409, null), false);
 });

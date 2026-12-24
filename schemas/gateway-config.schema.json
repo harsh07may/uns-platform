@@ -23,8 +23,7 @@
     },
     "sources": {
       "type": "array",
-      "minItems": 1,
-      "description": "The sources to collect from. One protocol each.",
+      "description": "The sources to collect from. One protocol each. Empty means collect nothing, which is what is left when the last device is taken away.",
       "items": {
         "$ref": "#/$defs/source"
       }
@@ -83,14 +82,14 @@
           "description": "OPC UA endpoint URL."
         },
         "security_policy": {
-          "description": "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.",
+          "description": "None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.",
           "enum": [
             "Basic256Sha256",
             "None"
           ]
         },
         "security_mode": {
-          "description": "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.",
+          "description": "None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.",
           "enum": [
             "SignAndEncrypt",
             "None"
@@ -113,6 +112,16 @@
         "password_env": {
           "type": "string",
           "description": "Name of the environment variable holding that user's password. The password itself never appears in configuration."
+        },
+        "password_sealed": {
+          "type": "string",
+          "pattern": "^v1\\.[A-Za-z0-9+/]+=*$",
+          "description": "That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password."
+        },
+        "allow_unencrypted": {
+          "type": "boolean",
+          "default": false,
+          "description": "Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused."
         },
         "sampling_interval_ms": {
           "type": "integer",
@@ -294,6 +303,16 @@
         "password_env": {
           "type": "string",
           "description": "Name of the environment variable holding that user's password. The password itself never appears in configuration."
+        },
+        "password_sealed": {
+          "type": "string",
+          "pattern": "^v1\\.[A-Za-z0-9+/]+=*$",
+          "description": "That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password."
+        },
+        "allow_unencrypted": {
+          "type": "boolean",
+          "default": false,
+          "description": "Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused."
         }
       }
     }

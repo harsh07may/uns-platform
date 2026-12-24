@@ -239,6 +239,7 @@ async fn rig(scope: &str, writable: &[&str], configs: &[(&str, Value)]) -> Rig {
     let figures = Arc::new(Figures::new());
     let state = Arc::new(AppState {
         db: Arc::clone(&db),
+        transactions: control::transactions::Transactions::on(connect().await),
         cache: Arc::clone(&cache),
         token: TOKEN.to_string(),
         site: "plant-1".to_string(),
@@ -253,6 +254,7 @@ async fn rig(scope: &str, writable: &[&str], configs: &[(&str, Value)]) -> Rig {
         figures: Arc::clone(&figures),
         link: Arc::new(Link::new()),
         pending: Default::default(),
+        sealer: None,
     });
     Rig {
         app: router(state),
@@ -578,7 +580,7 @@ async fn activation_retires_the_running_revision_and_names_it() {
         body["adopted"]
             .as_str()
             .unwrap_or("")
-            .contains("next start"),
+            .contains("few seconds"),
         "the reply does not say when the engine picks this up: {body}"
     );
 
@@ -863,9 +865,8 @@ async fn a_root_outside_the_engines_acl_warns_but_is_still_stored() {
         .expect("clean up the out-of-scope root");
 }
 
-/// The engine adopts an activation by restarting, and `engine_checkpoints` is
-/// keyed on the revision string, so a newly activated revision finds no
-/// checkpoint and its current KPI window starts from empty. Saying nothing
+/// The engine takes up a newly activated revision with nothing carried over, so
+/// its current KPI window starts from empty. Saying nothing
 /// would be the engine quietly publishing a discontinuity.
 #[tokio::test]
 #[ignore = "needs the compose database"]

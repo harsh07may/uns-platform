@@ -30,21 +30,20 @@ The first start builds the images, which takes several minutes. Then open
 install first becomes its administrator**, so do that before anyone else can
 reach the machine. The platform starts empty, and healthy.
 
-- **Collecting from a device.** An install comes with one gateway, called
-  `edge`. Configure it under **Gateways** by that name; it is not listed until
-  it has been given something to collect.
+- **Collecting from a device.** Under **Devices**, choose **Add a device** and
+  say what kind it is, where it is and what to collect. Then turn its signals
+  into a line under **Lines**. Values arrive within seconds; nothing is
+  restarted.
 - **An OPC UA server or MQTT broker without encryption** is refused, and many
-  older ones offer none. `ALLOW_UNENCRYPTED_DEVICES=1` in `deploy/.env` allows
-  them. Modbus TCP has no encryption to ask for, so it is always accepted and
-  its readings always cross the network in the clear.
+  older ones offer none, until somebody chooses **Not encrypted** for that device. The
+  audit trail keeps who did. Modbus TCP has no encryption to ask for, so it is
+  always accepted and its readings always cross the network in the clear.
 - **Choices**: the site name, the port and a few more are in
   `deploy/.env.example`. Copy it to `deploy/.env`. If a start then says that
   `init` did not complete, `docker compose -f deploy/compose.yml logs init` says
   which choice it refused. Choose `SITE` before drawing
   a model: it is the first level of the tree, and every model's root starts
   with it.
-- **Activating a model** takes effect when the engine next starts:
-  `docker compose -f deploy/compose.yml restart modelling`.
 - **Charts over history**: put `COMPOSE_PROFILES=grafana` in `deploy/.env` and
   run the start command again for Grafana on port 3000. The password for `admin` is in its container:
   `docker compose -f deploy/compose.yml exec grafana cat /secrets/admin-password`.
@@ -363,7 +362,7 @@ the shipped fixtures does.
 | Topic | Who writes it | What |
 | --- | --- | --- |
 | `raw/<gw>/<source>/<node-id>` | gateway | One value change. Retained, QoS 1. |
-| `config/<gw>/desired` | operator | The configuration to run. Retained. |
+| `config/<gw>/desired` | control | The configuration to run, made from the devices in the database. Retained. |
 | `config/<gw>/reported` | gateway | What it did with it. Retained. |
 | `_meta/<gw>/health` | both | `online` or `offline`, plus a per-source `connected` map. Retained; also the last will. |
 | `_meta/<gw>/metrics` | both | Counters and the p95. |
@@ -386,7 +385,8 @@ from the environment.
 | `GW_METRICS_ADDR` | `:9101` | `/metrics`, `/healthz`. |
 | `GW_BUFFER_MAX_BYTES` | 2 GiB | Buffer cap. At the cap the oldest messages are dropped and counted. |
 | `GW_PUBLISH_CONNECTIONS` | 8 | Broker connections, each with one publish in flight. One connection measured 2,200 msg/s against 17,523 for eight. |
-| `GW_ALLOW_INSECURE` | unset | Permits `security_mode: None` to an OPC UA server. Development only. |
+| `GW_ALLOW_INSECURE` | unset | Permits an unencrypted session to every device. Development only: a connection has `allow_unencrypted` of its own. |
+| `GW_PASSWORD_KEY` | `/secrets/password-key` | The key that opens the device passwords people type into the console. |
 
 The historian takes `--mqtt-host`, `--mqtt-port`, `--ca`, `--cert`, `--key`,
 `--metrics-addr`, and `DATABASE_URL` from the environment.

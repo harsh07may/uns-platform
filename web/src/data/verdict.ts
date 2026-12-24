@@ -21,6 +21,23 @@ export interface Verdict {
   refusals: Warning[];
 }
 
+/**
+ * What to do about a line that was asked to start.
+ *
+ * `stop` is what the engine or another line will not have. `ask` is what it
+ * will have and somebody may not want, such as a signal nothing collects.
+ */
+export function nextStep(v: Verdict, anyway: boolean): "go" | "ask" | "stop" {
+  if (!v.valid || v.refusals.length > 0) return "stop";
+  return v.warnings.length > 0 && !anyway ? "ask" : "go";
+}
+
+/** A write refused because the name was taken, which only needs another. */
+export function isTaken(status: number, body: unknown): boolean {
+  const b = body as Record<string, unknown> | null;
+  return status === 409 && typeof b?.revision === "string" && typeof b?.state === "string";
+}
+
 /** The findings under one key of a reply, ignoring anything malformed. */
 export function findingsIn(body: unknown, key: "warnings" | "refusals"): Warning[] {
   const raw = (body as Record<string, unknown> | null)?.[key];

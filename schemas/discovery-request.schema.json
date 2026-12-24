@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "discovery-request.schema.json",
   "title": "DiscoveryRequest",
-  "description": "Asks a gateway what a device offers, published to discover/<gateway-id>/request. NOT retained: an address space is a point-in-time answer about a device that may be reconfigured between asks, and a retained request would be redelivered to a gateway on every reconnect, so a browse nobody asked for would run after each outage. The gateway answers once on discover/<gateway-id>/response, carrying the same correlation_id.\n\nThis carries a connection, not a source. A source is what gateway-config.schema.json defines, and its tag list is required with minItems 1 -- correctly, since a source with no tags collects nothing -- so a device nobody has chosen tags on yet cannot be expressed as one. What is needed to browse is strictly less than what is needed to collect, and that is the boundary here. The connection fields are therefore spelled twice, once per schema; discovery_parity_test.go holds the two spellings to each other, so a field added to one and not the other fails the build rather than drifting.\n\nThe settings block is chosen by `protocol`, the same discriminated-sibling shape gateway-config uses, and for the same reason: neither go-jsonschema nor cargo-typify can express a union. Here there are only two blocks, because modbus_tcp has no discovery -- see the response schema.",
+  "description": "Asks a gateway what a device offers, published to discover/<gateway-id>/request. NOT retained: an address space is a point-in-time answer about a device that may be reconfigured between asks, and a retained request would be redelivered to a gateway on every reconnect, so a browse nobody asked for would run after each outage. The gateway answers once on discover/<gateway-id>/response, carrying the same correlation_id.\n\nThis carries a connection, not a source. A source is what gateway-config.schema.json defines, and its tag list is required with minItems 1 -- correctly, since a source with no tags collects nothing -- so a device nobody has chosen tags on yet cannot be expressed as one. What is needed to browse is strictly less than what is needed to collect, and that is the boundary here. The connection fields are therefore spelled twice, once per schema; discovery_parity_test.go holds the two spellings to each other, so a field added to one and not the other fails the build rather than drifting.\n\nThe settings block is chosen by `protocol`, the same discriminated-sibling shape gateway-config uses, and for the same reason: neither go-jsonschema nor cargo-typify can express a union. modbus_tcp has no discovery -- see the response schema -- so its block is there for `connect` alone.",
   "type": "object",
   "additionalProperties": false,
   "required": ["gateway_id", "correlation_id", "source_id", "protocol"],
@@ -28,12 +28,18 @@
       "description": "Which driver would collect from this source, and which settings object applies.",
       "enum": ["opcua", "modbus_tcp", "mqtt"]
     },
+    "mode": {
+      "description": "What is being asked. `browse` lists what the device offers. `connect` opens a connection, closes it and lists nothing: it answers whether the settings work, before anybody saves them.",
+      "enum": ["browse", "connect"],
+      "default": "browse"
+    },
     "path": {
       "type": "string",
       "description": "Where to browse from. An OPC UA node id, empty or absent for the Objects folder. Meaningless for the other protocols, which return a flat list."
     },
     "opcua": { "$ref": "#/$defs/opcua_connection" },
-    "mqtt": { "$ref": "#/$defs/mqtt_connection" }
+    "mqtt": { "$ref": "#/$defs/mqtt_connection" },
+    "modbus_tcp": { "$ref": "#/$defs/modbus_tcp_connection" }
   },
   "$defs": {
     "opcua_connection": {
@@ -49,11 +55,11 @@
           "description": "OPC UA endpoint URL."
         },
         "security_policy": {
-          "description": "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.",
+          "description": "None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.",
           "enum": ["Basic256Sha256", "None"]
         },
         "security_mode": {
-          "description": "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.",
+          "description": "None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.",
           "enum": ["SignAndEncrypt", "None"]
         },
         "username": {
@@ -63,6 +69,37 @@
         "password_env": {
           "type": "string",
           "description": "Name of the environment variable holding that user's password. The password itself never appears in a request, which is also why a request may be published to a broker and logged."
+        },
+        "password_sealed": {
+          "type": "string",
+          "pattern": "^v1\\.[A-Za-z0-9+/]+=*$",
+          "description": "That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password."
+        },
+        "allow_unencrypted": {
+          "type": "boolean",
+          "default": false,
+          "description": "Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused."
+        }
+      }
+    },
+    "modbus_tcp_connection": {
+      "title": "ModbusTcpConnection",
+      "description": "Where a Modbus TCP device is. Only for `connect`: Modbus has no discovery, so there is nothing to browse.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host"],
+      "properties": {
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Hostname or IP of the device."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 502,
+          "description": "TCP port. 502 is the registered Modbus port."
         }
       }
     },
@@ -90,6 +127,16 @@
         "password_env": {
           "type": "string",
           "description": "Name of the environment variable holding that password."
+        },
+        "password_sealed": {
+          "type": "string",
+          "pattern": "^v1\\.[A-Za-z0-9+/]+=*$",
+          "description": "That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password."
+        },
+        "allow_unencrypted": {
+          "type": "boolean",
+          "default": false,
+          "description": "Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused."
         },
         "observe_ms": {
           "type": "integer",

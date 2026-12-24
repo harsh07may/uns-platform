@@ -4,8 +4,8 @@
  * The reply carries two facts per line that are easy to confuse: `active` is
  * what somebody configured, and `running` is what the modelling engine says it
  * has actually loaded. They are allowed to differ, and when they do it is not
- * an error -- the engine adopts models when it starts and the control API
- * cannot restart it, so a revision activated at noon runs at the next deploy.
+ * an error -- the engine takes a few seconds to notice an activation, and it
+ * refuses a revision it cannot run.
  * A console that showed only `active` would be the thing the API was changed
  * to stop.
  *
@@ -23,6 +23,9 @@ export interface Revision {
   activated_at: string | null;
   created_by: string | null;
 }
+
+/** What to expect of a line whose activation has not taken effect yet. */
+const SOON = "it takes a few seconds; if it stays like this, the engine's log says why it was refused";
 
 export interface Line {
   root: string;
@@ -58,6 +61,8 @@ export type Verdict =
   | "running"
   /** No active revision and nothing running: a line both sides have let go. */
   | "retired"
+  /** Stored and never started. */
+  | "not started"
   /** Active, and the engine is running nothing for it. */
   | "not running"
   /** Active, and the engine is running a different revision of this line. */
@@ -109,6 +114,9 @@ export function verdictOf(line: Line, engine: Engine): Row {
     };
   }
   if (active === null) {
+    if (running.length === 0 && line.revisions.length > 0 && line.revisions.every((r) => r.state === "draft")) {
+      return { ...line, verdict: "not started", detail: "it is saved and has never been started", attention: false };
+    }
     return running.length === 0
       ? {
           ...line,
@@ -119,7 +127,7 @@ export function verdictOf(line: Line, engine: Engine): Row {
       : {
           ...line,
           verdict: "unclaimed",
-          detail: `the engine is still running ${running[0]}, which is no longer active here; it will stop at the engine's next restart`,
+          detail: `the engine is still running ${running[0]}, which is no longer active here; it should stop within a few seconds`,
           attention: true,
         };
   }
@@ -127,7 +135,7 @@ export function verdictOf(line: Line, engine: Engine): Row {
     return {
       ...line,
       verdict: "not running",
-      detail: `${active} is active and the engine is running nothing for this line; it adopts models when it starts, so this takes effect at its next restart`,
+      detail: `${active} is active and the engine is running nothing for this line; ${SOON}`,
       attention: true,
     };
   }
@@ -142,7 +150,7 @@ export function verdictOf(line: Line, engine: Engine): Row {
   return {
     ...line,
     verdict: "behind",
-    detail: `${active} is active but the engine is still running ${running[0]}; it adopts models when it starts, so this takes effect at its next restart`,
+    detail: `${active} is active but the engine is still running ${running[0]}; ${SOON}`,
     attention: true,
   };
 }

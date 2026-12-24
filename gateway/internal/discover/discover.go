@@ -111,6 +111,10 @@ func Answer(
 		return refuse(req, now, err.Error())
 	}
 
+	if req.Mode == contracts.DiscoveryRequestModeConnect {
+		return check(ctx, d, req, now)
+	}
+
 	b, ok := d.(driver.Browser)
 	if !ok {
 		return refuse(req, now, fmt.Sprintf(
@@ -125,27 +129,59 @@ func Answer(
 
 	nodes, err := b.Browse(ctx, req)
 	if err != nil {
-		// A refusal the driver can be sure of -- an insecure connection
-		// without the gateway-wide opt-in -- is distinguished from a failure,
-		// because the first will never succeed and the second is worth
-		// retrying. Only the driver knows which it is.
-		var r Refusal
-		if errors.As(err, &r) {
-			return refuse(req, now, r.Reason)
-		}
-		return contracts.DiscoveryResponse{
-			GatewayId:     req.GatewayId,
-			CorrelationId: req.CorrelationId,
-			SourceId:      req.SourceId,
-			Protocol:      contracts.DiscoveryResponseProtocol(req.Protocol),
-			Status:        contracts.DiscoveryResponseStatusFailed,
-			Ts:            now(),
-			Path:          req.Path,
-			Error:         ptr(err.Error()),
-			Nodes:         []contracts.DiscoveredNode{},
-		}
+		return failed(req, now, err)
 	}
+	return answered(req, now, nodes)
+}
 
+// CheckBudget is how long a device has to answer a connection test. Somebody is
+// watching it, and one that has not answered by now is not going to.
+const CheckBudget = 8 * time.Second
+
+func check(
+	ctx context.Context,
+	d driver.Driver,
+	req contracts.DiscoveryRequest,
+	now func() time.Time,
+) contracts.DiscoveryResponse {
+	c, ok := d.(driver.Checker)
+	if !ok {
+		return refuse(req, now, fmt.Sprintf("a %s connection cannot be tested", req.Protocol))
+	}
+	ctx, cancel := context.WithTimeout(ctx, CheckBudget)
+	defer cancel()
+	if err := c.Check(ctx, req); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("no answer within %s (%w)", CheckBudget, err)
+		}
+		return failed(req, now, err)
+	}
+	return answered(req, now, nil)
+}
+
+// failed says why. A refusal the driver can be sure of -- an unencrypted
+// connection nobody accepted -- is distinguished from a failure, because the
+// first will never succeed and the second is worth retrying. Only the driver
+// knows which it is.
+func failed(
+	req contracts.DiscoveryRequest,
+	now func() time.Time,
+	err error,
+) contracts.DiscoveryResponse {
+	var r Refusal
+	if errors.As(err, &r) {
+		return refuse(req, now, r.Reason)
+	}
+	response := refuse(req, now, err.Error())
+	response.Status = contracts.DiscoveryResponseStatusFailed
+	return response
+}
+
+func answered(
+	req contracts.DiscoveryRequest,
+	now func() time.Time,
+	nodes []driver.Node,
+) contracts.DiscoveryResponse {
 	wire, truncated := Wire(nodes)
 	return contracts.DiscoveryResponse{
 		GatewayId:     req.GatewayId,

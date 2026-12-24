@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { landed, nextRevision, verdictOf, view, type Gateway } from "./gateways.ts";
+import { verdictOf, view, type Gateway } from "./gateways.ts";
 
 const gateway = (over: Partial<Gateway>): Gateway => ({
   gateway_id: "line_one",
@@ -143,55 +143,4 @@ test("the view counts only what wants attention", () => {
   assert.equal(v.rows.length, 3);
   assert.equal(v.attention, 2);
   assert.match(v.note ?? "", /appears here once/);
-});
-
-test("the revision to send comes from the API, and is 1 for a gateway it has never seen", () => {
-  assert.equal(nextRevision(gateway({ next_revision: 9 })), 9);
-  assert.equal(nextRevision(null), 1);
-  assert.equal(nextRevision(gateway({ next_revision: null })), 1);
-});
-
-// --- what became of a publish ----------------------------------------------
-
-test("a publish the gateway has not reported on is still waiting", () => {
-  assert.equal(landed(5, null), "waiting");
-  assert.equal(landed(5, gateway({ reported: null })), "waiting");
-  assert.equal(
-    landed(5, gateway({ reported: { revision: 4, status: "applied", ts: "t", error: null } })),
-    "waiting",
-  );
-});
-
-test("the gateway running the published revision is the only applied case", () => {
-  assert.equal(
-    landed(5, gateway({ reported: { revision: 5, status: "applied", ts: "t", error: null } })),
-    "applied",
-  );
-});
-
-/** 202 means the broker took a retained message. A console that showed that
- *  as success would show a tick for a configuration about to be refused. */
-test("a refusal of the published revision is reported as the refusal it is", () => {
-  assert.equal(
-    landed(5, gateway({ reported: { revision: 5, status: "rejected", ts: "t", error: "no" } })),
-    "rejected",
-  );
-  assert.equal(
-    landed(5, gateway({ reported: { revision: 5, status: "failed", ts: "t", error: "no" } })),
-    "failed",
-  );
-});
-
-test("a status this console does not know is not read as an acceptance", () => {
-  assert.equal(
-    landed(5, gateway({ reported: { revision: 5, status: "degraded", ts: "t", error: null } })),
-    "waiting",
-  );
-});
-
-test("a higher revision reported means somebody else has published since", () => {
-  assert.equal(
-    landed(5, gateway({ reported: { revision: 6, status: "applied", ts: "t", error: null } })),
-    "superseded",
-  );
 });
