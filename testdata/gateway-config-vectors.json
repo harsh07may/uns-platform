@@ -4906,9 +4906,7 @@
         "revision": 1,
         "sources": []
       },
-      "accepted": false,
-      "refused_by": "schema",
-      "go_error": "does not match the gateway-config schema: jsonschema validation failed with 'embedded:///gateway-config.schema.json#'\n- at '/sources': minItems: got 0, want 1"
+      "accepted": true
     },
     {
       "why": "the same opcua node id twice",

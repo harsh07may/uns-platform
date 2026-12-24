@@ -61,9 +61,6 @@ func Validate(c *contracts.GatewayConfig, s bootstrap.Settings) error {
 		return fmt.Errorf("configuration is for gateway %q, but this gateway is %q",
 			c.GatewayId, s.GatewayID)
 	}
-	if len(c.Sources) == 0 {
-		return errors.New("configuration has no sources")
-	}
 
 	for i := range c.Sources {
 		src := &c.Sources[i]

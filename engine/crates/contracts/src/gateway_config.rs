@@ -60,12 +60,11 @@ pub mod error {
 #[doc = "      \"minimum\": 1.0"]
 #[doc = "    },"]
 #[doc = "    \"sources\": {"]
-#[doc = "      \"description\": \"The sources to collect from. One protocol each.\","]
+#[doc = "      \"description\": \"The sources to collect from. One protocol each. Empty means collect nothing, which is what is left when the last device is taken away.\","]
 #[doc = "      \"type\": \"array\","]
 #[doc = "      \"items\": {"]
 #[doc = "        \"$ref\": \"#/$defs/source\""]
-#[doc = "      },"]
-#[doc = "      \"minItems\": 1"]
+#[doc = "      }"]
 #[doc = "    }"]
 #[doc = "  },"]
 #[doc = "  \"additionalProperties\": false"]
@@ -79,7 +78,7 @@ pub struct GatewayConfig {
     pub gateway_id: GatewayConfigGatewayId,
     #[doc = "Monotonic revision. A gateway ignores a revision at or below the one it is running."]
     pub revision: ::std::num::NonZeroU64,
-    #[doc = "The sources to collect from. One protocol each."]
+    #[doc = "The sources to collect from. One protocol each. Empty means collect nothing, which is what is left when the last device is taken away."]
     pub sources: ::std::vec::Vec<Source>,
 }
 impl ::std::convert::From<&GatewayConfig> for GatewayConfig {

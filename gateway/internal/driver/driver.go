@@ -75,9 +75,9 @@ type StateFunc func(sourceID string, connected bool, at time.Time)
 
 // Driver collects from one kind of source.
 //
-// Run returns only when ctx is done. Returning on a connection failure would
-// make every transient fault a configuration rollback; reconnection is the
-// driver's own business, with its own backoff.
+// Run returns only when ctx is done. Nothing starts a source again after it
+// returns, so returning on a connection failure would end the collection for
+// good; reconnection is the driver's own business, with its own backoff.
 type Driver interface {
 	// Protocol is the discriminator this driver answers to, matching the
 	// `protocol` field of gateway-config.schema.json.

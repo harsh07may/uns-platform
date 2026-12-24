@@ -548,7 +548,8 @@ type GatewayConfig struct {
 	// running.
 	Revision int `json:"revision"`
 
-	// The sources to collect from. One protocol each.
+	// The sources to collect from. One protocol each. Empty means collect nothing,
+	// which is what is left when the last device is taken away.
 	Sources []Source `json:"sources"`
 }
 
@@ -577,9 +578,6 @@ func (j *GatewayConfig) UnmarshalJSON(value []byte) error {
 	}
 	if 1 > plain.Revision {
 		return fmt.Errorf("field %s: must be >= %v", "revision", 1)
-	}
-	if plain.Sources != nil && len(plain.Sources) < 1 {
-		return fmt.Errorf("field %s length: must be >= %d", "sources", 1)
 	}
 	*j = GatewayConfig(plain)
 	return nil

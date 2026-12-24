@@ -11,11 +11,9 @@ export interface GatewayConfig {
    */
   gateway_id: string;
   /**
-   * The sources to collect from. One protocol each.
-   *
-   * @minItems 1
+   * The sources to collect from. One protocol each. Empty means collect nothing, which is what is left when the last device is taken away.
    */
-  sources: [Source, ...Source[]];
+  sources: Source[];
 }
 /**
  * One source and the points to collect from it. `protocol` names the driver; the settings object of the same name carries everything specific to it. Exactly one settings object may be present and it must be the one `protocol` names -- a rule this schema deliberately does NOT express with oneOf or if/then. go-jsonschema silently drops every oneOf branch and emits interface{} for if/then, so a document would validate against the runtime validator and then be stripped of the fields its branch carried, with no error anywhere. contracts.ValidateSource enforces it by hand. See the working agreement in CLAUDE.md.

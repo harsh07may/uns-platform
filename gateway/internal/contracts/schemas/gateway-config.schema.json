@@ -23,8 +23,7 @@
     },
     "sources": {
       "type": "array",
-      "minItems": 1,
-      "description": "The sources to collect from. One protocol each.",
+      "description": "The sources to collect from. One protocol each. Empty means collect nothing, which is what is left when the last device is taken away.",
       "items": {
         "$ref": "#/$defs/source"
       }

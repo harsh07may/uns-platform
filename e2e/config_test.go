@@ -47,9 +47,9 @@ func waitForRawFlow(t *testing.T, counter *rawCounter, timeout time.Duration) {
 	})
 }
 
-// deployBadEndpoint publishes a revision pointing at a port nothing answers
-// on, which is what a configuration that cannot be brought up looks like.
-func deployBadEndpoint(t *testing.T, revision int) {
+// deployWithADeadDevice publishes the basic scenario's source beside a second
+// one, at a port nothing answers on.
+func deployWithADeadDevice(t *testing.T, revision int) {
 	t.Helper()
 	claimRevision(t, revision)
 	cfg := map[string]any{
@@ -57,6 +57,17 @@ func deployBadEndpoint(t *testing.T, revision int) {
 		"gateway_id": gatewayID,
 		"sources": []any{map[string]any{
 			"source_id": sourceID,
+			"protocol":  "opcua",
+			"opcua": map[string]any{
+				"endpoint":             "opc.tcp://testserver:4840",
+				"security_policy":      "None",
+				"security_mode":        "None",
+				"tags":                 scenarioTags(t, "basic.json"),
+				"sampling_interval_ms": 0,
+				"queue_size":           100,
+			},
+		}, map[string]any{
+			"source_id": "dead",
 			"protocol":  "opcua",
 			"opcua": map[string]any{
 				"endpoint":             "opc.tcp://testserver:4999",
@@ -114,22 +125,41 @@ func TestDeployThenRestartUsesLastGood(t *testing.T) {
 	waitForRawFlow(t, raw, 60*time.Second)
 }
 
-// A later revision that cannot be brought up must be reported failed and must
-// leave the working one running. A bad deploy taking a line down is the
-// failure this guards against.
-func TestBadRevisionKeepsDataFlowing(t *testing.T) {
+// A device that does not answer must not hold back the ones that do: the
+// configuration is applied, readings go on arriving, and health is where the
+// dead one is reported.
+func TestADeadDeviceKeepsDataFlowing(t *testing.T) {
 	raw := watchRaw(t)
-	good := nextRevision()
-	deployConfig(t, good, "basic.json")
+	deployConfig(t, nextRevision(), "basic.json")
 	waitForRawFlow(t, raw, 60*time.Second)
 
-	// Both from nextRevision, not good+1. All this test needs is "later", and
-	// a derived revision is a number the suite's counter has not issued.
-	bad := nextRevision()
-	deployBadEndpoint(t, bad)
-	waitForReport(t, bad, "failed", 150*time.Second)
+	var mu sync.Mutex
+	sources := map[string]bool{}
+	subscribeJSON(t, "_meta/"+gatewayID+"/health", fmt.Sprintf("dead-%d", time.Now().UnixNano()),
+		func(_ string, payload []byte) {
+			var h struct {
+				Sources map[string]struct{ Connected bool }
+			}
+			if json.Unmarshal(payload, &h) != nil {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			sources = map[string]bool{}
+			for id, s := range h.Sources {
+				sources[id] = s.Connected
+			}
+		})
 
-	// The good revision's data is still arriving.
+	revision := nextRevision()
+	deployWithADeadDevice(t, revision)
+	waitForReport(t, revision, "applied", 15*time.Second)
+	waitFor(t, 30*time.Second, "health to say which device is down", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		dead, known := sources["dead"]
+		return known && !dead && sources[sourceID]
+	})
 	waitForRawFlow(t, raw, 60*time.Second)
 
 	// Leave the stack on a working configuration for whatever runs next.
