@@ -1,4 +1,6 @@
 import type { Me } from "../data/session";
+import { useTheme } from "../data/useTheme";
+import { CHOICES } from "../lib/theme";
 import { Icon, type IconName } from "./Icon";
 
 export interface Destination<Id extends string> {
@@ -28,6 +30,7 @@ export function Sidebar<Id extends string>({
   onChangePassword: () => void;
   onSignOut: () => void;
 }) {
+  const [theme, setTheme] = useTheme();
   return (
     <aside className="side">
       <div className="side__brand">
@@ -56,6 +59,13 @@ export function Sidebar<Id extends string>({
       </nav>
 
       <div className="side__account">
+        <div className="side__theme" role="group" aria-label="Theme">
+          {CHOICES.map(([choice, label]) => (
+            <button key={choice} type="button" aria-pressed={choice === theme} onClick={() => setTheme(choice)}>
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="side__who">
           Signed in as <b>{me?.name}</b> ({me?.role})
         </div>

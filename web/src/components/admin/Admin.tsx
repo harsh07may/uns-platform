@@ -39,7 +39,7 @@ export function Admin({ me, onUnauthorised }: { me: Me; onUnauthorised: () => vo
 
       {/* Hidden rather than unmounted. A new token's secret is shown once and
           held only by this screen, so leaving the tab to check something must
-          not throw it away; nor should a half-filled form be. */}
+          not throw it away. */}
       <div hidden={section !== "people"}>
         <Users me={me} onUnauthorised={onUnauthorised} />
       </div>

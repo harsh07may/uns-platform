@@ -47,6 +47,8 @@
   --side-ring: #8fb0ff;
 
   --shadow: 0 1px 2px #0106460f, 0 6px 18px #01064614;
+  --overlay: #01064673;
+  --danger: #b92f29;
 
   /* Categorical slots for enumerated states. Deliberately not the status
      colours, which mean one thing each: a state like `filling` is an identity,
@@ -73,53 +75,54 @@
   --row: 32px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
+/* Set on the page by src/data/useTheme.ts, from what was picked or what the
+   computer is set to. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
 
-    --bg: #000116;
-    --surface: #070c2e;
-    --surface-2: #0d1440;
-    --border: #1d2557;
-    --border-strong: #3b4680;
-    --fg: #e8ebf8;
-    --heading: #f2f4fc;
-    --muted: #a4accb;
+  --bg: #000116;
+  --surface: #070c2e;
+  --surface-2: #0d1440;
+  --border: #1d2557;
+  --border-strong: #3b4680;
+  --fg: #e8ebf8;
+  --heading: #f2f4fc;
+  --muted: #a4accb;
 
-    --brand: #8fb0ff;
-    --brand-hover: #b0c8ff;
-    --brand-fg: #000845;
-    --brand-soft: #121b55;
-    --brand-disabled: #26326b;
-    --brand-disabled-fg: #a4accb;
-    --ring: #8fb0ff;
+  --brand: #8fb0ff;
+  --brand-hover: #b0c8ff;
+  --brand-fg: #000845;
+  --brand-soft: #121b55;
+  --brand-disabled: #26326b;
+  --brand-disabled-fg: #a4accb;
+  --ring: #8fb0ff;
 
-    --ok: #5be08a;
-    --ok-bg: #12301f;
-    --ok-line: #1f5535;
-    --warn: #f2c14e;
-    --warn-bg: #3a2c0d;
-    --warn-line: #66501a;
-    --bad: #ff8a80;
-    --bad-bg: #3d1517;
-    --bad-line: #6b2a2a;
-    --info: #8fb0ff;
-    --info-bg: #121b55;
-    --info-line: #2a3466;
-    --neutral: #b0b7d0;
-    --neutral-bg: #1a2148;
+  --ok: #5be08a;
+  --ok-bg: #12301f;
+  --ok-line: #1f5535;
+  --warn: #f2c14e;
+  --warn-bg: #3a2c0d;
+  --warn-line: #66501a;
+  --bad: #ff8a80;
+  --bad-bg: #3d1517;
+  --bad-line: #6b2a2a;
+  --info: #8fb0ff;
+  --info-bg: #121b55;
+  --info-line: #2a3466;
+  --neutral: #b0b7d0;
+  --neutral-bg: #1a2148;
 
-    --side: #040a33;
+  --side: #040a33;
 
-    --shadow: 0 1px 2px #00000080, 0 6px 20px #00000059;
+  --shadow: 0 1px 2px #00000080, 0 6px 20px #00000059;
+  --overlay: #00000aa6;
 
-    --slot-0: #338ced;
-    --slot-1: #e76624;
-    --slot-2: #00a888;
-    --slot-3: #d28e05;
-    --slot-4: #e24d8b;
-    --slot-fg: #000116;
-  }
+  --slot-0: #338ced;
+  --slot-1: #e76624;
+  --slot-2: #00a888;
+  --slot-3: #d28e05;
+  --slot-4: #e24d8b;
+  --slot-fg: #000116;
 }
 
 * { box-sizing: border-box; }
@@ -245,6 +248,30 @@ button { color: inherit; }
   padding: 12px 10px 14px;
   border-top: 1px solid var(--side-line);
 }
+
+.side__theme {
+  display: flex;
+  gap: 2px;
+  margin: 0 0 12px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--side-hover);
+}
+
+.side__theme button {
+  flex: 1 1 0;
+  min-height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  background: none;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.side__theme button:hover { background: var(--side-hover); }
+.side__theme button[aria-pressed="true"] { background: var(--side-active); color: #ffffff; font-weight: 600; }
 
 .side__who { padding: 0 10px 6px; font-size: 13px; overflow-wrap: anywhere; }
 .side__who b { color: #ffffff; }
@@ -981,6 +1008,31 @@ button { color: inherit; }
 .trend__table thead th { position: sticky; top: 0; background: var(--surface); }
 .trend__table tbody tr { cursor: default; }
 
+/* --- dialogs -------------------------------------------------------------- */
+
+.dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 20px 24px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow);
+}
+
+.dialog::backdrop { background: var(--overlay); }
+.dialog__title { margin-bottom: 14px; font-family: var(--display); font-size: 18px; font-weight: 600; color: var(--heading); overflow-wrap: anywhere; }
+.dialog__form { display: flex; flex-direction: column; gap: 16px; }
+.dialog__actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+.dialog > .door__lede + .dialog__actions { margin-top: 18px; }
+.dialog .form__cancel { min-height: 36px; font-size: 14px; }
+.door__field .field__hint, .door__field .field__problem { font-weight: 400; }
+
+.is-danger, .is-danger:hover { border-color: var(--danger); background: var(--danger); color: #ffffff; }
+
+.stack { display: flex; flex-direction: column; gap: 16px; }
+
 /* --- sign in, first setup, and the small forms -------------------------- */
 
 .welcome {
@@ -1005,11 +1057,7 @@ button { color: inherit; }
 .door__error { font-size: 13px; color: var(--bad); }
 .door__submit { align-self: flex-start; }
 
-.admin > .door { max-width: none; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; }
-.admin > .door > * { max-width: 388px; }
-.admin > .door > .door__field { width: 100%; }
 .admin > .door__error { padding: 12px 16px 0; }
-.admin > .notice { margin: 14px 16px; }
 .admin > .form__add { margin: 12px 16px; }
 
 /* --- less room ---------------------------------------------------------- */
