@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
@@ -44,7 +44,10 @@ pub struct AppState {
     pub writable_roots: Vec<String>,
     /// Whose name goes in the audit trail. One shared token, so one label
     /// until a UI has sessions; the column takes a user id unchanged.
-    pub actor: String,
+    /// `Secure` on the session cookie: set when the console is served over TLS.
+    pub secure_cookies: bool,
+    /// Failed sign-ins per email.
+    pub throttle: std::sync::Mutex<crate::identity::throttle::Throttle>,
     /// What this service reports about itself on `/metrics`.
     pub figures: Arc<Figures>,
     /// Whether the broker connection is up, as the event loop last saw it.
@@ -74,6 +77,35 @@ pub fn router(state: Arc<AppState>) -> Router {
         // The model lifecycle. `models:validate` is a literal path, not a
         // capture: axum captures with braces, so the colon is just a
         // character, and this reads as the sub-resource it is.
+        // Identity. Setup and sign-in are the only /v1 routes that take no
+        // credential: they are how one is obtained.
+        .route(
+            "/v1/setup",
+            get(crate::identity::http::get_setup).post(crate::identity::http::post_setup),
+        )
+        .route(
+            "/v1/session",
+            post(crate::identity::http::post_session).delete(crate::identity::http::delete_session),
+        )
+        .route("/v1/me", get(crate::identity::http::get_me))
+        .route(
+            "/v1/users",
+            get(crate::identity::admin::list_users).post(crate::identity::admin::create_user),
+        )
+        .route("/v1/users/{id}", patch(crate::identity::admin::update_user))
+        .route(
+            "/v1/users/{id}/password",
+            post(crate::identity::admin::set_password),
+        )
+        .route(
+            "/v1/tokens",
+            get(crate::identity::admin::list_tokens).post(crate::identity::admin::create_token),
+        )
+        .route(
+            "/v1/tokens/{id}",
+            delete(crate::identity::admin::revoke_token),
+        )
+        .route("/v1/audit", get(crate::identity::admin::list_audit))
         .route("/v1/lines", get(write::lines))
         .route("/v1/models", post(write::post_model))
         .route("/v1/models:validate", post(write::validate_model))
@@ -181,15 +213,6 @@ async fn metrics_scrape(State(s): State<Arc<AppState>>) -> Response {
         .into_response()
 }
 
-fn unauthorised() -> Response {
-    (
-        StatusCode::UNAUTHORIZED,
-        [(header::WWW_AUTHENTICATE, "Bearer")],
-        Json(json!({"error": "a bearer token is required"})),
-    )
-        .into_response()
-}
-
 fn db_error(e: tokio_postgres::Error) -> Response {
     // The message can name tables, columns and the connection. It goes to the
     // log, where an operator can read it; the caller gets that something
@@ -206,9 +229,13 @@ async fn overview(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Respons
     // `write::authorised` rather than `bearer_ok` directly: it counts the
     // refusals, and a token that stopped working is the same incident whether
     // it was reading or writing.
-    if !write::authorised(&headers, &s) {
-        return unauthorised();
-    }
+    let _principal =
+        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::DataRead)
+            .await
+        {
+            Ok(p) => p,
+            Err(r) => return r,
+        };
 
     let models = match store::models(&s.db).await {
         Ok(v) => v,
@@ -297,9 +324,13 @@ async fn history(
     headers: HeaderMap,
     Query(q): Query<HistoryQuery>,
 ) -> Response {
-    if !write::authorised(&headers, &s) {
-        return unauthorised();
-    }
+    let _principal =
+        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::DataRead)
+            .await
+        {
+            Ok(p) => p,
+            Err(r) => return r,
+        };
 
     let (from, to, limit) = match resolve_window(&q, Utc::now()) {
         Ok(v) => v,

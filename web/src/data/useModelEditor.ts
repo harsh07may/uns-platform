@@ -59,7 +59,7 @@ export interface ModelEditor {
   activated: string | null;
 }
 
-export function useModelEditor(token: string | null, onUnauthorised: () => void): ModelEditor {
+export function useModelEditor(onUnauthorised: () => void): ModelEditor {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [base, setBase] = useState<Draft | null>(null);
   const [loading, setLoading] = useState(false);
@@ -83,7 +83,6 @@ export function useModelEditor(token: string | null, onUnauthorised: () => void)
       void (async () => {
         const result = await send<unknown>({
           path: `/v1/models/${encodeURIComponent(revision)}`,
-          token,
         });
         setLoading(false);
         if (!result.ok) {
@@ -102,7 +101,7 @@ export function useModelEditor(token: string | null, onUnauthorised: () => void)
         setDraft({ ...loaded, revision: "" });
       })();
     },
-    [token, onUnauthorised],
+    [onUnauthorised],
   );
 
   const create = useCallback((root: string) => {
@@ -135,7 +134,6 @@ export function useModelEditor(token: string | null, onUnauthorised: () => void)
         const result = await send<unknown>({
           method: "POST",
           path: "/v1/models:validate",
-          token,
           body: document,
         });
         setWorking(false);
@@ -147,7 +145,7 @@ export function useModelEditor(token: string | null, onUnauthorised: () => void)
         setVerdict(verdictOf(result.data));
       })();
     },
-    [token, onUnauthorised],
+    [onUnauthorised],
   );
 
   const save = useCallback(
@@ -159,7 +157,6 @@ export function useModelEditor(token: string | null, onUnauthorised: () => void)
         const result = await send<unknown>({
           method: "POST",
           path: "/v1/models",
-          token,
           body: document,
         });
         setWorking(false);
@@ -180,7 +177,7 @@ export function useModelEditor(token: string | null, onUnauthorised: () => void)
         setVerdict(verdictOfWrite(result.data));
       })();
     },
-    [token, onUnauthorised],
+    [onUnauthorised],
   );
 
   const activate = useCallback(
@@ -192,7 +189,6 @@ export function useModelEditor(token: string | null, onUnauthorised: () => void)
         const result = await send<unknown>({
           method: "POST",
           path: `/v1/models/${encodeURIComponent(revision)}/activate`,
-          token,
           body: {},
         });
         setWorking(false);
@@ -208,7 +204,7 @@ export function useModelEditor(token: string | null, onUnauthorised: () => void)
         setStored((s) => (s === null ? { revision, state: "active" } : { ...s, state: "active" }));
       })();
     },
-    [token, onUnauthorised],
+    [onUnauthorised],
   );
 
   return {

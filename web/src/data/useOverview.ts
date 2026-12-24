@@ -103,7 +103,6 @@ function materialise(): Snapshot {
  * "fixture".
  */
 export function useOverview(
-  token: string | null,
   onUnauthorised: () => void,
   pollMs = 2000,
 ): Snapshot {
@@ -112,13 +111,13 @@ export function useOverview(
   useEffect(() => {
     let live = true;
     const load = async () => {
-      const result = await send<Omit<Snapshot, "origin">>({ path: "/v1/overview", token });
+      const result = await send<Omit<Snapshot, "origin">>({ path: "/v1/overview" });
       if (!live) return;
       if (result.ok) {
         setSnapshot({ ...result.data, origin: "api" });
         return;
       }
-      // A token the API refuses is the one failure a person can fix, so it is
+      // Being signed out is the one failure a person can fix, so it is
       // reported rather than absorbed into the fallback.
       if (shouldRaiseGate(result.failure)) onUnauthorised();
       // Re-stamp the fixture so ages advance rather than freeze, and keep
@@ -131,7 +130,7 @@ export function useOverview(
       live = false;
       clearInterval(timer);
     };
-  }, [token, onUnauthorised, pollMs]);
+  }, [onUnauthorised, pollMs]);
 
   return snapshot;
 }

@@ -5,13 +5,19 @@ engine/target/
 # sandbox gives containers no route to crates.io, so the binary is built on the
 # host; see deploy/testserver.Dockerfile.
 !engine/target/release/opcua-testserver
+# The console image packages build/web/dist. node_modules -- web/'s own and
+# the build copy's -- is large and none of it reaches an image, so it stays out
+# of every build context.
+**/node_modules/
 gateway/**/*.test
 # ...except the gateway binary the image packages.
 !gateway/build/gateway
 .git/
 .superpowers/
 deploy/certs/out/
+deploy/.env
 **/pki-*/
 **/*.log
 !engine/target/release/historian
 !engine/target/release/modelling
+!engine/target/release/control

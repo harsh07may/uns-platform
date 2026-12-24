@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -933,7 +932,7 @@ func TestModellingLateDataLandsInItsOwnWindow(t *testing.T) {
 			v, ok := modellingMetric(t, n)
 			figs = append(figs, fmt.Sprintf("%s=%v(%v)", n, v, ok))
 		}
-		out, _ := exec.Command("docker", "compose", "-f", composeFile, "logs", "--tail", "25", "modelling").CombinedOutput()
+		out, _ := composeCmd("logs", "--tail", "25", "modelling").CombinedOutput()
 		lag, ok := historianLag(t)
 		t.Logf("historian lag %s (%v); engine: %s\n%s", lag, ok, strings.Join(figs, " "), out)
 		t.Fatalf("W1 was never published; W0 publications: %s", describe(forWindow(storedPublications(t, drillCycles), b)))
@@ -1673,7 +1672,7 @@ func TestModellingRestartResumesAShift(t *testing.T) {
 	t.Cleanup(func() {
 		// A paused container ignores `restart`; a failure between the pause
 		// and the unpause must not leave the engine frozen for what follows.
-		_ = exec.Command("docker", "compose", "-f", composeFile, "unpause", "modelling").Run()
+		_ = composeCmd("unpause", "modelling").Run()
 	})
 	load := runLoad(t, 24_000, 0)
 	compose(t, "unpause", "modelling")
@@ -1720,7 +1719,7 @@ func TestModellingRestartResumesAShift(t *testing.T) {
 
 	compose(t, "start", "modelling")
 	waitModellingReady(t, 2*time.Minute)
-	logs := exec.Command("docker", "compose", "-f", composeFile, "logs", "--since", stopBegan.Format(time.RFC3339), "modelling")
+	logs := composeCmd("logs", "--since", stopBegan.Format(time.RFC3339), "modelling")
 	out, err := logs.CombinedOutput()
 	if err != nil {
 		// This is the whole of the claim that the engine restored rather than
@@ -1768,7 +1767,7 @@ func TestModellingRestartResumesAShift(t *testing.T) {
 			v, ok := modellingMetric(t, n)
 			figs = append(figs, fmt.Sprintf("%s=%v(%v)", n, v, ok))
 		}
-		out, _ := exec.Command("docker", "compose", "-f", composeFile, "logs", "--since", stopBegan.Format(time.RFC3339), "modelling").CombinedOutput()
+		out, _ := composeCmd("logs", "--since", stopBegan.Format(time.RFC3339), "modelling").CombinedOutput()
 		lines := strings.Split(string(out), "\n")
 		if len(lines) > 40 {
 			lines = lines[len(lines)-40:]

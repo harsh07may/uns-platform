@@ -6,8 +6,12 @@ import { useGatewayConfigs } from "./data/useGatewayConfigs";
 import { useLines } from "./data/useLines";
 import { useModelEditor } from "./data/useModelEditor";
 import { useOverview } from "./data/useOverview";
-import { useToken } from "./data/useToken";
-import { buildTree, leavesUnder, nodeAt } from "./lib/tree";
+import { can } from "./data/session";
+import { Users } from "./components/admin/Users";
+import { Tokens } from "./components/admin/Tokens";
+import { Audit } from "./components/admin/Audit";
+import { useSession, type Session } from "./data/useSession";
+import { branchToShow, buildTree, leavesUnder, nodeAt } from "./lib/tree";
 import { Gateways } from "./components/Gateways";
 import { Lines } from "./components/Lines";
 import { Namespace } from "./components/Namespace";
@@ -15,10 +19,12 @@ import { PanelStrip } from "./components/PanelStrip";
 import { Schedule } from "./components/Schedule";
 import { Sources } from "./components/Sources";
 import { TagDetail } from "./components/TagDetail";
-import { TokenGate } from "./components/TokenGate";
+import { ChangePassword } from "./components/ChangePassword";
+import { SignIn } from "./components/SignIn";
+import { Setup } from "./components/Setup";
 
 /** The three things the console shows. Gateways is the only one that writes. */
-type Tab = "tree" | "lines" | "gateways";
+type Tab = "tree" | "lines" | "gateways" | "admin";
 
 /** Labelled "Namespace tree" rather than "Namespace", which is the mark in
  *  the header strip: one word meaning two things on one screen. */
@@ -29,23 +35,34 @@ const TABS: [Tab, string][] = [
 ];
 
 export default function App() {
-  // One place holds the token, and both data hooks are handed it. A hook that
-  // read it for itself would be a second place to get the 401 handling wrong.
-  const token = useToken();
+  const session = useSession();
+  if (session.state === "loading") return <p className="lines__empty">Reading…</p>;
+  if (session.state === "setup") return <Setup onSetup={session.setup} />;
+  if (session.state === "signed-out") return <SignIn onSignIn={session.signIn} />;
+  return <Console session={session} />;
+}
+
+function Console({ session }: { session: Session }) {
+  // One place holds the session, and every data hook is handed its `lost`.
+  // A hook that decided for itself what a 401 means would be a second place
+  // to get it wrong.
+  const lost = session.lost;
   const [tab, setTab] = useState<Tab>("tree");
-  const snapshot = useOverview(token.token, token.reject);
-  const lines = useLines(token.token, token.reject);
-  const gateways = useGateways(token.token, token.reject);
-  const editor = useConfigEditor(token.token, token.reject);
-  const discovery = useDiscovery(token.token, token.reject);
-  const models = useModelEditor(token.token, token.reject);
-  const gatewayConfigs = useGatewayConfigs(token.token, token.reject);
+  const [changing, setChanging] = useState(false);
+  const snapshot = useOverview(lost);
+  const lines = useLines(lost);
+  const gateways = useGateways(lost);
+  const editor = useConfigEditor(lost);
+  const discovery = useDiscovery(lost);
+  const models = useModelEditor(lost);
+  const gatewayConfigs = useGatewayConfigs(lost);
+  const tabs: [Tab, string][] = can(session.me, "user:admin")
+    ? [...TABS, ["admin", "Admin"]]
+    : TABS;
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
-  // Open on the first line with tags under it, so the console shows data on
-  // load instead of an explanation of how to find data.
-  const firstModelRoot = snapshot.models[0]?.root ?? "";
-  const [selected, setSelected] = useState(firstModelRoot);
+  const [picked, setPicked] = useState<string | null>(null);
+  const selected = branchToShow(picked, snapshot.models);
 
   // Which tag's history is open. Held as a path rather than as the reading
   // itself, so the panel follows the live value on every poll instead of
@@ -67,10 +84,27 @@ export default function App() {
     <>
       <PanelStrip site={snapshot.site} gateways={snapshot.gateways} freshness={snapshot.freshness} />
 
-      <TokenGate state={token} live={snapshot.origin === "api"} />
+      <p className="gate gate--held">
+        <span className="gate__bar" aria-hidden="true" />
+        <span className="gate__text">
+          Signed in as <b>{session.me?.name}</b> ({session.me?.role})
+        </span>
+        {session.me?.id !== undefined ? (
+          <button className="gate__forget" type="button" onClick={() => setChanging((c) => !c)}>
+            Change password
+          </button>
+        ) : null}
+        <button className="gate__forget" type="button" onClick={() => void session.signOut()}>
+          Sign out
+        </button>
+      </p>
+
+      {changing && session.me?.id !== undefined ? (
+        <ChangePassword userId={session.me.id} onUnauthorised={lost} onDone={() => setChanging(false)} />
+      ) : null}
 
       <nav className="tabs">
-        {TABS.map(([id, label]) => (
+        {tabs.map(([id, label]) => (
           <button
             key={id}
             type="button"
@@ -133,6 +167,7 @@ export default function App() {
           configs={gatewayConfigs.configs}
           onNeedConfig={gatewayConfigs.need}
           gateways={(gateways.view?.rows ?? []).map((r) => r.gateway_id)}
+          canWrite={can(session.me, "model:write")}
         />
       ) : null}
 
@@ -142,7 +177,16 @@ export default function App() {
           failure={gateways.failure}
           editor={editor}
           discovery={discovery}
+          canWrite={can(session.me, "connection:write")}
         />
+      ) : null}
+
+      {tab === "admin" && session.me && can(session.me, "user:admin") ? (
+        <>
+          <Users me={session.me} onUnauthorised={lost} />
+          {can(session.me, "token:admin") ? <Tokens onUnauthorised={lost} /> : null}
+          {can(session.me, "audit:read") ? <Audit onUnauthorised={lost} /> : null}
+        </>
       ) : null}
 
       {/* Rendered conditionally rather than hidden: `.shell` sets `display`,
@@ -151,7 +195,7 @@ export default function App() {
           unmounting it loses nothing. */}
       {tab === "tree" ? (
         <div className="shell">
-          <Namespace nodes={tree} selected={selected} onSelect={setSelected} />
+          <Namespace nodes={tree} selected={selected} onSelect={setPicked} />
 
           <main className="main">
             <div className="head">
@@ -194,7 +238,7 @@ export default function App() {
             />
 
             {open ? (
-              <TagDetail reading={open} onClose={() => setOpenTag(null)} token={token.token} />
+              <TagDetail reading={open} onClose={() => setOpenTag(null)} onUnauthorised={lost} />
             ) : null}
 
             <Sources gateways={snapshot.gateways} />

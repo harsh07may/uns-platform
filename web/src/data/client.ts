@@ -4,7 +4,9 @@
  * Every call goes through here so that two properties hold everywhere rather
  * than in whichever component remembered them:
  *
- * - **The token is attached once.** No component builds a header.
+ * - **Credentials are attached once.** The session is an HttpOnly cookie the
+ *   browser sends itself (`credentials: "same-origin"`); no component builds a
+ *   header and nothing here ever sees the secret.
  * - **A refusal is read, not reported as "request failed".** The API answers
  *   every refusal with a body that says what was wrong -- `error`, and for a
  *   422 the list of `problems`, for a 409 the revision floor, and alongside an
@@ -36,17 +38,6 @@ export interface Failure {
   next_revision: number | null;
   /** The request was not authorised. */
   unauthorised: boolean;
-  /**
-   * There was no token to send, so nothing was sent.
-   *
-   * Kept apart from `unauthorised` because the two look identical on screen
-   * and are not the same event: a token the API has started refusing has to be
-   * said out loud, and a console that has never been given one has nothing to
-   * report beyond the gate that is already asking. Reporting the first for the
-   * second greets a first-time visitor with "the control API refused that
-   * token" about a token they never typed.
-   */
-  withoutToken: boolean;
   /** The request never reached the API, or its reply was not JSON. */
   unreachable: boolean;
   /**
@@ -101,7 +92,6 @@ export function interpret<T>(
   status: number,
   body: unknown,
   unreachable = false,
-  withoutToken = false,
 ): Result<T> {
   if (unreachable) {
     return {
@@ -113,7 +103,6 @@ export function interpret<T>(
         problems: [],
         next_revision: null,
         unauthorised: false,
-        withoutToken: false,
         unreachable: true,
         body,
       },
@@ -134,7 +123,6 @@ export function interpret<T>(
       problems: problemsOf(body),
       next_revision: typeof next === "number" ? next : null,
       unauthorised: status === 401,
-      withoutToken,
       unreachable: false,
       body,
     },
@@ -142,16 +130,12 @@ export function interpret<T>(
 }
 
 /**
- * Whether this failure means the gate has to be raised again.
+ * Whether this failure means the person has been signed out.
  *
- * One function rather than the condition written out at each call site: the
- * first version of this was `failure.unauthorised` in two hooks, and it
- * greeted a first-time visitor with "the control API refused that token"
- * about a token they had never typed. A console that has no token has nothing
- * to report that the gate asking for one does not already say.
+ * One function, so the condition is not written out at each call site.
  */
 export function shouldRaiseGate(failure: Failure): boolean {
-  return failure.unauthorised && !failure.withoutToken;
+  return failure.unauthorised;
 }
 
 /** Everything a `Failure` has to say, as lines to show. */
@@ -164,9 +148,8 @@ export function lines(failure: Failure): string[] {
 }
 
 export interface Call {
-  method?: "GET" | "POST" | "PUT" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
-  token: string | null;
   body?: unknown;
   /** Injected in tests. Defaults to the global `fetch`. */
   fetcher?: typeof fetch;
@@ -175,31 +158,16 @@ export interface Call {
 /**
  * Sends one call and interprets the reply.
  *
- * A call with no token is not sent: the API would refuse it, the refusal would
- * be recorded in `control_audit` and counted on `control_unauthorised_total`,
- * and the person would learn nothing they did not already know. It reads as a
- * 401 so callers have one branch for "not authorised", with `withoutToken` set
- * so they can tell a refusal from never having had one.
+ * The session cookie rides along on its own. A 401 reads as `unauthorised`, so
+ * callers have one branch for "you are signed out".
  */
 export async function send<T>({
   method = "GET",
   path,
-  token,
   body,
   fetcher,
 }: Call): Promise<Result<T>> {
-  if (token === null) {
-    return interpret<T>(
-      401,
-      { error: "this console has no token for the control API" },
-      false,
-      true,
-    );
-  }
-  const headers: Record<string, string> = {
-    accept: "application/json",
-    authorization: `Bearer ${token}`,
-  };
+  const headers: Record<string, string> = { accept: "application/json" };
   if (body !== undefined) headers["content-type"] = "application/json";
 
   let response: Response;
@@ -207,6 +175,7 @@ export async function send<T>({
     response = await (fetcher ?? fetch)(path, {
       method,
       headers,
+      credentials: "same-origin",
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {

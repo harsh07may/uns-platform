@@ -97,11 +97,14 @@ export function Gateways({
   failure,
   editor,
   discovery,
+  canWrite,
 }: {
   view: View | null;
   failure: Failure | null;
   editor: Editor;
   discovery: Discovery;
+  /** Holds `connection:write`. Without it nothing here offers to change anything. */
+  canWrite: boolean;
 }) {
   const rows = view?.rows ?? [];
   const publishedRow = editor.published
@@ -126,13 +129,7 @@ export function Gateways({
         </div>
       </div>
 
-      {failure && failure.withoutToken ? (
-        <p className="lines__empty">
-          Paste the control API's token above to see the gateways and to configure one.
-        </p>
-      ) : null}
-
-      {failure && !failure.withoutToken ? (
+      {failure ? (
         <p className="notice">
           <span className="notice__bar" aria-hidden="true" />
           <span>
@@ -193,13 +190,15 @@ export function Gateways({
                   <Verdict row={row} />
                 </td>
                 <td>
-                  <button
-                    type="button"
-                    className="form__add"
-                    onClick={() => editor.edit(row.gateway_id)}
-                  >
-                    Configure
-                  </button>
+                  {canWrite ? (
+                    <button
+                      type="button"
+                      className="form__add"
+                      onClick={() => editor.edit(row.gateway_id)}
+                    >
+                      Configure
+                    </button>
+                  ) : null}
                 </td>
               </tr>
             ))}
@@ -207,14 +206,15 @@ export function Gateways({
         </table>
       ) : null}
 
-      {editor.draft === null && !editor.loading ? (
+      {canWrite && editor.draft === null && !editor.loading ? (
         <div className="gw__new">
           <button type="button" className="form__publish" onClick={editor.create}>
             Configure a new gateway
           </button>
           <span className="form__count">
-            The gateway has to be running with the same <code>GW_ID</code>; a configuration for an
-            id nothing answers on is retained and waits.
+            A new install comes with one, called <code>edge</code>. Any other has to be running
+            with the same <code>GW_ID</code>; a configuration for an id nothing answers on is
+            retained and waits.
           </span>
         </div>
       ) : null}
@@ -225,7 +225,7 @@ export function Gateways({
         <Landing gateway={publishedRow} revision={editor.published.revision} />
       ) : null}
 
-      {editor.draft !== null ? (
+      {canWrite && editor.draft !== null ? (
         <div className="gw__form">
           <div className="head">
             <div className="head__path">

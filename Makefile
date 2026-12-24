@@ -21,8 +21,9 @@ RUST_CONTRACTS_DIR := engine/crates/contracts/src
 CARGO_TYPIFY_VERSION := 0.4.3
 
 .PHONY: tools gen gen-go gen-rust gen-ts gen-topic-vectors \
-	test test-go test-rust test-web fmt \
-	certs testserver-image gateway-image historian-image modelling-image control-image \
+	test test-go test-rust test-web test-init test-install fmt \
+	certs testserver-image gateway-image historian-image modelling-image control-image web-image \
+	up down images \
 	stack-up stack-down \
 	e2e e2e-stack e2e-modelling \
 	test-integration
@@ -117,7 +118,27 @@ gen-gw-config-vectors: gateway/internal/contracts/source.go gateway/internal/con
 	@echo "  vectorgen -> testdata/gateway-config-vectors.json"
 	@cd gateway && go run ./internal/contracts/vectorgen > ../testdata/gateway-config-vectors.json
 
-COMPOSE := docker compose -f deploy/docker-compose.yml
+# The platform by itself, as an install runs it. Docker is all it needs, so
+# these are shorthand: `docker compose -f deploy/compose.yml up -d --wait` on a
+# machine without make does the same.
+PRODUCT := docker compose -f deploy/compose.yml
+
+# The images say which commit they are.
+VERSION := $(shell git describe --always --dirty 2>/dev/null || echo dev)
+
+up:
+	UNS_VERSION=$(VERSION) $(PRODUCT) up -d --build --wait
+
+# Keeps the data; with -v it would delete it. The profile is named so that
+# Grafana, if it was ever started, stops too.
+down:
+	$(PRODUCT) --profile grafana down
+
+images:
+	UNS_VERSION=$(VERSION) $(PRODUCT) build
+
+# The platform with the test servers and the demo line on top.
+COMPOSE := docker compose -f deploy/compose.yml -f deploy/compose.test.yml
 
 # Regex handed to `go test -run` for the e2e module. The e2e tests are named
 # after the behaviour they drill, so select them by name, e.g.
@@ -138,7 +159,7 @@ testserver-image:
 
 gateway-image:
 	cd gateway && CGO_ENABLED=0 go build -trimpath \
-		-ldflags "-s -w -X uns/gateway/internal/health.Version=$(shell git describe --always --dirty 2>/dev/null || echo dev)" \
+		-ldflags "-s -w -X uns/gateway/internal/health.Version=$(VERSION)" \
 		-o build/gateway ./cmd/gateway
 	$(COMPOSE) build gateway
 
@@ -154,8 +175,38 @@ control-image:
 	cd engine && cargo build --release -p control
 	$(COMPOSE) build control
 
-stack-up: certs testserver-image gateway-image historian-image modelling-image control-image
-	$(COMPOSE) up -d --wait
+# The console is built in a copy of web/, never in web/ itself. npm ci deletes
+# and reinstalls node_modules, and its esbuild and rollup binaries are native:
+# run in web/ from WSL, it replaced the node_modules a Windows `npm run dev`
+# was using with Linux binaries -- and failed outright with EIO while that dev
+# server held esbuild.exe open. The copy has its own node_modules, so building
+# the image leaves a developer's checkout exactly as it was.
+#
+# Everything but node_modules is cleared first, so a file deleted from web/
+# does not linger in the copy and get built. npm ci rather than npm install:
+# it installs exactly what package-lock.json pins.
+WEB_BUILD := build/web
+
+web-image:
+	mkdir -p $(WEB_BUILD)
+	find $(WEB_BUILD) -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} +
+	tar -C web --exclude=./node_modules --exclude=./dist --exclude=./tsconfig.tsbuildinfo -cf - . | tar -C $(WEB_BUILD) -xf -
+	cd $(WEB_BUILD) && npm ci && npm run build
+	$(COMPOSE) build web
+
+# init makes the certificates and passwords, rig-config publishes one retained
+# message, and both exit. `up --wait` calls any exit a failure, status 0
+# included, so they are left out of the services waited on for health and their
+# exit statuses are checked by themselves.
+ONE_SHOT := init rig-config
+
+stack-up: certs testserver-image gateway-image historian-image modelling-image control-image web-image
+	$(COMPOSE) up -d
+	$(COMPOSE) up -d --wait $$($(COMPOSE) config --services | grep -vx $(addprefix -e ,$(ONE_SHOT)))
+	@for s in $(ONE_SHOT); do \
+		status=$$(docker wait $$($(COMPOSE) ps -aq $$s)); \
+		if [ "$$status" != 0 ]; then echo "$$s exited $$status"; exit 1; fi; \
+	done
 
 stack-down:
 	$(COMPOSE) down -v
@@ -230,7 +281,18 @@ test-integration:
 	if [ $$status -ne 0 ]; then echo "test-integration: at least one suite failed"; fi; \
 	exit $$status
 
-test: test-go test-rust test-web
+test: test-go test-rust test-web test-init
+
+# What an install makes for itself on first start. Runs inside the image that
+# does it, so it needs Docker and nothing else.
+test-init:
+	docker build -q -f deploy/init/Dockerfile -t uns-init . >/dev/null
+	docker run --rm --entrypoint bash uns-init /init/test.sh
+
+# Installs the product from nothing, beside anything else that is running, and
+# removes it again. The first run compiles the release images.
+test-install:
+	cd e2e && go test -tags install -count=1 -timeout 40m -run TestCleanInstall -v .
 
 test-go:
 	cd gateway && go vet ./... && go test ./...
@@ -245,7 +307,7 @@ test-go:
 	cd gateway && go test -count=1 ./internal/contracts/ ./internal/publish/ ./topic/
 	# The e2e module compiles only under its build tag, so vet it explicitly;
 	# running it needs the stack and is the `e2e` target's job.
-	cd e2e && go vet -tags e2e ./...
+	cd e2e && go vet -tags e2e ./... && go vet -tags install ./...
 
 test-rust:
 	# --no-fail-fast: cargo runs the integration-test binaries in sequence and

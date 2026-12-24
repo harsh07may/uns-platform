@@ -30,6 +30,7 @@ export function Lines({
   configs,
   onNeedConfig,
   gateways,
+  canWrite,
 }: {
   view: View | null;
   failure: Failure | null;
@@ -37,6 +38,8 @@ export function Lines({
   configs: ModelFormProps["configs"];
   onNeedConfig: ModelFormProps["onNeedConfig"];
   gateways: string[];
+  /** Holds `model:write`. Without it nothing here offers to change anything. */
+  canWrite: boolean;
 }) {
   return (
     <section className="lines">
@@ -59,17 +62,7 @@ export function Lines({
         </div>
       </div>
 
-      {/* A console with no token has nothing to report here: the gate above
-          is already asking for one, and "could not be read" would read as a
-          fault in the API. */}
-      {failure && failure.withoutToken ? (
-        <p className="lines__empty">
-          Paste the control API's token above to see what each line is configured to run and what
-          the engine is running.
-        </p>
-      ) : null}
-
-      {failure && !failure.withoutToken ? (
+      {failure ? (
         <p className="notice">
           <span className="notice__bar" aria-hidden="true" />
           <span>
@@ -150,6 +143,7 @@ export function Lines({
                   <div className="lines__detail">{row.detail}</div>
                 </td>
                 <td>
+                  {canWrite ? (<>
                   {/* Editing opens a *copy*: the stored revision stays, and
                       this gets a new one. Two revisions publishing to the
                       same topics is what the engine refuses at boot, so the
@@ -162,6 +156,7 @@ export function Lines({
                   >
                     Edit a copy
                   </button>
+                  </>) : null}
                 </td>
               </tr>
             ))}
@@ -169,7 +164,7 @@ export function Lines({
         </table>
       ) : null}
 
-      {editor.draft === null && !editor.loading ? (
+      {canWrite && editor.draft === null && !editor.loading ? (
         <div className="lines__new">
           <button type="button" className="form__publish" onClick={() => editor.create("")}>
             Model a new line
@@ -179,7 +174,7 @@ export function Lines({
 
       {editor.loading ? <p className="lines__empty">Reading that revision…</p> : null}
 
-      {editor.draft !== null ? (
+      {canWrite && editor.draft !== null ? (
         <section className="lines__editor">
           <div className="head">
             <div className="head__path">

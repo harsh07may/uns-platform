@@ -215,7 +215,7 @@ fn produced(
 #[test]
 fn healthz_is_503_until_the_first_model_has_loaded() {
     let m = Metrics::new();
-    assert_eq!(m.readiness(), Readiness::NoModelLoaded);
+    assert_eq!(m.readiness(), Readiness::Starting);
     assert_eq!(m.readiness().status(), 503);
 
     m.set_models_loaded(1);
@@ -2709,6 +2709,54 @@ async fn two_models_do_not_both_publish_to_one_topic() {
         first,
         "the surviving revision is the one that publishes"
     );
+}
+
+/// A new install has no models, and that is a healthy engine with nothing to
+/// do. An engine whose every stored model was refused also runs nothing, and
+/// that is not healthy: somebody asked for a model and is not getting it.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn booting_on_no_models_is_healthy_and_booting_on_only_bad_ones_is_not() {
+    let _turn = BOOT.lock().await;
+    let client = connect().await;
+    modelling::schema::ensure_schema(&client)
+        .await
+        .expect("ensure the model tables");
+    client
+        .batch_execute("DELETE FROM models")
+        .await
+        .expect("clear the models table");
+
+    let metrics = Arc::new(Metrics::new());
+    modelling::service::boot(&client, &[], Config::default(), metrics.clone(), 64)
+        .await
+        .expect("an empty database boots");
+    assert_eq!(metrics.readiness(), Readiness::Ready);
+
+    let mut m = model();
+    m.revision = format!("test-only-bad-{}", unique());
+    let path = std::env::temp_dir().join(format!("{}.json", m.revision));
+    std::fs::write(&path, serde_json::to_string(&m).unwrap()).unwrap();
+    modelling::schema::seed_from_json(&client, &path)
+        .await
+        .expect("seed the model");
+    let _ = std::fs::remove_file(&path);
+    client
+        .execute(
+            "UPDATE models SET root = '' WHERE revision = $1",
+            &[&m.revision],
+        )
+        .await
+        .expect("corrupt the stored row");
+
+    let metrics = Arc::new(Metrics::new());
+    let booted =
+        modelling::service::boot(&client, &[], Config::default(), metrics.clone(), 64).await;
+    let _ = client
+        .execute("DELETE FROM models WHERE revision = $1", &[&m.revision])
+        .await;
+    booted.expect("a bad row is refused, not fatal");
+    assert_eq!(metrics.readiness(), Readiness::AllModelsRejected);
 }
 
 /// A stored model that fails validation is left out, and the valid ones still

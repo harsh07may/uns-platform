@@ -1,0 +1,66 @@
+# Usernames come from the client certificate CN (use_identity_as_username).
+#
+# A template: @SITE@ is the first level of the UNS tree, and is filled in when
+# the broker's files are written, by deploy/init/init.sh. The test stack
+# appends acl.test.
+
+# One rule for every runtime. A runtime needs a certificate and nothing here:
+# %u is the CN of whoever is asking, so each writes its own raw namespace, its
+# own health and its own answers, and a compromised one cannot forge another's
+# data or the modelled tree.
+#
+# mosquitto applies a pattern to every identity, not only to runtimes. So the
+# engine may also write raw/modelling/#, which is harmless: no runtime can be
+# called that while the engine holds the certificate with that name.
+pattern write raw/%u/#
+pattern write _meta/%u/#
+pattern read config/%u/desired
+pattern write config/%u/reported
+pattern read discover/%u/request
+pattern write discover/%u/response
+
+# The broker's own healthcheck: a real handshake and one publish that nothing
+# stores.
+user broker
+topic write config/_healthcheck
+
+# The historian stores everything, so it reads the whole tree, and writes only
+# its own health and metrics.
+user historian
+topic read #
+topic write _meta/historian/#
+
+# The engine reads the raw namespace and every service's health and metrics,
+# and writes the modelled tree and its own health and metrics. It is never
+# granted a gateway's `raw/`: a compromised engine must not be able to forge a
+# gateway's data, which the historian would store beside the real thing.
+#
+# mosquitto's ACL has grants and no denials, so the modelled tree cannot be
+# "everything but raw/". It is the site, and every model's `root` starts with
+# it. The control API warns about one that does not: its publishes are refused.
+user modelling
+topic read raw/#
+topic read _meta/+/health
+topic read _meta/+/metrics
+topic write @SITE@/#
+topic write _meta/modelling/#
+
+# The control API. It reads the retained gateway configuration and every
+# service's health, and writes only the two things marked below.
+user control
+topic read config/+/desired
+topic read config/+/reported
+topic read _meta/+/health
+# The one thing it publishes. `config/+/desired` and nothing else: the control
+# API must not be able to forge a gateway's report of what it is running, which
+# is the only evidence anyone has that a configuration was actually applied.
+topic write config/+/desired
+# Discovery, the one request/response exchange in this stack. The control API
+# asks and the gateway answers, so the grants are the mirror image of a
+# gateway's: it writes every gateway's request and reads every gateway's
+# answer. Neither topic is retained, and the pairing is per gateway on the
+# gateway's side, so a gateway still cannot answer a browse addressed to
+# another gateway -- the reason the handler checks the topic against the body
+# as well.
+topic write discover/+/request
+topic read discover/+/response

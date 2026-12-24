@@ -16,6 +16,10 @@ use opcua_testserver::server::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+/// The server listens on IPv4 only, and `localhost` may resolve to `::1` first,
+/// which the OPC UA client does not fall back from.
+const HOST: &str = "127.0.0.1";
+
 fn scenario_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../../testdata/scenarios/{name}"))
 }
@@ -34,6 +38,7 @@ async fn serve(test: &str, scenario: &str, opts: ServerOptions) -> Started {
         ServerOptions {
             port: 0,
             pki_dir: Some(pki_dir(test)),
+            host: Some(HOST.to_string()),
             ..opts
         },
     )
@@ -61,7 +66,7 @@ async fn session_for(
     mode: MessageSecurityMode,
     identity: IdentityToken,
 ) -> Result<Arc<Session>, String> {
-    let endpoint = format!("opc.tcp://localhost:{port}/");
+    let endpoint = format!("opc.tcp://{HOST}:{port}/");
     let (session, loop_) = client(test)
         .connect_to_matching_endpoint((endpoint.as_str(), policy.to_str(), mode), identity)
         .await
@@ -119,6 +124,11 @@ async fn at_ms(t0: Instant, ms: u64) {
 /// either side of that boundary must see the scripted value.
 #[tokio::test]
 async fn scripted_values_follow_schedule() {
+    // Building a client generates an RSA key when its PKI directory is empty,
+    // which takes seconds and blocks this thread -- the one the server's clock
+    // runs on. Left until after `serve`, that clock would start seconds after
+    // `t0` and both reads would land before the step. Generate the key first.
+    drop(client("schedule"));
     let server = serve("schedule", "basic.json", ServerOptions::default()).await;
     let t0 = Instant::now();
     let session = anonymous_session("schedule", server.port).await;

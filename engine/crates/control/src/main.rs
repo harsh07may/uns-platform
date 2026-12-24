@@ -63,13 +63,11 @@ struct Args {
     #[arg(long, default_value_t = DEFAULT_STALENESS_HORIZON.num_seconds())]
     staleness_horizon_s: i64,
 
-    /// Whose name goes in the audit trail for every write.
-    ///
-    /// One shared bearer token, so this names the token rather than a person:
-    /// "the console's token did this" is the honest answer until a UI has
-    /// sessions, and `control_audit.actor` takes a user id unchanged then.
-    #[arg(long, env = "CONTROL_API_ACTOR", default_value = "control-api-token")]
-    actor: String,
+    /// Mark the session cookie `Secure`. Set it when the console is served
+    /// over TLS; leave it off for plain http on a local install, where a
+    /// browser would otherwise refuse to send the cookie back at all.
+    #[arg(long, env = "CONTROL_SECURE_COOKIES", default_value_t = false)]
+    secure_cookies: bool,
 
     /// The UNS topic prefixes the broker's ACL lets the modelling engine
     /// publish to, repeatable or comma-separated.
@@ -79,7 +77,11 @@ struct Args {
     /// working. Giving none disables that check rather than condemning every
     /// root: this service cannot read the broker's ACL file, so an empty list
     /// means "not known here", not "nothing is writable".
-    #[arg(long = "writable-root", value_delimiter = ',')]
+    #[arg(
+        long = "writable-root",
+        env = "CONTROL_WRITABLE_ROOTS",
+        value_delimiter = ','
+    )]
     writable_roots: Vec<String>,
 }
 
@@ -109,6 +111,9 @@ async fn main() -> Result<()> {
     modelling::schema::ensure_schema(&db)
         .await
         .context("ensuring the schema")?;
+    control::identity::store::ensure_schema(&db)
+        .await
+        .context("ensuring the identity schema")?;
     let cache = Arc::new(RwLock::new(Cache::default()));
 
     let figures = Arc::new(control::metrics::Figures::new());
@@ -193,7 +198,8 @@ async fn main() -> Result<()> {
         horizon: Duration::seconds(args.staleness_horizon_s),
         publisher,
         writable_roots: args.writable_roots,
-        actor: args.actor,
+        secure_cookies: args.secure_cookies,
+        throttle: Default::default(),
         figures,
         link,
         pending,
@@ -240,4 +246,25 @@ fn connect_broker(args: &Args) -> Result<(AsyncClient, rumqttc::v5::EventLoop)> 
     options.set_transport(Transport::tls(ca, Some((cert, key)), None));
 
     Ok(AsyncClient::new(options, 64))
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    /// Compose sets the site once and hands it to both the broker's rules and
+    /// this service. By a flag it could not: a flag's value would have to be
+    /// repeated in every file that replaces the command.
+    #[test]
+    fn the_writable_roots_can_come_from_the_environment() {
+        let cmd = super::Args::command();
+        let arg = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "writable_roots")
+            .expect("the argument exists");
+        assert_eq!(
+            arg.get_env(),
+            Some(std::ffi::OsStr::new("CONTROL_WRITABLE_ROOTS"))
+        );
+    }
 }

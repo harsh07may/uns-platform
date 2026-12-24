@@ -39,13 +39,15 @@ const (
 	brokerAddr  = "localhost:8883"
 	brokerHost  = "localhost"
 	databaseURL = "postgres://uns:uns@localhost:5432/uns"
-	composeFile = "../deploy/docker-compose.yml"
 	certsOut    = "../deploy/certs/out"
 
-	metricsURL     = "http://localhost:9101/metrics"
-	historianURL   = "http://localhost:9102/metrics"
-	statsURL       = "http://localhost:9103/stats"
-	toxiproxyAPI   = "http://localhost:8474"
+	metricsURL   = "http://localhost:9101/metrics"
+	historianURL = "http://localhost:9102/metrics"
+	statsURL     = "http://localhost:9103/stats"
+	toxiproxyAPI = "http://localhost:8474"
+	consoleURL   = "http://localhost:8088"
+	// Fixed by deploy/compose.test.yml.
+	controlToken   = "local-development-token"
 	scenariosDir   = "../testdata/scenarios"
 	gatewayID      = "gw1"
 	sourceID       = "plc1"
@@ -423,9 +425,16 @@ func restoreBrokerLink(t *testing.T, name string) {
 
 // --- compose ---------------------------------------------------------------
 
+// composeCmd is `docker compose` on the test stack: the product's file with the
+// test overlay on top, as `make stack-up` starts it.
+func composeCmd(args ...string) *exec.Cmd {
+	return exec.Command("docker", append([]string{"compose",
+		"-f", "../deploy/compose.yml", "-f", "../deploy/compose.test.yml"}, args...)...)
+}
+
 func compose(t *testing.T, args ...string) {
 	t.Helper()
-	cmd := exec.Command("docker", append([]string{"compose", "-f", composeFile}, args...)...)
+	cmd := composeCmd(args...)
 	cmd.Env = append(os.Environ(),
 		"SCENARIO="+currentScenario(),
 		"GW_MQTT_URL="+currentBrokerURL())

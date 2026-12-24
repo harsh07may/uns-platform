@@ -247,3 +247,41 @@ func TestSamplesStoresLargeIntegerExactly(t *testing.T) {
 			exact)
 	}
 }
+
+// TestRuntimeWritesOnlyItsOwnNamespace holds the ACL to one rule for every
+// runtime, with nothing written per runtime: an identity writes its own
+// branches and nobody else's. The engine is here too because a pattern rule
+// applies to every identity, so a loose one would hand it a gateway's raw
+// data.
+func TestRuntimeWritesOnlyItsOwnNamespace(t *testing.T) {
+	for _, tc := range []struct {
+		identity         string
+		allowed, refused []string
+	}{
+		{
+			identity: "gw1",
+			allowed:  []string{"raw/gw1/x", "_meta/gw1/probe", "config/gw1/reported", "discover/gw1/response"},
+			refused: []string{"raw/gw_lab_1/x", "_meta/gw_lab_1/probe", "config/gw1/desired",
+				"config/gw_lab_1/reported", "discover/gw_lab_1/response", "discover/gw1/request", "demo/x"},
+		},
+		{
+			identity: "modelling",
+			allowed:  []string{"demo/x", "_meta/modelling/probe"},
+			refused:  []string{"raw/gw1/x", "_meta/gw1/probe", "config/gw1/desired", "config/gw1/reported", "other/x"},
+		},
+	} {
+		t.Run(tc.identity, func(t *testing.T) {
+			c := connect(t, tc.identity, tc.identity+"-namespace-test", true)
+			for _, topic := range tc.allowed {
+				if got := publishReason(t, c, topic, false); got >= 0x80 {
+					t.Errorf("%s publishing to %s: reason 0x%02x, want it accepted", tc.identity, topic, got)
+				}
+			}
+			for _, topic := range tc.refused {
+				if got := publishReason(t, c, topic, false); got < 0x80 {
+					t.Errorf("%s publishing to %s: reason 0x%02x, want it refused", tc.identity, topic, got)
+				}
+			}
+		})
+	}
+}

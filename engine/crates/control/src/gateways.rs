@@ -32,7 +32,7 @@ use modelling::schema::{self, Action, Outcome};
 use crate::http::AppState;
 use crate::metrics::{self, Id};
 use crate::overview::{health_is_current, mismatch_detail};
-use crate::write::{actor, authorised, finding_json, unauthorised};
+use crate::write::{actor, finding_json};
 
 /// The retained `desired` topic for a gateway.
 pub fn desired_topic(gateway: &str) -> String {
@@ -274,9 +274,13 @@ fn gateway_ids(state: &crate::cache::Cache) -> BTreeSet<String> {
 // --- handlers --------------------------------------------------------------
 
 pub async fn gateways(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if !authorised(&headers, &s) {
-        return unauthorised();
-    }
+    let _principal =
+        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::DataRead)
+            .await
+        {
+            Ok(p) => p,
+            Err(r) => return r,
+        };
     let cache = s.cache.read().await;
     let ids = gateway_ids(&cache);
     let list: Vec<Value> = ids
@@ -308,9 +312,13 @@ pub async fn get_config(
     headers: HeaderMap,
     Path(gateway): Path<String>,
 ) -> Response {
-    if !authorised(&headers, &s) {
-        return unauthorised();
-    }
+    let _principal =
+        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::DataRead)
+            .await
+        {
+            Ok(p) => p,
+            Err(r) => return r,
+        };
     let cache = s.cache.read().await;
     let (desired, reported) = (cache.desired.get(&gateway), cache.reported.get(&gateway));
     if desired.is_none() && reported.is_none() {
@@ -359,12 +367,13 @@ pub async fn get_config(
 /// `control_audit_write_failures_total` exists.
 async fn record_config(
     s: &AppState,
+    p: &crate::identity::Principal,
     gateway: &str,
     outcome: Outcome,
     detail: &str,
     document: Option<&Value>,
 ) {
-    let audit = actor(s, document);
+    let audit = actor(p, document);
     crate::write::record_attempt(
         s,
         Action::PublishConfig,
@@ -382,9 +391,16 @@ pub async fn put_config(
     Path(gateway): Path<String>,
     body: Bytes,
 ) -> Response {
-    if !authorised(&headers, &s) {
-        return unauthorised();
-    }
+    let principal = match crate::identity::guard(
+        &headers,
+        &s,
+        crate::identity::role::Permission::ConnectionWrite,
+    )
+    .await
+    {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
     let doc: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => {
@@ -393,6 +409,7 @@ pub async fn put_config(
             // somebody tried.
             record_config(
                 &s,
+                &principal,
                 &gateway,
                 Outcome::Refused,
                 &format!("the body is not JSON: {e}"),
@@ -418,6 +435,7 @@ pub async fn put_config(
     if !problems.is_empty() {
         record_config(
             &s,
+            &principal,
             &gateway,
             Outcome::Refused,
             &problems.join("; "),
@@ -449,7 +467,7 @@ pub async fn put_config(
         )
     };
     if let Some(why) = floor.blocks(revision) {
-        record_config(&s, &gateway, Outcome::Refused, &why, Some(&doc)).await;
+        record_config(&s, &principal, &gateway, Outcome::Refused, &why, Some(&doc)).await;
         return (
             StatusCode::CONFLICT,
             axum::Json(json!({
@@ -470,6 +488,7 @@ pub async fn put_config(
             tracing::error!(error = %e, "could not read the active models");
             record_config(
                 &s,
+                &principal,
                 &gateway,
                 Outcome::Failed,
                 "the active models could not be read",
@@ -490,6 +509,7 @@ pub async fn put_config(
         tracing::error!(topic = %topic, error = %e, "publishing the configuration failed");
         record_config(
             &s,
+            &principal,
             &gateway,
             Outcome::Failed,
             &format!("the broker refused the publish: {e}"),
@@ -516,6 +536,7 @@ pub async fn put_config(
     metrics::add(&s.figures, Id::ReachabilityWarnings, warnings.len() as u64);
     record_config(
         &s,
+        &principal,
         &gateway,
         Outcome::Accepted,
         &format!("published revision {revision} on {topic}"),

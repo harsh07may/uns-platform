@@ -80,6 +80,30 @@ jobs:
       - name: Test
         run: npm test --prefix web
 
+  # What an install makes for itself on first start: certificates, passwords
+  # and the broker's access rules.
+  init:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: make test-init
+
+  # A machine with Docker and this repository, and nothing built beforehand: a
+  # release image that needed something from the host would fail here. Go is
+  # for the test itself.
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: gateway/go.mod
+          cache-dependency-path: gateway/go.sum
+      - name: Install, use, restart, remove
+        run: make test-install
+
   # The drills need the whole stack, which takes minutes to build and run, so
   # they are a job of their own rather than part of the unit suites.
   e2e:
@@ -117,7 +141,7 @@ jobs:
         run: make test-integration
       - name: Stack logs on failure
         if: failure()
-        run: docker compose -f deploy/docker-compose.yml logs --tail 200
+        run: docker compose -f deploy/compose.yml -f deploy/compose.test.yml logs --tail 200
 
   # The modelling engine's end-to-end tests: the anti-goal test (two models, one
   # binary), the late-data, restart and stale-marking drills, and the 5,000
@@ -145,7 +169,7 @@ jobs:
         run: make e2e-modelling
       - name: Stack logs on failure
         if: failure()
-        run: docker compose -f deploy/docker-compose.yml logs --tail 200
+        run: docker compose -f deploy/compose.yml -f deploy/compose.test.yml logs --tail 200
 
   rust:
     runs-on: ubuntu-latest

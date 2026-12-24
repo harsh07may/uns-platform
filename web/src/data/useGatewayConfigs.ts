@@ -21,7 +21,6 @@ export interface GatewayConfigs {
 }
 
 export function useGatewayConfigs(
-  token: string | null,
   onUnauthorised: () => void,
 ): GatewayConfigs {
   const [configs, setConfigs] = useState<Record<string, unknown>>({});
@@ -38,7 +37,6 @@ export function useGatewayConfigs(
       void (async () => {
         const result = await send<{ desired?: unknown }>({
           path: `/v1/gateways/${encodeURIComponent(gatewayId)}/config`,
-          token,
         });
         asking.current.delete(gatewayId);
         if (!result.ok) {
@@ -55,7 +53,7 @@ export function useGatewayConfigs(
         setConfigs((c) => ({ ...c, [gatewayId]: result.data.desired ?? {} }));
       })();
     },
-    [token, onUnauthorised],
+    [onUnauthorised],
   );
 
   return { configs, need };

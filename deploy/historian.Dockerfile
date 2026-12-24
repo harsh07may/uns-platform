@@ -10,6 +10,7 @@
 # mounted in and named explicitly.
 FROM ubuntu:24.04
 
+COPY --chmod=0755 deploy/with-secrets.sh /usr/local/bin/with-secrets
 COPY engine/target/release/historian /usr/local/bin/historian
 
-ENTRYPOINT ["/usr/local/bin/historian"]
+ENTRYPOINT ["with-secrets", "historian"]

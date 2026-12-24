@@ -38,7 +38,7 @@ use modelling::schema;
 const DATABASE_URL: &str = "postgres://uns:uns@localhost:5432/uns";
 /// The actor every audit row these suites write should carry. A row
 /// attributed to nobody is a row that cannot answer who did it.
-const ACTOR: &str = "test-token";
+const ACTOR: &str = "token:bootstrap";
 
 const TOKEN: &str = "write-path-test-token";
 
@@ -209,6 +209,9 @@ async fn connect() -> Client {
 async fn rig(scope: &str, writable: &[&str], configs: &[(&str, Value)]) -> Rig {
     let db = connect().await;
     schema::ensure_schema(&db).await.expect("model schema");
+    control::identity::store::ensure_schema(&db)
+        .await
+        .expect("identity schema");
     db.execute(
         "DELETE FROM models WHERE revision LIKE $1 OR root LIKE $2",
         &[&format!("{scope}-%"), &format!("demo/wh/{scope}%")],
@@ -245,7 +248,8 @@ async fn rig(scope: &str, writable: &[&str], configs: &[(&str, Value)]) -> Rig {
         // rather than something no test would notice.
         publisher: Arc::new(NoPublisher),
         writable_roots: writable.iter().map(|s| (*s).to_string()).collect(),
-        actor: ACTOR.to_string(),
+        secure_cookies: false,
+        throttle: Default::default(),
         figures: Arc::clone(&figures),
         link: Arc::new(Link::new()),
         pending: Default::default(),

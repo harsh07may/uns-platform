@@ -10,7 +10,7 @@
 //! that. Six separate reads for one scrape is how two metrics in one response
 //! came to describe two instants in the gateway.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use serde_json::{json, Value};
@@ -94,9 +94,13 @@ pub const STALL_AFTER_MS: u64 = 30_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Readiness {
     Ready,
-    /// No model has been loaded. An engine with nothing to run is not doing
-    /// its job, however alive its process is.
-    NoModelLoaded,
+    /// The engine has not finished reading its models, so what it would say
+    /// about them is not known yet.
+    Starting,
+    /// Models are stored and active, and not one of them could be run. An
+    /// engine with no models at all is `Ready`: that is a new install, and it
+    /// has nothing to do.
+    AllModelsRejected,
     /// The last checkpoint could not be saved, so a restart now would lose
     /// state. Recovers on the next good save: the state is current, not
     /// historical.
@@ -118,7 +122,8 @@ impl Readiness {
     pub fn reason(self) -> &'static str {
         match self {
             Readiness::Ready => "ok\n",
-            Readiness::NoModelLoaded => "no model has loaded\n",
+            Readiness::Starting => "starting\n",
+            Readiness::AllModelsRejected => "every active model was rejected\n",
             Readiness::CheckpointFailing => "cannot save a checkpoint\n",
             Readiness::ProcessorStalled => "the processing task has stalled\n",
         }
@@ -151,6 +156,7 @@ pub struct Metrics {
     /// Milliseconds since `started` at the last beat, plus one so that zero
     /// means "never beat" and a stall is only judged once beating has begun.
     beat: AtomicU64,
+    booted: AtomicBool,
 }
 
 impl Default for Metrics {
@@ -160,6 +166,7 @@ impl Default for Metrics {
             snapshots: AtomicU64::new(0),
             started: Instant::now(),
             beat: AtomicU64::new(0),
+            booted: AtomicBool::new(false),
         }
     }
 }
@@ -187,13 +194,18 @@ impl Metrics {
 
     /// Decrements a gauge, saturating at zero.
     pub fn dec(&self, id: Id) {
-        let _ = self.values[id as usize].fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-            Some(v.saturating_sub(1))
+        self.values[id as usize].update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+            v.saturating_sub(1)
         });
     }
 
     pub fn set_models_loaded(&self, n: u64) {
         self.set(Id::ModelsLoaded, n);
+    }
+
+    /// `service::boot` calls this once, when it has read every stored model.
+    pub fn set_booted(&self) {
+        self.booted.store(true, Ordering::Relaxed);
     }
 
     pub fn set_replaying(&self, on: bool) {
@@ -221,7 +233,12 @@ impl Metrics {
     /// stall bound without sleeping.
     pub fn readiness_at(&self, now_ms: u64) -> Readiness {
         if self.get(Id::ModelsLoaded) == 0 {
-            return Readiness::NoModelLoaded;
+            if !self.booted.load(Ordering::Relaxed) {
+                return Readiness::Starting;
+            }
+            if self.get(Id::ModelsRejected) != 0 {
+                return Readiness::AllModelsRejected;
+            }
         }
         if self.get(Id::CheckpointFailing) != 0 {
             return Readiness::CheckpointFailing;
@@ -365,6 +382,24 @@ mod tests {
             "late_dropped_total"
         );
         assert_eq!(EXPORTED[Id::QueueDepth as usize].name, "queue_depth");
+    }
+
+    #[test]
+    fn an_engine_with_nothing_to_run_is_ready_but_one_that_could_run_nothing_is_not() {
+        let m = Metrics::new();
+        assert_eq!(m.readiness_at(0), Readiness::Starting);
+        assert_eq!(Readiness::Starting.status(), 503);
+
+        m.set_booted();
+        assert_eq!(m.readiness_at(0), Readiness::Ready);
+
+        m.set(Id::ModelsRejected, 2);
+        assert_eq!(m.readiness_at(0), Readiness::AllModelsRejected);
+        assert_eq!(Readiness::AllModelsRejected.status(), 503);
+
+        // One bad model beside a good one is reported, not fatal.
+        m.set_models_loaded(1);
+        assert_eq!(m.readiness_at(0), Readiness::Ready);
     }
 
     #[test]

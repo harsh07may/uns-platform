@@ -805,6 +805,15 @@ pub enum Action {
     /// this service caused -- a session opened on somebody's PLC, with
     /// credentials -- so it leaves the same trail a write does.
     Discover,
+    /// First-run setup: the first administrator created.
+    Setup,
+    /// A sign-in, accepted or refused. Never carries the password.
+    SignIn,
+    UserCreate,
+    UserUpdate,
+    PasswordSet,
+    TokenCreate,
+    TokenRevoke,
 }
 
 impl Action {
@@ -815,6 +824,13 @@ impl Action {
             Action::DeleteDraft => "delete_draft",
             Action::PublishConfig => "publish_config",
             Action::Discover => "discover",
+            Action::Setup => "setup",
+            Action::SignIn => "sign_in",
+            Action::UserCreate => "user_create",
+            Action::UserUpdate => "user_update",
+            Action::PasswordSet => "password_set",
+            Action::TokenCreate => "token_create",
+            Action::TokenRevoke => "token_revoke",
         }
     }
 }

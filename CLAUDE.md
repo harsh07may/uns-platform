@@ -24,8 +24,13 @@ this intent, however good its internals are.
 not.** That gap is the project's main risk, and work should be weighted toward
 closing it rather than deepening what already works.
 
-**`docs/roadmap.md` is the current order of work**, and it supersedes the C–I
-list in the handoff, which was ordered for a KPI-centred product. Read
+**`docs/strategy/2026-12-21-platform-parity.md` is the current order of
+work.** It was written against a running MaestroHub, and it supersedes
+`docs/roadmap.md` (whose connector analysis is still useful reference). Its
+central decisions: the user-facing unit is a *Connection* covering devices and
+integrations; the gateway becomes an internal runtime the install ships one of;
+integrations are declarative routes, not a flow editor; identity is users and
+three roles. Each phase gets its own plan under `docs/superpowers/plans/`. Read
 `docs/handoff-2026-12-10.md` for current state (it continues
 `docs/handoff-2026-12-09.md`, which still holds the data plane and the test
 pathologies) and `docs/superpowers/specs/2026-12-09-control-api-design.md` for
@@ -74,11 +79,15 @@ with zero KPIs.
   path each. Neither a device nor a line is a JSON file any more. What it
   still cannot draw is a line's event rules or its KPIs — the editor carries
   both through untouched rather than deleting what it cannot show.
-- **The control API writes, but only `curl` calls it.** The model lifecycle —
-  draft, validate, activate, retire, delete — and gateway configuration are
-  both served over HTTP by `engine/crates/control/`, so neither a line's model
-  nor a gateway's configuration has to be a JSON file any more. Every write is
-  behind a bearer token, recorded in `control_audit` with the document as
+- **People sign in, and roles decide.** Since Phase 1, users with one of three
+  roles (admin, editor, viewer) sign in with a session cookie, API tokens carry
+  a role each, and `CONTROL_API_TOKEN` survives only as an admin-rights
+  bootstrap for scripts; every route names the one permission it needs
+  (`control::identity`) and the audit trail names the person or token. The
+  model lifecycle — draft, validate, activate, retire, delete — and gateway
+  configuration are both served over HTTP by `engine/crates/control/`, so
+  neither a line's model nor a gateway's configuration has to be a JSON file
+  any more. Every write is recorded in `control_audit` with the document as
   submitted, counted on `/metrics`, and refused by a `/healthz` that answers
   503 when Postgres or the broker is not answering. The engine publishes the
   revisions it has actually loaded, so `GET /v1/lines` reports configured
@@ -103,6 +112,10 @@ and shows the Modbus refusal as the reason it asks for a register map.
 
 ## Working agreements
 
+- `deploy/compose.yml` is the product and needs only Docker;
+  `deploy/compose.test.yml` is the test stack on top. A fixed credential, a
+  published port or a fixture belongs in the second. `make test-install` is
+  the check that the first still installs from nothing.
 - Postgres is the source of truth for model configuration. The JSON fixtures in
   `testdata/models/` only seed it.
 - `schemas/` holds the contracts. The six message schemas generate Go and Rust

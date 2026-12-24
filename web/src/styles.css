@@ -1290,3 +1290,43 @@ body {
 .field--wide {
   grid-column: 1 / -1;
 }
+
+/* --- sign in, setup and the signed-in strip ------------------------------ */
+
+.door {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 360px;
+  margin: 12vh auto 0;
+  padding: 24px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+}
+.door__title { margin: 0; font-size: 18px; font-weight: 600; }
+.door__lede { margin: 0; font-size: 12px; color: var(--ink-soft); }
+.door__field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.door__field input,
+.admin input,
+.admin select {
+  font-family: var(--sans);
+  font-size: 13px;
+  padding: 6px 8px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+}
+.door__error { margin: 0; font-size: 12px; color: var(--fault); }
+.door__submit {
+  align-self: flex-start;
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 6px 14px;
+  color: var(--ink);
+  background: var(--panel-deep);
+  border: 1px solid var(--rule);
+  cursor: pointer;
+}
+.door__submit:disabled { opacity: 0.5; cursor: default; }

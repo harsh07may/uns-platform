@@ -1,5 +1,10 @@
 # Roadmap
 
+> **Superseded on 21 December 2026** by
+> `docs/strategy/2026-12-21-platform-parity.md`. The order of work below is no
+> longer current; the connector analysis (from "## Connectors") is still valid
+> reference.
+
 Ordered against the intent in `CLAUDE.md`: **connectivity, contextualisation,
 storage, and a UI a person can see it in.** This replaces the C–I list in
 `docs/handoff-2026-12-09.md`, which was ordered for a product whose centre was

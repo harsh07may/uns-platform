@@ -24,7 +24,6 @@ use modelling::model::{Model, ModelError};
 use modelling::reach::{self, Finding};
 use modelling::schema::{self, Action, Audit, Outcome};
 
-use crate::auth::bearer_ok;
 use crate::engine::Loaded;
 use crate::http::AppState;
 use crate::metrics::{self, Id};
@@ -230,32 +229,6 @@ pub fn any_refusal(findings: &[Finding]) -> bool {
     findings.iter().any(Finding::refuses)
 }
 
-pub(crate) fn unauthorised() -> Response {
-    (
-        StatusCode::UNAUTHORIZED,
-        [(header::WWW_AUTHENTICATE, "Bearer")],
-        axum::Json(json!({"error": "a bearer token is required"})),
-    )
-        .into_response()
-}
-
-/// Counted as well as checked: a token being refused is the first thing to
-/// look at when a console stops working, and nothing else in this stack
-/// records it. Every authenticated route goes through here, including the
-/// read ones, so the figure covers the whole API rather than the writes.
-pub(crate) fn authorised(headers: &HeaderMap, state: &AppState) -> bool {
-    let ok = bearer_ok(
-        headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok()),
-        &state.token,
-    );
-    if !ok {
-        metrics::inc(&state.figures, Id::Unauthorised);
-    }
-    ok
-}
-
 fn refused(e: &ModelError) -> Response {
     if status_for(e) == StatusCode::INTERNAL_SERVER_ERROR {
         tracing::error!(error = %e, "the model write path failed");
@@ -315,14 +288,14 @@ pub(crate) async fn record_attempt(
     }
 }
 
-/// Who this request is from, for the trail.
-///
-/// One shared token, so one label -- but the column takes a user id unchanged
-/// the day a UI has sessions, and the handlers already pass whatever this
-/// returns rather than assuming.
-pub(crate) fn actor<'a>(s: &'a AppState, document: Option<&'a Value>) -> Audit<'a> {
+/// Who this request is from, for the trail: `user:<id>:<email>` for a person,
+/// `token:<name>` for an API token, `token:bootstrap` for `CONTROL_API_TOKEN`.
+pub(crate) fn actor<'a>(
+    p: &'a crate::identity::Principal,
+    document: Option<&'a Value>,
+) -> Audit<'a> {
     Audit {
-        actor: &s.actor,
+        actor: p.actor(),
         document,
     }
 }
@@ -413,9 +386,13 @@ fn refusals(findings: &[Finding]) -> Vec<Value> {
 /// `running` and `in_step` are `null`, not empty, when the engine has not
 /// said; `engine.why` carries the reason. See `crate::engine`.
 pub async fn lines(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if !authorised(&headers, &s) {
-        return unauthorised();
-    }
+    let _principal =
+        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::DataRead)
+            .await
+        {
+            Ok(p) => p,
+            Err(r) => return r,
+        };
     let lines = match schema::lines(&s.db).await {
         Ok(v) => v,
         Err(e) => return refused(&e),
@@ -460,9 +437,13 @@ pub async fn get_model(
     headers: HeaderMap,
     Path(revision): Path<String>,
 ) -> Response {
-    if !authorised(&headers, &s) {
-        return unauthorised();
-    }
+    let _principal =
+        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::DataRead)
+            .await
+        {
+            Ok(p) => p,
+            Err(r) => return r,
+        };
     match schema::load_model(&s.db, &revision).await {
         Ok(Some(model)) => (
             [(header::CACHE_CONTROL, "no-store")],
@@ -488,9 +469,13 @@ pub async fn validate_model(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !authorised(&headers, &s) {
-        return unauthorised();
-    }
+    let _principal =
+        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::ModelWrite)
+            .await
+        {
+            Ok(p) => p,
+            Err(r) => return r,
+        };
     let model = match parse(&body) {
         Ok(m) => m,
         Err(problem) => {
@@ -533,11 +518,15 @@ pub async fn post_model(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !authorised(&headers, &s) {
-        return unauthorised();
-    }
+    let principal =
+        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::ModelWrite)
+            .await
+        {
+            Ok(p) => p,
+            Err(r) => return r,
+        };
     let document = submitted(&body);
-    let audit = actor(&s, document.as_ref());
+    let audit = actor(&principal, document.as_ref());
     let model = match parse(&body) {
         Ok(m) => m,
         Err(problem) => {
@@ -596,10 +585,14 @@ pub async fn activate_model(
     headers: HeaderMap,
     Path(revision): Path<String>,
 ) -> Response {
-    if !authorised(&headers, &s) {
-        return unauthorised();
-    }
-    let audit = actor(&s, None);
+    let principal =
+        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::ModelWrite)
+            .await
+        {
+            Ok(p) => p,
+            Err(r) => return r,
+        };
+    let audit = actor(&principal, None);
     let model = match schema::load_model(&s.db, &revision).await {
         Ok(Some(m)) => m,
         Ok(None) => {
@@ -668,10 +661,14 @@ pub async fn delete_model(
     headers: HeaderMap,
     Path(revision): Path<String>,
 ) -> Response {
-    if !authorised(&headers, &s) {
-        return unauthorised();
-    }
-    let audit = actor(&s, None);
+    let principal =
+        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::ModelWrite)
+            .await
+        {
+            Ok(p) => p,
+            Err(r) => return r,
+        };
+    let audit = actor(&principal, None);
     match schema::delete_draft(&s.db, &revision, Some(&audit)).await {
         Ok(()) => {
             metrics::inc(&s.figures, Id::WritesAccepted);

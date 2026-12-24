@@ -109,69 +109,18 @@ test("warnings are read off an accepted reply and rubbish in them is dropped", (
   assert.deepEqual(r.ok && r.warnings, [{ kind: "k", message: "m" }]);
 });
 
-/** A call with no token is refused here rather than sent: the API would refuse
- *  it, count it on `control_unauthorised_total` and record it in the trail,
- *  and the person would learn nothing they did not know. */
-test("a call with no token is not sent at all", async () => {
-  let called = false;
-  const r = await send({
-    path: "/v1/lines",
-    token: null,
-    fetcher: async () => {
-      called = true;
-      return new Response("{}", { status: 200 });
-    },
-  });
-  assert.equal(called, false, "a tokenless call was sent to the API");
-  assert.equal(failure(r).unauthorised, true);
+test("only a 401 raises the gate", () => {
+  assert.equal(shouldRaiseGate(failure(interpret(401, { error: "sign in" }))), true);
+  assert.equal(shouldRaiseGate(failure(interpret(0, null, true))), false);
+  assert.equal(shouldRaiseGate(failure(interpret(403, { error: "no" }))), false);
+  assert.equal(shouldRaiseGate(failure(interpret(422, { error: "no" }))), false);
 });
 
-/** The condition both data hooks use. It was `failure.unauthorised` in each
- *  of them, and it greeted a first-time visitor with "the control API refused
- *  that token" about a token they had never typed. */
-test("only a token the api refused raises the gate", async () => {
-  const absent = failure(await send({ path: "/v1/lines", token: null }));
-  const refused = failure(interpret(401, { error: "a bearer token is required" }));
-  const silent = failure(interpret(0, null, true));
-  const invalid = failure(interpret(422, { error: "no" }));
-
-  assert.equal(shouldRaiseGate(refused), true);
-  assert.equal(shouldRaiseGate(absent), false, "a console with no token has nothing to report");
-  assert.equal(shouldRaiseGate(silent), false);
-  assert.equal(shouldRaiseGate(invalid), false);
-});
-
-/** Greeting a first-time visitor with "the control API refused that token"
- *  about a token they never typed is what happens when these are one flag. */
-test("never having a token is not the same as having one refused", async () => {
-  const absent = await send({ path: "/v1/lines", token: null });
-  assert.equal(failure(absent).withoutToken, true);
-
-  const refused = await send({
-    path: "/v1/lines",
-    token: "not-the-token",
-    fetcher: async () => new Response(JSON.stringify({ error: "a bearer token is required" }), {
-      status: 401,
-    }),
-  });
-  assert.equal(failure(refused).unauthorised, true);
-  assert.equal(
-    failure(refused).withoutToken,
-    false,
-    "a token the API refused was reported as no token at all",
-  );
-
-  // And neither reads as the other kind of silence.
-  assert.equal(failure(absent).unreachable, false);
-  assert.equal(failure(refused).unreachable, false);
-});
-
-test("the token and the body go out as the api expects them", async () => {
+test("the body goes out as the api expects it, with the cookie and no header", async () => {
   const calls: { url: string; init: RequestInit }[] = [];
   const r = await send<{ ok: boolean }>({
     method: "PUT",
     path: "/v1/gateways/gw1/config",
-    token: "abc123",
     body: { gateway_id: "gw1", revision: 2 },
     fetcher: async (url, init) => {
       calls.push({ url: String(url), init: init as RequestInit });
@@ -184,7 +133,8 @@ test("the token and the body go out as the api expects them", async () => {
   assert.equal(url, "/v1/gateways/gw1/config");
   assert.equal(init.method, "PUT");
   const headers = init.headers as Record<string, string>;
-  assert.equal(headers.authorization, "Bearer abc123");
+  assert.equal(headers.authorization, undefined, "a bearer header was sent");
+  assert.equal(init.credentials, "same-origin");
   assert.equal(headers["content-type"], "application/json");
   assert.equal(init.body, '{"gateway_id":"gw1","revision":2}');
 });
@@ -193,7 +143,6 @@ test("a get carries no content type, because it carries no content", async () =>
   let headers: Record<string, string> = {};
   await send({
     path: "/v1/lines",
-    token: "abc123",
     fetcher: async (_url, init) => {
       headers = (init as RequestInit).headers as Record<string, string>;
       return new Response("{}", { status: 200 });
@@ -206,7 +155,6 @@ test("a get carries no content type, because it carries no content", async () =>
 test("a network error and a reply that is not json both read as unreachable", async () => {
   const thrown = await send({
     path: "/v1/lines",
-    token: "abc123",
     fetcher: async () => {
       throw new TypeError("Failed to fetch");
     },
@@ -215,7 +163,6 @@ test("a network error and a reply that is not json both read as unreachable", as
 
   const html = await send({
     path: "/v1/lines",
-    token: "abc123",
     fetcher: async () => new Response("<html>502 Bad Gateway</html>", { status: 502 }),
   });
   assert.equal(failure(html).unreachable, true, "a proxy's error page was read as a refusal");
@@ -225,7 +172,6 @@ test("an empty body on a success is a success", async () => {
   const r = await send({
     method: "DELETE",
     path: "/v1/models/r1",
-    token: "abc123",
     fetcher: async () => new Response(null, { status: 204 }),
   });
   assert.equal(r.ok, true);

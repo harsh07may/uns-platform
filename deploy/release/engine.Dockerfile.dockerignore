@@ -1,0 +1,7 @@
+# Only what the build reads, so an unrelated change does not recompile it.
+*
+!schemas
+!engine/Cargo.toml
+!engine/Cargo.lock
+!engine/crates
+!deploy/with-secrets.sh

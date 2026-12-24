@@ -4,17 +4,17 @@
 # this repository's own files into Linux containers, so a CRLF checkout breaks
 # it in ways that do not look like line endings:
 #
-#   deploy/certs/make-certs.sh   `env: 'bash\r': No such file or directory`,
+#   deploy/**/*.sh               `env: 'bash\r': No such file or directory`,
 #                                because the shebang names a program whose
 #                                name ends in a carriage return.
-#   deploy/mosquitto/acl         Every topic pattern gains a trailing \r, so
+#   deploy/mosquitto/acl.*       Every topic pattern gains a trailing \r, so
 #                                `topic write raw/#` never matches `raw/...`.
 #                                The broker starts, reports healthy, and
 #                                silently refuses every publish. This is the
 #                                expensive one: nothing says "line endings".
 #   deploy/mosquitto/*.conf      Mounted into the broker, same hazard.
 #   deploy/timescale/init.sql    Mounted and executed on first start.
-#   deploy/docker-compose.yml    Its healthchecks are inline bash run inside
+#   deploy/compose*.yml          Their healthchecks are inline bash run inside
 #                                the containers.
 #   deploy/grafana/**            Provisioning YAML read by Grafana.
 #   *.go                         `gofmt -l .` lists every file, so `make test`

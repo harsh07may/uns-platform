@@ -1,0 +1,347 @@
+# The platform. Docker is all it needs:
+#
+#   docker compose -f deploy/compose.yml up -d --wait
+#
+# then open http://localhost:8088 and create the first administrator.
+#
+# Nothing here is a credential. `init` makes the certificates and passwords on
+# first start and keeps them in the `state` volume; the choices an install can
+# make are in .env.example. compose.test.yml puts the test servers and the demo
+# line on top of this file for development.
+#
+# Image tags are pinned so an install is reproducible.
+name: uns-platform
+
+# Each service mounts its own directory of the state volume and no other, so
+# one that is broken into finds its own certificate and nobody else's.
+x-secrets:
+  edge: &edge-secrets
+    { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: edge } }
+  historian: &historian-secrets
+    { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: historian } }
+  modelling: &modelling-secrets
+    { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: modelling } }
+  control: &control-secrets
+    { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: control } }
+
+services:
+  # Runs to completion before anything else, at every start: see init/init.sh.
+  init:
+    build:
+      context: ..
+      dockerfile: deploy/init/Dockerfile
+    restart: "no"
+    environment:
+      SITE: ${SITE:-plant-1}
+    volumes:
+      - state:/state
+
+  mosquitto:
+    image: eclipse-mosquitto:2.0.20
+    restart: unless-stopped
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: broker } }
+      - mosquitto-data:/mosquitto/data
+    depends_on:
+      init:
+        condition: service_completed_successfully
+        # The broker reads its access rules at start. A changed SITE or a new
+        # version recreates init, which rewrites them, and this restarts the
+        # broker so that it reads what was written.
+        restart: true
+    healthcheck:
+      # A bare TCP probe opens a socket and closes it without a handshake,
+      # which mosquitto logs as an SSL error every two seconds and makes the
+      # broker log useless for reading a drill. This completes a real
+      # handshake, authenticates, and publishes at QoS 0 to a config/ topic,
+      # which the historian classifies as not-history and ignores.
+      test:
+        - "CMD-SHELL"
+        - >-
+          mosquitto_pub -h 127.0.0.1 -p 8883
+          --cafile /secrets/ca.crt
+          --cert /secrets/broker.crt
+          --key /secrets/broker.key
+          -t config/_healthcheck -m ok -q 0
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 3s
+
+  timescale:
+    image: timescale/timescaledb:2.17.2-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: uns
+      # Read once, when the volume is empty. init never changes it after that.
+      POSTGRES_PASSWORD_FILE: /secrets/db-password
+      POSTGRES_DB: uns
+    volumes:
+      - ./timescale/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+      - { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: db } }
+      - timescale-data:/var/lib/postgresql/data
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      # Over TCP: on first start the image runs a temporary server on the
+      # socket alone while it creates the schema, and that one is not ready.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U uns -d uns"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  # The runtime that reads devices. An install has one, it is called `edge`,
+  # and it collects nothing until it is configured from the console.
+  edge:
+    build:
+      context: ..
+      dockerfile: deploy/release/gateway.Dockerfile
+      args:
+        VERSION: ${UNS_VERSION:-dev}
+    restart: unless-stopped
+    environment:
+      GW_ID: edge
+      GW_MQTT_URL: mqtts://mosquitto:8883
+      GW_CA: /secrets/ca.crt
+      GW_CERT: /secrets/tls.crt
+      GW_KEY: /secrets/tls.key
+      GW_DATA_DIR: /var/lib/uns-gateway
+      GW_METRICS_ADDR: ":9101"
+      # Off: an OPC UA server or MQTT broker that offers no encryption is
+      # refused, and the console says so. See .env.example.
+      GW_ALLOW_INSECURE: ${ALLOW_UNENCRYPTED_DEVICES:-0}
+    volumes:
+      - *edge-secrets
+      # Readings that could not be delivered yet. They survive a restart.
+      - edge-data:/var/lib/uns-gateway
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      mosquitto:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9101/healthz >/dev/null"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+      start_period: 5s
+
+  historian:
+    build:
+      context: ..
+      dockerfile: deploy/release/engine.Dockerfile
+      target: historian
+    restart: unless-stopped
+    command:
+      - "--mqtt-host"
+      - "mosquitto"
+      - "--mqtt-port"
+      - "8883"
+      - "--ca"
+      - "/secrets/ca.crt"
+      - "--cert"
+      - "/secrets/tls.crt"
+      - "--key"
+      - "/secrets/tls.key"
+      - "--metrics-addr"
+      - ":9102"
+    volumes:
+      - *historian-secrets
+    depends_on: &needs-broker-and-database
+      init:
+        condition: service_completed_successfully
+      mosquitto:
+        condition: service_healthy
+      timescale:
+        condition: service_healthy
+    healthcheck:
+      # Reads /healthz, not just the port. A bare TCP connect said "healthy"
+      # while the historian could not store a thing: its database connection
+      # was dead and every batch was failing. /healthz answers 503 in that
+      # state, so restart: unless-stopped can act on it.
+      test:
+        - CMD-SHELL
+        - |
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/9102 &&
+          printf "GET /healthz HTTP/1.0\r\n\r\n" >&3 &&
+          head -1 <&3 | grep -q " 200 "'
+      interval: 2s
+      timeout: 3s
+      retries: 45
+      start_period: 5s
+
+  # The control API: what the console shows, the model lifecycle, and the
+  # gateway configuration write path. It writes the `models` tables, and
+  # publishes retained desired configuration -- `config/+/desired` and nothing
+  # else, so it cannot forge a gateway's report of what it is running. An
+  # activated model still reaches the plant by the engine reading Postgres,
+  # not by this service publishing.
+  control:
+    build:
+      context: ..
+      dockerfile: deploy/release/engine.Dockerfile
+      target: control
+    restart: unless-stopped
+    command:
+      - "--mqtt-host"
+      - "mosquitto"
+      - "--mqtt-port"
+      - "8883"
+      - "--ca"
+      - "/secrets/ca.crt"
+      - "--cert"
+      - "/secrets/tls.crt"
+      - "--key"
+      - "/secrets/tls.key"
+      - "--listen"
+      - "0.0.0.0:9105"
+    environment:
+      SITE: ${SITE:-plant-1}
+      # What the broker lets the engine publish to: init grants it the site
+      # and nothing else. A model rooted anywhere else is reported as
+      # unreachable rather than quietly activated into a broker that refuses
+      # its publishes.
+      CONTROL_WRITABLE_ROOTS: ${SITE:-plant-1}
+      # The console is plain http on localhost, where a `Secure` cookie would
+      # never be sent back. Set this to "true" behind TLS.
+      CONTROL_SECURE_COOKIES: ${CONTROL_SECURE_COOKIES:-false}
+    volumes:
+      # Holds a bootstrap token as well: administrator rights for scripts and
+      # break-glass, audited as `token:bootstrap`. People sign in instead.
+      - *control-secrets
+    depends_on: *needs-broker-and-database
+    healthcheck:
+      # Unauthenticated on purpose, and it answers 503 while either dependency
+      # is down -- a control API that cannot reach Postgres cannot store a
+      # draft, and one whose broker connection is gone publishes nothing and
+      # serves a view of the gateways frozen at the disconnection. Both read as
+      # unhealthy here so `restart: unless-stopped` can act on them, which is
+      # the historian's precedent in this file.
+      test:
+        - CMD-SHELL
+        - |
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/9105 &&
+          printf "GET /healthz HTTP/1.0\r\n\r\n" >&3 &&
+          head -1 <&3 | grep -q " 200 "'
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # The modelling engine: raw tags in, the ISA-95 UNS tree out. It subscribes in
+  # parallel with the historian, not behind it, so a slow database cannot stall
+  # the tree. It runs the models that are active when it starts.
+  modelling:
+    build:
+      context: ..
+      dockerfile: deploy/release/engine.Dockerfile
+      target: modelling
+    restart: unless-stopped
+    command:
+      - "--mqtt-host"
+      - "mosquitto"
+      - "--mqtt-port"
+      - "8883"
+      - "--ca"
+      - "/secrets/ca.crt"
+      - "--cert"
+      - "/secrets/tls.crt"
+      - "--key"
+      - "/secrets/tls.key"
+      - "--metrics-addr"
+      - ":9104"
+    volumes:
+      - *modelling-secrets
+    depends_on: *needs-broker-and-database
+    healthcheck:
+      # /healthz, not the port: 503 until the stored models have been read,
+      # when every one of them was rejected, while a checkpoint cannot be
+      # saved, and when the processing task has stopped beating. An engine with
+      # no models at all is healthy: that is a new install. It answers 200
+      # through a replay, which can outlast any start_period, so a long one is
+      # not mistaken for a hang and restarted into the same replay for good.
+      test:
+        - CMD-SHELL
+        - |
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/9104 &&
+          printf "GET /healthz HTTP/1.0\r\n\r\n" >&3 &&
+          head -1 <&3 | grep -q " 200 "'
+      interval: 2s
+      timeout: 3s
+      retries: 45
+      start_period: 5s
+
+  # The console: the built web/ bundle, and /v1 proxied to control on the same
+  # origin. It is the only service the machine's network can reach.
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/release/web.Dockerfile
+    restart: unless-stopped
+    ports:
+      # Not 8080: that is MaestroHub's default, and the two get compared on
+      # one machine.
+      - "${UNS_PORT:-8088}:80"
+    depends_on:
+      # Started, not healthy: the console is worth serving while control is
+      # unhealthy, since it is what shows that something is wrong. nginx
+      # resolves control per request, so it needs only to exist.
+      control:
+        condition: service_started
+    healthcheck:
+      # The page itself, from nginx. Not /v1: that is control's health, which
+      # control's own check already reports, and tying the two together would
+      # mark the console down whenever the database was.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 2s
+
+  # Optional: COMPOSE_PROFILES=grafana in .env. Charts over stored history, read straight
+  # from TimescaleDB. Its datasource and dashboards are provisioned from files
+  # on every start, so it holds no state worth keeping.
+  grafana:
+    image: grafana/grafana:11.3.1
+    profiles: [grafana]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /secrets/admin-password
+      GF_USERS_DEFAULT_THEME: light
+      # Off by default: it phones home, and a plant's network should not.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: grafana } }
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      timescale:
+        condition: service_healthy
+    healthcheck:
+      # /api/health reports the database behind Grafana, not just the port.
+      test:
+        - CMD-SHELL
+        - |
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/3000 &&
+          printf "GET /api/health HTTP/1.0\r\n\r\n" >&3 &&
+          head -1 <&3 | grep -q " 200 "'
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+volumes:
+  # Certificates and passwords. Losing it locks the platform out of its own
+  # database, so back it up with timescale-data.
+  state:
+  timescale-data:
+  mosquitto-data:
+  edge-data:

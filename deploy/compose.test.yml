@@ -1,0 +1,306 @@
+# The development and test stack: the platform in compose.yml, with test servers
+# and a demo line on top, fixed credentials, and every service's port published
+# for the tests that run on the host. `make stack-up` starts it:
+#
+#   docker compose -f deploy/compose.yml -f deploy/compose.test.yml up -d
+#
+# Everything secret here is written down, so it is for a developer's machine
+# and never for a plant.
+name: uns
+
+services:
+  init:
+    environment:
+      # The seeded models' root. The console's heading stays plant-1, below.
+      SITE: demo
+      CLIENTS: gw1 gw_lab_1 historian modelling control broker tester
+      DB_PASSWORD: uns
+      CONTROL_TOKEN: local-development-token
+      EXTRA_ACL: /acl.test
+    volumes:
+      # The certificates `make certs` made, so the tests on the host and the
+      # services in the stack trust the same CA.
+      - ./certs/out:/state/pki
+      - ./mosquitto/acl.test:/acl.test:ro
+
+  mosquitto:
+    ports:
+      - "8883:8883"
+
+  timescale:
+    ports:
+      - "5432:5432"
+
+  # The images below package binaries built on the host; see the Dockerfiles.
+  historian:
+    build: !override
+      context: ..
+      dockerfile: deploy/historian.Dockerfile
+    ports:
+      - "9102:9102"
+
+  control:
+    build: !override
+      context: ..
+      dockerfile: deploy/control.Dockerfile
+    environment:
+      SITE: plant-1
+      CONTROL_WRITABLE_ROOTS: demo
+    ports:
+      - "9105:9105"
+
+  # The seeded models are mounted and seeded at every boot; a seed that finds
+  # its revision already stored leaves it alone, and one that finds the line
+  # already active lands as a draft, so repeating it never takes a running line
+  # back to the fixture.
+  modelling:
+    build: !override
+      context: ..
+      dockerfile: deploy/modelling.Dockerfile
+    command:
+      # The product's, plus the seeds: compose replaces a command whole.
+      - "--mqtt-host"
+      - "mosquitto"
+      - "--mqtt-port"
+      - "8883"
+      - "--ca"
+      - "/secrets/ca.crt"
+      - "--cert"
+      - "/secrets/tls.crt"
+      - "--key"
+      - "/secrets/tls.key"
+      - "--metrics-addr"
+      - ":9104"
+      - "--seed-dir"
+      - "/models"
+    ports:
+      - "9104:9104"
+    volumes:
+      - ../testdata/models:/models:ro
+
+  web:
+    build: !override
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    ports: !override
+      - "8088:80"
+
+  # Always on here. Anyone who can reach the port can read the dashboards: this
+  # is a dev stack on a laptop, and a login prompt in front of a demo is
+  # friction with no security value. Editing still needs the admin login.
+  grafana:
+    profiles: !reset []
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: !reset null
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    ports: !override
+      - "3000:3000"
+
+  # The product's runtime. The test stack has two of its own, which the e2e
+  # suite drives and the demo line uses, so this one stays out.
+  edge:
+    profiles: [never]
+
+  # Scripted OPC UA server for drills. SCENARIO picks the scenario file;
+  # compose reads it from the environment and falls back to basic.json.
+  testserver:
+    build:
+      context: ..
+      dockerfile: deploy/testserver.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "4840:4840"
+      - "9103:9103"
+    volumes:
+      - ../testdata/scenarios:/scenarios:ro
+    command:
+      - "--scenario"
+      - "/scenarios/${SCENARIO:-basic.json}"
+      - "--port"
+      - "4840"
+      - "--stats-port"
+      - "9103"
+      - "--pki-dir"
+      - "/var/lib/opcua-testserver/pki"
+      # Advertise the service name, so a sibling container that resolves
+      # "testserver" matches the endpoint the server offers.
+      - "--host"
+      - "testserver"
+    healthcheck:
+      # A real connect to the OPC UA port. `test -f /proc/1/cmdline` is true
+      # for any running container, so it reported healthy for a server that
+      # was up but not listening -- which is the only failure worth catching
+      # here, since compose starts the gateway on it.
+      test:
+        - CMD-SHELL
+        - bash -c 'exec 3<>/dev/tcp/127.0.0.1/4840'
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 3s
+
+  # Lets a drill cut the gateway's path to the broker without touching either
+  # of them: the gateway connects to toxiproxy:8883, which forwards to
+  # mosquitto:8883 until a test adds a toxic.
+  toxiproxy:
+    image: shopify/toxiproxy@sha256:a6b080af39986b863a1f7c5a3b9bacf2afeb48abab8f0eb7e243f8f7ad38c645
+    restart: unless-stopped
+    command: ["-host", "0.0.0.0", "-config", "/config/proxies.json"]
+    ports:
+      - "8474:8474"
+      - "18883:18883"
+    volumes:
+      - ./toxiproxy/proxies.json:/config/proxies.json:ro
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8474"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 2s
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: deploy/gateway.Dockerfile
+    restart: unless-stopped
+    environment:
+      GW_ID: gw1
+      # Direct to the broker, as in production. Routing every connection
+      # through toxiproxy halved throughput -- 6,474 msg/s against 16,105
+      # direct -- so only the drill that needs a cuttable link recreates the
+      # gateway pointed at the proxy, by overriding this. The broker
+      # certificate carries both names in its SAN, so TLS verifies either way.
+      GW_MQTT_URL: ${GW_MQTT_URL:-mqtts://mosquitto:8883}
+      GW_CA: /secrets/ca.crt
+      GW_CERT: /secrets/tls.crt
+      GW_KEY: /secrets/tls.key
+      GW_DATA_DIR: /var/lib/uns-gateway
+      GW_METRICS_ADDR: ":9101"
+      GW_ALLOW_INSECURE: "1"
+    ports:
+      - "9101:9101"
+    volumes:
+      - { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: gw1 } }
+      - gateway-data:/var/lib/uns-gateway
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      mosquitto:
+        condition: service_healthy
+      testserver:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9101/healthz >/dev/null"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+      start_period: 5s
+
+  # --- the demo line -------------------------------------------------------
+  #
+  # A second OPC UA server and a second gateway, feeding the rig model that
+  # ships in testdata/models. Without these the rig model loads and runs but
+  # never receives a reading, and every panel on the Grafana dashboard is
+  # empty: the model describes a real rig that is not in this stack.
+  #
+  # They are deliberately separate from `testserver` and `gateway`, which the
+  # e2e suite drives and reconfigures as it likes. A drill that cuts the link
+  # or rewrites a configuration must not disturb the demo, and the demo must
+  # not add load to a throughput measurement.
+  testserver-rig:
+    build:
+      context: ..
+      dockerfile: deploy/testserver.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "4841:4840"
+      - "9107:9103"
+    volumes:
+      - ../testdata/scenarios:/scenarios:ro
+    command:
+      - "--scenario"
+      - "/scenarios/rig.json"
+      - "--port"
+      - "4840"
+      - "--stats-port"
+      - "9103"
+      - "--pki-dir"
+      - "/var/lib/opcua-testserver/pki"
+      - "--host"
+      - "testserver-rig"
+    healthcheck:
+      # The same real connect to the OPC UA port as `testserver`, so that
+      # `make stack-up` waits for a server that is listening rather than one
+      # that has merely started.
+      test:
+        - CMD-SHELL
+        - bash -c 'exec 3<>/dev/tcp/127.0.0.1/4840'
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  gateway-lab:
+    build:
+      context: ..
+      dockerfile: deploy/gateway.Dockerfile
+    restart: unless-stopped
+    environment:
+      GW_ID: gw_lab_1
+      GW_MQTT_URL: mqtts://mosquitto:8883
+      GW_CA: /secrets/ca.crt
+      GW_CERT: /secrets/tls.crt
+      GW_KEY: /secrets/tls.key
+      GW_DATA_DIR: /var/lib/uns-gateway
+      GW_METRICS_ADDR: ":9106"
+      GW_ALLOW_INSECURE: "1"
+    ports:
+      - "9106:9106"
+    volumes:
+      - { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: gw_lab_1 } }
+      - gateway-lab-data:/var/lib/uns-gateway
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      mosquitto:
+        condition: service_healthy
+      testserver-rig:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9106/healthz >/dev/null"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+      start_period: 5s
+
+  # The rig gateway collects nothing until it is told what to collect. The
+  # desired configuration is retained, so this runs once and every later start
+  # of the gateway is handed it by the broker. The tag list is generated from
+  # the rig model's own raw topics, so the two cannot drift apart.
+  rig-config:
+    image: eclipse-mosquitto:2.0.20
+    restart: "no"
+    volumes:
+      - { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: tester } }
+      - ./rig-gateway-config.json:/config.json:ro
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      mosquitto:
+        condition: service_healthy
+    command:
+      - sh
+      - -c
+      - |
+        mosquitto_pub -h mosquitto -p 8883 \
+          --cafile /secrets/ca.crt --cert /secrets/tls.crt --key /secrets/tls.key \
+          -q 1 -r -t config/gw_lab_1/desired -f /config.json \
+          && echo "rig gateway configuration published"
+
+volumes:
+  gateway-data:
+  gateway-lab-data:

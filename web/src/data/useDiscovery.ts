@@ -42,7 +42,7 @@ export interface Discovery {
   close: () => void;
 }
 
-export function useDiscovery(token: string | null, onUnauthorised: () => void): Discovery {
+export function useDiscovery(onUnauthorised: () => void): Discovery {
   const [browse, setState] = useState<Browse | null>(null);
   // Mirrored, because `into` and `back` need the trail they are moving along
   // and a state updater is not the place to start a request from: React may
@@ -86,7 +86,6 @@ export function useDiscovery(token: string | null, onUnauthorised: () => void): 
         const result = await send<unknown>({
           method: "POST",
           path: `/v1/gateways/${encodeURIComponent(gateway)}/discover`,
-          token,
           body: built.body,
         });
         if (!result.ok) {
@@ -106,7 +105,7 @@ export function useDiscovery(token: string | null, onUnauthorised: () => void): 
         );
       })();
     },
-    [token, onUnauthorised, setBrowse],
+    [onUnauthorised, setBrowse],
   );
 
   const start = useCallback(

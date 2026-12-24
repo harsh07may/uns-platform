@@ -1,7 +1,10 @@
 .superpowers/
 /engine/target/
 /deploy/certs/out/
+/deploy/.env
 /gateway/build/
 /web/node_modules/
 /web/dist/
 /web/tsconfig.tsbuildinfo
+# The console image's build copy of web/; see web-image in the Makefile.
+/build/

@@ -94,6 +94,9 @@ async fn connect() -> (Client, tokio::task::JoinHandle<()>) {
 async fn rig(cache: Cache) -> (Rig, tokio::task::JoinHandle<()>) {
     let (db, connection) = connect().await;
     schema::ensure_schema(&db).await.expect("model schema");
+    control::identity::store::ensure_schema(&db)
+        .await
+        .expect("identity schema");
     db.execute(
         "DELETE FROM models WHERE revision LIKE $1 OR root LIKE $2",
         &[&format!("{SCOPE}-%"), &format!("demo/{SCOPE}%")],
@@ -113,7 +116,8 @@ async fn rig(cache: Cache) -> (Rig, tokio::task::JoinHandle<()>) {
         horizon: Duration::seconds(30),
         publisher: Arc::new(NoPublisher),
         writable_roots: vec!["demo".to_string()],
-        actor: "test-token".to_string(),
+        secure_cookies: false,
+        throttle: Default::default(),
         figures: Arc::new(Figures::new()),
         link: Arc::clone(&link),
         pending: Default::default(),

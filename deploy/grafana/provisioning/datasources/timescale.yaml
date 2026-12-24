@@ -17,6 +17,5 @@ datasources:
       postgresVersion: 1600
       timescaledb: true
     secureJsonData:
-      # A development credential, same as every other service in this stack
-      # uses. The production story is a secret, not a compose file.
-      password: uns
+      # Made by deploy/init/init.sh and mounted into this container alone.
+      password: $__file{/secrets/db-password}

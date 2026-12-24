@@ -41,12 +41,12 @@ export interface Editor {
 /**
  * Opening, editing and publishing one gateway's configuration.
  *
- * The form itself holds no async and no token. The reason the editor is a hook
+ * The form itself holds no async. The reason the editor is a hook
  * rather than state in the component is the ordering here: a refusal has to
  * survive the re-render that follows it, and a publish has to leave behind
  * what it published so the list can be watched for the gateway picking it up.
  */
-export function useConfigEditor(token: string | null, onUnauthorised: () => void): Editor {
+export function useConfigEditor(onUnauthorised: () => void): Editor {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [idLocked, setIdLocked] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -69,7 +69,6 @@ export function useConfigEditor(token: string | null, onUnauthorised: () => void
       void (async () => {
         const result = await send<ConfigReply>({
           path: `/v1/gateways/${encodeURIComponent(gatewayId)}/config`,
-          token,
         });
         setLoading(false);
         if (!result.ok) {
@@ -86,7 +85,7 @@ export function useConfigEditor(token: string | null, onUnauthorised: () => void
         setDraft(fromDocument(result.data.desired, result.data.next_revision));
       })();
     },
-    [token, onUnauthorised],
+    [onUnauthorised],
   );
 
   const create = useCallback(() => {
@@ -118,7 +117,6 @@ export function useConfigEditor(token: string | null, onUnauthorised: () => void
         const result = await send<{ warnings?: Warning[] }>({
           method: "PUT",
           path: `/v1/gateways/${encodeURIComponent(gateway)}/config`,
-          token,
           body: document,
         });
         setSending(false);
@@ -140,7 +138,7 @@ export function useConfigEditor(token: string | null, onUnauthorised: () => void
         setDraft((d) => (d === null ? d : { ...d, revision: String(revision + 1) }));
       })();
     },
-    [token, onUnauthorised],
+    [onUnauthorised],
   );
 
   return {
