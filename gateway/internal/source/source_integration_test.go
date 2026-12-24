@@ -143,11 +143,15 @@ type collector struct {
 	mu      sync.Mutex
 	samples []Sample
 	states  []bool
+	at      time.Time // when the last state began, as the supervisor keeps it
 }
 
-func (c *collector) state(_ string, connected bool, _ time.Time) {
+func (c *collector) state(_ string, connected bool, at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if n := len(c.states); n == 0 || c.states[n-1] != connected {
+		c.at = at
+	}
 	c.states = append(c.states, connected)
 }
 
@@ -350,11 +354,18 @@ func TestReconnectAfterServerRestart(t *testing.T) {
 	})
 	before := c.count()
 
+	stopped := time.Now()
 	server.stop()
 	waitFor(t, 30*time.Second, "the source to report itself disconnected", func() bool {
 		up, ok := c.lastState()
 		return ok && !up
 	})
+	c.mu.Lock()
+	since := c.at
+	c.mu.Unlock()
+	if since.Before(stopped) {
+		t.Errorf("disconnected since %s, which is before the server stopped at %s", since, stopped)
+	}
 
 	server.start()
 	waitFor(t, 35*time.Second, "the source to reconnect", func() bool {

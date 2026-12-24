@@ -199,6 +199,10 @@ export function suggestPath(root: string, tag: CollectedTag): string {
     .split(/[./]/)
     .map(slug)
     .filter((p) => p.length > 0);
+  // What somebody called it says more than where the device keeps it.
+  const called = slug(tag.name ?? "");
+  // Its own name for itself is the address again, and says nothing new.
+  if (called.length > 0 && called !== slug(addressBody(tag.address))) parts.splice(-1, 1, called);
 
   const base = root.replace(/\/+$/, "");
   if (parts.length === 0) return `${base}/${slug(tag.source) || "source"}/state/point`;
@@ -237,7 +241,7 @@ export function attributesFrom(
       // OPC UA says nothing about the type in a configuration, so this is the
       // caller's fallback and the editor marks it as a thing to check.
       kind: tag.kind ?? fallbackKind,
-      unit: "",
+      unit: tag.unit ?? "",
       transform: blankTransform(),
     });
   }

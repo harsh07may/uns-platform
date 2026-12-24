@@ -29,17 +29,15 @@ export function Lines({
   view,
   failure,
   editor,
-  configs,
-  onNeedConfig,
-  gateways,
+  devices,
+  onRead,
   canWrite,
 }: {
   view: View | null;
   failure: Failure | null;
   editor: ModelEditor;
-  configs: ModelFormProps["configs"];
-  onNeedConfig: ModelFormProps["onNeedConfig"];
-  gateways: string[];
+  devices: ModelFormProps["devices"];
+  onRead: ModelFormProps["onRead"];
   /** Holds `model:write`. Without it nothing here offers to change anything. */
   canWrite: boolean;
 }) {
@@ -179,9 +177,8 @@ export function Lines({
           </h2>
           <ModelForm
             editor={editor}
-            configs={configs}
-            onNeedConfig={onNeedConfig}
-            gateways={gateways}
+            devices={devices}
+            onRead={onRead}
           />
         </section>
       ) : null}

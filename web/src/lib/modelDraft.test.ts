@@ -546,3 +546,14 @@ describe("the draft against what it would replace", () => {
     assert.equal(d.same, false);
   });
 });
+
+it("a signal's own name and unit are what a line starts from", () => {
+  const [a] = attributesFrom(blankDraft("plant/hall/line1"), [
+    tag({ address: "ns=2;s=Press1.DB4_W10", name: "Oil temperature", unit: "°C" }),
+  ]);
+  assert.equal(a.path, "plant/hall/line1/press1/state/oil_temperature");
+  assert.equal(a.unit, "°C");
+  // Not renamed: the device's own name is its address, already in the path.
+  const [b] = attributesFrom(blankDraft("p/l"), [tag({ address: "ns=2;s=AirSupply.PressureMbar", name: "AirSupply.PressureMbar" })]);
+  assert.equal(b.path, "p/l/air_supply/state/pressure_mbar");
+});

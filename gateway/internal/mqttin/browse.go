@@ -3,8 +3,8 @@ package mqttin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-
 	"net/url"
 	"sort"
 	"strings"
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/eclipse/paho.golang/autopaho"
+	"github.com/eclipse/paho.golang/packets"
 	"github.com/eclipse/paho.golang/paho"
 
 	"uns/gateway/internal/contracts"
@@ -94,6 +95,14 @@ func (d Driver) observe(
 	// a broker closes the older session when a second connection claims the
 	// same id, and that would stop collection to run a browse.
 	connected := make(chan struct{})
+	// The broker answered, and the answer was no. Trying again gets the same.
+	refused := make(chan error, 1)
+	refuse := func(err error) {
+		select {
+		case refused <- err:
+		default:
+		}
+	}
 	var lastError atomic.Pointer[error]
 	var once sync.Once
 	cfg := autopaho.ClientConfig{
@@ -115,6 +124,7 @@ func (d Driver) observe(
 				// to close is being a bad guest.
 				Subscriptions: []paho.SubscribeOptions{{Topic: m.TopicFilter, QoS: 0}},
 			}); err != nil {
+				refuse(fmt.Errorf("the broker refused to send %q: %w", m.TopicFilter, err))
 				return
 			}
 			// The window starts when the subscription is made, not when the
@@ -122,7 +132,13 @@ func (d Driver) observe(
 			// time someone asked to listen for.
 			once.Do(func() { close(connected) })
 		},
-		OnConnectError: func(err error) { lastError.Store(&err) },
+		OnConnectError: func(err error) {
+			lastError.Store(&err)
+			var no *autopaho.ConnackError
+			if errors.As(err, &no) {
+				refuse(fmt.Errorf("the broker refused the connection: %s", connackReason(no)))
+			}
+		},
 		ClientConfig: paho.ClientConfig{
 			ClientID: d.browseClientID(req),
 			OnPublishReceived: []func(paho.PublishReceived) (bool, error){
@@ -147,6 +163,8 @@ func (d Driver) observe(
 
 	select {
 	case <-connected:
+	case err := <-refused:
+		return nil, fmt.Errorf("source %s: %w", req.SourceId, err)
 	case <-ctx.Done():
 		// The budget ran out before the broker answered at all. A failure, not
 		// a refusal: the broker may simply have been busy.
@@ -166,6 +184,18 @@ func (d Driver) observe(
 		// discarded.
 	}
 	return seen.nodes(), nil
+}
+
+// connackReason names the two answers a person can do something about, and
+// gives the broker's own text or number for the rest.
+func connackReason(e *autopaho.ConnackError) string {
+	switch e.ReasonCode {
+	case packets.ConnackBadUsernameOrPassword:
+		return "bad user name or password"
+	case packets.ConnackNotAuthorized:
+		return "not authorized"
+	}
+	return strings.TrimSpace(fmt.Sprintf("reason 0x%02x %s", e.ReasonCode, e.Reason))
 }
 
 func observeMs(m *contracts.MqttConnection) int {

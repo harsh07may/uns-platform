@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Folded } from "./Folded";
 import { lines as failureLines, type Failure, type Warning } from "../data/client";
 import type { ModelEditor, Verdict } from "../data/useModelEditor";
 import {
@@ -18,6 +19,7 @@ import {
   type TransformDraft,
   type TransformKind,
 } from "../lib/modelDraft";
+import type { Connection } from "../lib/connection";
 import { collectedTags, type CollectedTag } from "../lib/rawTopic";
 
 /**
@@ -286,41 +288,46 @@ function AttributeCard({
             placeholder={attribute.kind === "real" || attribute.kind === "integer" ? "bar" : ""}
           />
         </Field>
-        <Field label="Id" hint="this model's own number for it" problems={p("id")}>
-          <input
-            className="field__input field__input--mono"
-            value={attribute.id}
-            onChange={(e) => set({ id: e.target.value })}
-          />
-        </Field>
       </div>
 
-      <div className="form__grid">
-        {/* Wide for the same reason as the path: a truncated raw topic is
-            unreadable, and these differ in their last segment. */}
-        <Field label="Raw topic" problems={p("raw_topic")} wide>
-          <input
-            className="field__input field__input--mono"
-            value={attribute.raw_topic}
-            onChange={(e) => set({ raw_topic: e.target.value })}
-            placeholder="raw/gw1/plc1/ns=2;s=Press1.Temp"
-          />
-        </Field>
-        <Field label="Gateway" problems={p("gateway")}>
-          <input
-            className="field__input field__input--mono"
-            value={attribute.gateway}
-            onChange={(e) => set({ gateway: e.target.value })}
-          />
-        </Field>
-        <Field label="Source" problems={p("source")}>
-          <input
-            className="field__input field__input--mono"
-            value={attribute.source}
-            onChange={(e) => set({ source: e.target.value })}
-          />
-        </Field>
-      </div>
+      <Folded
+        title={<>Where it comes from{attribute.raw_topic ? <code>{attribute.raw_topic}</code> : null}</>}
+        needed={attribute.raw_topic === "" || ["id", "raw_topic", "gateway", "source"].some((n) => p(n).length > 0)}
+      >
+        <div className="form__grid">
+          {/* Wide for the same reason as the path: a truncated raw topic is
+              unreadable, and these differ in their last segment. */}
+          <Field label="Raw topic" problems={p("raw_topic")} wide>
+            <input
+              className="field__input field__input--mono"
+              value={attribute.raw_topic}
+              onChange={(e) => set({ raw_topic: e.target.value })}
+              placeholder="raw/edge/press_1/ns=2;s=Press1.Temp"
+            />
+          </Field>
+          <Field label="Runtime" problems={p("gateway")}>
+            <input
+              className="field__input field__input--mono"
+              value={attribute.gateway}
+              onChange={(e) => set({ gateway: e.target.value })}
+            />
+          </Field>
+          <Field label="Device key" problems={p("source")}>
+            <input
+              className="field__input field__input--mono"
+              value={attribute.source}
+              onChange={(e) => set({ source: e.target.value })}
+            />
+          </Field>
+          <Field label="Id" hint="this model's own number for it" problems={p("id")}>
+            <input
+              className="field__input field__input--mono"
+              value={attribute.id}
+              onChange={(e) => set({ id: e.target.value })}
+            />
+          </Field>
+        </div>
+      </Folded>
 
       <TransformFields
         attribute={attribute}
@@ -395,21 +402,17 @@ function Comparison({ base, draft }: { base: Draft | null; draft: Draft }) {
 
 export interface ModelFormProps {
   editor: ModelEditor;
-  /**
-   * The gateway configurations the console has read, by gateway id. The
-   * source of the tags this editor exists to turn into attributes.
-   */
-  configs: Record<string, unknown>;
-  /** Ask for a gateway's configuration, if it has not been read yet. */
-  onNeedConfig: (gatewayId: string) => void;
-  /** Every gateway the broker retains anything for. */
-  gateways: string[];
+  /** The devices whose signals this editor turns into attributes. */
+  devices: Connection[];
+  /** One of them in full: the list does not carry signals. */
+  onRead: (id: number) => Promise<Connection | null>;
 }
 
-export function ModelForm({ editor, configs, onNeedConfig, gateways }: ModelFormProps) {
+export function ModelForm({ editor, devices, onRead }: ModelFormProps) {
   const draft = editor.draft;
   const [tried, setTried] = useState(false);
   const [from, setFrom] = useState("");
+  const [chosen, setChosen] = useState<Connection | null>(null);
 
   const problems = useMemo(() => (draft === null ? [] : problemsOf(draft)), [draft]);
   if (draft === null) return null;
@@ -418,8 +421,7 @@ export function ModelForm({ editor, configs, onNeedConfig, gateways }: ModelForm
   const setAttribute = (i: number, a: AttributeDraft) =>
     editor.change({ ...draft, attributes: draft.attributes.map((x, j) => (j === i ? a : x)) });
 
-  const chosen = from.length > 0 ? configs[from] : undefined;
-  const available: CollectedTag[] = chosen === undefined ? [] : collectedTags(chosen);
+  const available: CollectedTag[] = chosen === null ? [] : collectedTags(chosen);
   const held = new Set(draft.attributes.map((a) => a.raw_topic));
   const fresh = available.filter((t) => !held.has(t.rawTopic));
 
@@ -477,48 +479,44 @@ export function ModelForm({ editor, configs, onNeedConfig, gateways }: ModelForm
 
       <div className="model__import">
         <div className="form__tags-head">
-          <span>Take the tags a gateway collects</span>
+          <span>Take the signals of a device</span>
         </div>
         <div className="browse__head">
           <select
             className="field__input"
             value={from}
             onChange={(e) => {
-              setFrom(e.target.value);
-              if (e.target.value.length > 0 && configs[e.target.value] === undefined) {
-                onNeedConfig(e.target.value);
-              }
+              const id = e.target.value;
+              setFrom(id);
+              setChosen(null);
+              if (id.length > 0) void onRead(Number(id)).then((c) => setChosen(c));
             }}
-            aria-label="Gateway to take tags from"
+            aria-label="Device to take signals from"
           >
-            <option value="">choose a gateway</option>
-            {gateways.map((g) => (
-              <option key={g} value={g}>
-                {g}
+            <option value="">choose a device</option>
+            {devices.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
               </option>
             ))}
           </select>
           <button type="button" className="form__add" disabled={fresh.length === 0} onClick={take}>
             {fresh.length === 0
               ? "Nothing new to take"
-              : `Take ${fresh.length} ${fresh.length === 1 ? "tag" : "tags"}`}
+              : `Take ${fresh.length} ${fresh.length === 1 ? "signal" : "signals"}`}
           </button>
         </div>
-        {from.length > 0 && chosen === undefined ? (
-          <p className="browse__hint">Reading what {from} is configured to collect…</p>
-        ) : null}
-        {chosen !== undefined && available.length === 0 ? (
+        {from.length > 0 && chosen === null ? <p className="browse__hint">Reading its signals…</p> : null}
+        {chosen !== null && available.length === 0 ? (
           <p className="browse__hint">
-            {from} collects nothing this editor can enumerate. A source subscribed to a wildcard
-            MQTT filter publishes whatever arrives, which no configuration can list — browse it from
-            the Gateways tab and add the topics there.
+            No signals have been chosen for {chosen.name}. Choose them under <b>Devices</b>, and they
+            can be taken from here.
           </p>
         ) : null}
         {available.length > 0 ? (
           <p className="browse__hint">
-            A path is suggested for each; they are guesses at what the plant calls things, and every
-            one is editable below. An OPC UA tag has no declared type in a configuration, so its
-            kind starts at <b>Real</b> and is worth checking.
+            A path is suggested for each from its name, and every one can be changed below. A signal
+            whose device did not say its type starts as <b>Real</b>, which is worth checking.
           </p>
         ) : null}
       </div>
@@ -587,7 +585,7 @@ export function ModelForm({ editor, configs, onNeedConfig, gateways }: ModelForm
       />
       <Findings
         title="Reachability warnings."
-        note="Nothing here stops anything: these are tags this model addresses that no gateway is configured to collect, so the attribute would wait for readings."
+        note="Nothing here stops anything: these are tags this model addresses that no device is set up to collect, so the attribute would wait for readings."
         items={verdict?.warnings ?? []}
       />
 

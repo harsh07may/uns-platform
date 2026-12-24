@@ -1,5 +1,6 @@
-import { gatewayState } from "../lib/tone";
-import type { Freshness, GatewaySummary } from "../types/api";
+import { summary, type Connection } from "../lib/connection";
+import { historyTone } from "../lib/tone";
+import type { Freshness } from "../types/api";
 import { Pill } from "./Pill";
 
 function ageOf(iso: string | null | undefined): string {
@@ -12,33 +13,29 @@ function ageOf(iso: string | null | undefined): string {
 
 /**
  * The page's name, and everything needed to answer "is it working" without
- * scrolling: each gateway, how far behind the stored history is, and how old
+ * scrolling: the devices, how far behind the stored history is, and how old
  * this answer is.
  */
 export function Header({
   title,
-  gateways,
+  connections,
   freshness,
 }: {
   title: string;
-  gateways: GatewaySummary[];
+  connections: Connection[];
   freshness: Freshness;
 }) {
+  const devices = summary(connections);
+  const history = historyTone(freshness.historian_lag_s);
   return (
     <header className="header">
       <h1 className="header__title">{title}</h1>
       <div className="header__status">
-        {gateways.map((g) => {
-          const { tone, word } = gatewayState(g);
-          return (
-            <Pill key={g.gateway_id} tone={tone}>
-              <code>{g.gateway_id}</code> {word}
-            </Pill>
-          );
-        })}
-        <Pill tone={freshness.historian_lag_s < 2 ? "ok" : "warn"}>
-          History {freshness.historian_lag_s.toFixed(2)}s behind
-        </Pill>
+        {devices ? <Pill tone={devices.tone}>{devices.word}</Pill> : null}
+        {/* Until something is collected there is nothing to be behind. */}
+        {devices ? (
+          <Pill tone={history.tone}>{history.word}</Pill>
+        ) : null}
         <span className="header__age">Answered {ageOf(freshness.served_at)} ago</span>
       </div>
     </header>

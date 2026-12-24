@@ -268,7 +268,9 @@ func session(
 	// The client runs its own publish loop from Connect, so there is nothing
 	// to pump here.
 	state(sourceID, true, time.Now().UTC())
-	defer state(sourceID, false, time.Now().UTC())
+	// In a function of its own: the arguments of a plain defer are worked out
+	// here, which would date the end of the connection to its beginning.
+	defer func() { state(sourceID, false, time.Now().UTC()) }()
 
 	// A server that dies mid-subscription may simply go quiet rather than
 	// delivering an error, so the connection state is polled as well as the

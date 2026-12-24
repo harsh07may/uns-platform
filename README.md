@@ -30,11 +30,12 @@ The first start builds the images, which takes several minutes. Then open
 install first becomes its administrator**, so do that before anyone else can
 reach the machine. The platform starts empty, and healthy.
 
-- **Collecting from a device.** An install comes with one gateway, called
-  `edge`. Configure it under **Gateways** by that name; it is not listed until
-  it has been given something to collect.
+- **Collecting from a device.** Under **Devices**, choose **Add a device** and
+  say what kind it is, where it is and what to collect. Then turn its signals
+  into a line under **Lines**. Values arrive within seconds; nothing is
+  restarted.
 - **An OPC UA server or MQTT broker without encryption** is refused, and many
-  older ones offer none, until somebody accepts it for that one connection. The
+  older ones offer none, until somebody chooses **Not encrypted** for that device. The
   audit trail keeps who did. Modbus TCP has no encryption to ask for, so it is
   always accepted and its readings always cross the network in the clear.
 - **Choices**: the site name, the port and a few more are in

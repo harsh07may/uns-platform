@@ -1,6 +1,6 @@
 # Phase 2: Connections Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** From an empty install, a person connects a device, picks signals, models a line and sees values in the tree, without leaving the browser.
 
@@ -130,12 +130,12 @@ B and C ship together. After B alone there is no way in the console to accept an
 
 ### Task C1: Connect, Model, Explore, Admin
 
-- [ ] A router with an address per page, so reload and Back work. Gateways moves under Admin as "Runtimes", read only
+- [x] A router with an address per page, so reload and Back work. Gateways moves under Admin as "Runtimes", read only
 
 ### Task C2: New connection
 
-- [ ] Catalogue of three protocols, then settings, Test, browse and pick signals, save and start. Connections list with status and the last error
-- [ ] Simple before complete. The first person to use the gateway form found it confusing (24 December 2026), so this one is judged by that:
+- [x] Catalogue of three protocols, then settings, Test, browse and pick signals, save and start. Connections list with status and the last error
+- [x] Simple before complete. The first person to use the gateway form found it confusing (24 December 2026), so this one is judged by that:
   - One step on the screen at a time: what kind of device, where it is, what to collect, a name.
   - A step asks only for what has no sensible default. For OPC UA that is the address. Sampling, queues, timeouts and unit ids are under "Advanced", closed, with their defaults shown.
   - Plain words: "Address" and "Encryption", not "Endpoint", "Security policy" and "Security mode". No revision, source id or environment variable anywhere.
@@ -144,12 +144,12 @@ B and C ship together. After B alone there is no way in the console to accept an
 
 ### Task C3: a connection's signals in the line editor
 
-- [ ] Attributes are suggested from signals, bringing their name and unit
+- [x] Attributes are suggested from signals, bringing their name and unit
 
 ### Task C4: a stale tag names its cause
 
-- [ ] A stale branch says which connection is down and since when
+- [x] A stale branch says which connection is down and since when
 
 ### Task C5: the whole way through
 
-- [ ] In a browser, from an empty install: connect the test OPC UA server, pick two signals, model a line, see both values. No terminal
+- [x] In a browser, from an empty install: connect the test OPC UA server, pick two signals, model a line, see both values. No terminal
