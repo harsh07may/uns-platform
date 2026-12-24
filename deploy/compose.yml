@@ -232,7 +232,7 @@ services:
 
   # The modelling engine: raw tags in, the ISA-95 UNS tree out. It subscribes in
   # parallel with the historian, not behind it, so a slow database cannot stall
-  # the tree. It runs the models that are active when it starts.
+  # the tree. It runs the models that are active, and notices a change.
   modelling:
     build:
       context: ..

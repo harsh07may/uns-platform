@@ -29,7 +29,7 @@ export interface Health {
    */
   config_revision?: number;
   /**
-   * Model revisions this service has loaded and is running, in load order. The modelling engine adopts models when it starts and nothing restarts it from outside, so a revision marked active in the database may not be the one running; this is the only thing that says which is. Absent means the service does not answer the question -- a gateway never does, and neither does a last will, because a dead service runs nothing and a retained list would go on claiming it does. An empty array is an answer: loaded nothing.
+   * Model revisions this service has loaded and is running, in load order. The modelling engine takes up a newly activated revision a moment later and refuses one it cannot run, so a revision marked active in the database may not be the one running; this is the only thing that says which is. Absent means the service does not answer the question -- a gateway never does, and neither does a last will, because a dead service runs nothing and a retained list would go on claiming it does. An empty array is an answer: loaded nothing.
    */
   revisions?: string[];
 }

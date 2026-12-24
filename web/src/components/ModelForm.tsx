@@ -602,7 +602,7 @@ export function ModelForm({ editor, configs, onNeedConfig, gateways }: ModelForm
             </b>{" "}
             {editor.activated === null
               ? "A draft publishes nothing. Activating makes it the line's revision."
-              : "The engine adopts models when it starts, so this runs at its next restart — the Lines tab says which revisions it has actually loaded."}
+              : "The engine takes it up within a few seconds. The table above says when it is running."}
           </span>
         </p>
       ) : null}

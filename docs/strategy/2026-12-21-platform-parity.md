@@ -145,9 +145,8 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
 > secret. And the product is the compose project `uns-platform`, apart from the
 > test stack's `uns`, so their data cannot mix.
 >
-> Left for Phase 2: activating a model takes effect only when the engine
-> restarts, so an install cannot yet get from a device to a tree without a
-> terminal.
+> Left for Phase 2, and since done: activating a model took effect only when
+> the engine restarted.
 
 - Split compose: `deploy/compose.yml` (product: broker, timescale, control,
   modelling, historian, runtime `edge`, web) and `deploy/compose.test.yml`
@@ -176,7 +175,10 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
 - The console hides what the signed-in role cannot do; the API refuses it
   anyway.
 
-### Phase 2 — Connections: UI onboarding for devices (≈ 3 weeks)
+### Phase 2 — Connections: UI onboarding for devices (≈ 3 weeks) — *started*
+
+> Plan: `docs/superpowers/plans/2026-12-24-phase-2-connections.md`. It lists
+> what the code required that this section did not foresee.
 
 - `connections` and `signals` tables. A device connection: protocol, settings,
   runtime (default `edge`), enabled. A signal: address (node id, register,

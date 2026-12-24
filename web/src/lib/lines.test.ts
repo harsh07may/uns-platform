@@ -27,8 +27,8 @@ test("configured and running the same revision is the quiet case", () => {
   assert.match(row.detail, /r2/);
 });
 
-/** The case the API was changed to make visible: activation wrote a row and
- *  started nothing, because the engine adopts models when it starts. */
+/** Usually a line is here for a few seconds after it is activated. If it
+ *  stays, the engine refused it, and its log is where that is said. */
 test("a line running the revision it retired says so, and says why", () => {
   const row = verdictOf(
     line({ active: "r2", running: ["r1"], in_step: false }),
@@ -38,7 +38,9 @@ test("a line running the revision it retired says so, and says why", () => {
   assert.equal(row.attention, true);
   assert.match(row.detail, /r2 is active/);
   assert.match(row.detail, /still running r1/);
-  assert.match(row.detail, /restart/, "the detail has to say what makes it take effect");
+  assert.match(row.detail, /few seconds/, "a person has to know whether to wait");
+  assert.match(row.detail, /log/, "and where to look if waiting does not help");
+  assert.doesNotMatch(row.detail, /restart/);
 });
 
 test("active with nothing running is not the same as running the wrong one", () => {

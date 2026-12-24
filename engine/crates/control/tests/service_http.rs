@@ -314,8 +314,8 @@ async fn metrics_report_the_drafts_and_the_gateways_that_are_behind() {
 
 /// The engine half of the same question: what is configured against what is
 /// running. Both gauges are read at scrape time, because both move without a
-/// request reaching this service -- an engine restart changes what is running
-/// and nothing here is told.
+/// request reaching this service -- the engine changes what it is running by
+/// itself and nothing here is told.
 #[tokio::test]
 #[ignore = "needs the compose database"]
 async fn metrics_report_whether_the_engine_is_answering_and_what_disagrees() {

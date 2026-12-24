@@ -33,18 +33,22 @@ use clap::Parser;
 use modelling::broker::{self, Dispatch};
 use modelling::metrics::{Id, Metrics};
 use modelling::router::{Config, Router};
-use modelling::service::{self, Incoming};
+use modelling::service::{self, Adoption, Incoming, Watcher};
 use rumqttc::v5::mqttbytes::v5::{Filter, Publish};
 use rumqttc::v5::mqttbytes::QoS;
 use rumqttc::v5::AsyncClient;
 use serde_json::json;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_postgres::{Client, NoTls};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How often health and metrics are published.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
+
+/// How often the database is asked which lines are active. A person who
+/// activates one is watching for it.
+const WATCH_EVERY: Duration = Duration::from_secs(2);
 
 /// How often open windows are checked for sealing. A window seals on a
 /// watermark or a fallback measured in seconds, so a second is fine enough.
@@ -115,19 +119,21 @@ async fn main() -> Result<()> {
     .await
     .context("boot")?;
 
-    // What the engine will say it is running, read before the router moves to
-    // the processing task.
-    let loaded: Vec<String> = router.revisions().into_iter().map(str::to_owned).collect();
-    tracing::info!(revisions = ?loaded, "loaded");
+    // What the engine says it is running. The processing task changes it.
+    let (loaded, says_loaded) = watch::channel(revisions(&router));
+    tracing::info!(revisions = ?*loaded.borrow(), "loaded");
 
     let (client, eventloop) = connect_broker(&args)?;
-    tokio::spawn(report(client.clone(), metrics.clone(), loaded));
+    tokio::spawn(report(client.clone(), metrics.clone(), says_loaded));
 
     let (to_processor, incoming) = mpsc::unbounded_channel::<Incoming>();
     // Shutdown does not travel down the channel: queued behind a backlog it
     // would wait out the whole drain, and the final checkpoint, which a
     // restart during catch-up needs most, would not be written in time.
     let shutdown = Arc::new(tokio::sync::Notify::new());
+    // Like shutdown, activations do not queue behind the backlog.
+    let (to_adopt, adoptions) = mpsc::unbounded_channel::<Adoption>();
+    tokio::spawn(watch_lines(args.database_url.clone(), to_adopt));
     let mut processor = tokio::spawn(process(
         router,
         Io {
@@ -136,8 +142,10 @@ async fn main() -> Result<()> {
             client: client.clone(),
             metrics: metrics.clone(),
             checkpoint_every: Duration::from_secs(args.checkpoint_secs),
+            loaded,
         },
         incoming,
+        adoptions,
         shutdown.clone(),
     ));
 
@@ -189,6 +197,52 @@ async fn subscribe(client: AsyncClient) {
     }
 }
 
+fn revisions(router: &Router) -> Vec<String> {
+    router.revisions().into_iter().map(str::to_owned).collect()
+}
+
+/// Asks the database which lines are active and passes on what changed. It has
+/// a connection of its own, so a slow answer cannot hold up the stream, and
+/// while there is no answer the engine goes on with the lines it has.
+async fn watch_lines(database_url: String, adoptions: mpsc::UnboundedSender<Adoption>) {
+    let mut watcher = Watcher::default();
+    let mut db: Option<Client> = None;
+    // Said once, not every two seconds for as long as it lasts.
+    let mut failing = false;
+    let mut every = tokio::time::interval(WATCH_EVERY);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        let looked = tokio::time::timeout(service::SAVE_TIMEOUT, async {
+            let client = match db.take().filter(|c| !c.is_closed()) {
+                Some(c) => c,
+                None => connect_database(&database_url).await?,
+            };
+            let found = watcher.poll(&client).await;
+            db = Some(client);
+            anyhow::Ok(found?)
+        })
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("the database did not answer in time")));
+        match looked {
+            Ok(found) => {
+                failing = false;
+                if let Some(adoption) = found {
+                    if adoptions.send(adoption).is_err() {
+                        return;
+                    }
+                }
+            }
+            Err(e) if !failing => {
+                failing = true;
+                tracing::error!(error = %format!("{e:#}"),
+                    "could not read which lines are active; running the ones already loaded");
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 /// What the processing task talks to.
 struct Io {
     db: Client,
@@ -196,6 +250,7 @@ struct Io {
     client: AsyncClient,
     metrics: Arc<Metrics>,
     checkpoint_every: Duration,
+    loaded: watch::Sender<Vec<String>>,
 }
 
 /// The processing task: everything that is not polling.
@@ -203,6 +258,7 @@ async fn process(
     mut router: Router,
     io: Io,
     mut incoming: mpsc::UnboundedReceiver<Incoming>,
+    mut adoptions: mpsc::UnboundedReceiver<Adoption>,
     shutdown: Arc<tokio::sync::Notify>,
 ) {
     let Io {
@@ -211,6 +267,7 @@ async fn process(
         client,
         metrics,
         checkpoint_every,
+        loaded,
     } = io;
     // What changed while publishing was off, now that it is on.
     publish_all(&client, router.flush_replayed_state()).await;
@@ -231,6 +288,23 @@ async fn process(
                 service::save_checkpoints(&db, &router, &metrics).await;
                 router.shutdown();
                 return;
+            }
+            Some(adoption) = adoptions.recv() => {
+                // Before, so that a line which leaves can come back and carry
+                // on its numbering. After, so that one which came back is not
+                // restored from what it was doing when it left.
+                service::save_checkpoints(&db, &router, &metrics).await;
+                if let Some(out) = service::adopt(&mut router, adoption, &metrics, Utc::now()) {
+                    service::save_checkpoints(&db, &router, &metrics).await;
+                    publish_all(&client, out).await;
+                    let now_running = revisions(&router);
+                    tracing::info!(revisions = ?now_running, "the active lines changed");
+                    let _ = loaded.send(now_running);
+                    // The broker answers a subscription with every retained
+                    // reading, which is where a new line's first values come
+                    // from. Spawned for the reason in `main`.
+                    tokio::spawn(subscribe(client.clone()));
+                }
             }
             msg = incoming.recv() => match msg {
                 Some(Incoming::Message(publish)) => {
@@ -374,13 +448,14 @@ fn connect_broker(args: &Args) -> Result<(AsyncClient, rumqttc::v5::EventLoop)> 
     Ok(AsyncClient::new(options, 10_000))
 }
 
-/// report publishes health and metrics on the usual interval.
-///
-/// `loaded` is fixed for the life of the process: models are adopted once, in
-/// `service::boot`, and the only way to change the set is a restart. So it is
-/// taken by value here rather than read from the router, which belongs to the
-/// processing task.
-async fn report(client: AsyncClient, metrics: Arc<Metrics>, loaded: Vec<String>) {
+/// report publishes health and metrics on the usual interval, and at once when
+/// the lines being run change: somebody who has just activated one is waiting
+/// to be told.
+async fn report(
+    client: AsyncClient,
+    metrics: Arc<Metrics>,
+    mut loaded: watch::Receiver<Vec<String>>,
+) {
     let health_topic = broker::health_topic();
     let metrics_topic = broker::metrics_topic();
 
@@ -388,14 +463,18 @@ async fn report(client: AsyncClient, metrics: Arc<Metrics>, loaded: Vec<String>)
     loop {
         // The first tick is immediate, so the engine says online as soon as
         // it can.
-        ticker.tick().await;
+        tokio::select! {
+            _ = ticker.tick() => {}
+            Ok(()) = loaded.changed() => {}
+        }
+        let running = loaded.borrow_and_update().clone();
 
         if let Err(e) = client
             .publish(
                 &health_topic,
                 QoS::AtLeastOnce,
                 true,
-                broker::health_payload("online", Some(&loaded), Utc::now()),
+                broker::health_payload("online", Some(&running), Utc::now()),
             )
             .await
         {

@@ -465,12 +465,23 @@ async fn write(
     Ok(())
 }
 
+/// The revisions `load_models` would load, in the order it would.
+pub async fn active_revisions(client: &Client) -> Result<Vec<String>, ModelError> {
+    let rows = client
+        .query(
+            "SELECT revision FROM models WHERE state = 'active' ORDER BY revision",
+            &[],
+        )
+        .await?;
+    Ok(rows.iter().map(|r| r.get(0)).collect())
+}
+
 /// Every **active** model, each with its attributes, rules and KPIs. Ordered by
 /// id within a model, so a seeded model and a loaded one compare equal.
 ///
 /// Drafts and retired revisions are stored, readable through the control API,
 /// and not run. That is the whole lifecycle: a model takes effect when it is
-/// activated and the engine next starts, not when it is written.
+/// activated, not when it is written.
 pub async fn load_models(client: &Client) -> Result<Vec<Model>, ModelError> {
     // One snapshot across all four tables. The reads below are separate
     // statements, and a write landing between two of them would otherwise
@@ -658,8 +669,8 @@ pub struct Line {
 impl Line {
     /// The revision this line is configured to run, if it has one.
     ///
-    /// Configured, not running: the engine adopts models when it starts, so
-    /// what it has actually loaded is a separate fact, published on its health
+    /// Configured, not running: the engine notices a moment later and may refuse
+    /// it, so what it has actually loaded is a separate fact, published on its health
     /// and read by `control::engine::Loaded`.
     pub fn active(&self) -> Option<&Revision> {
         self.revisions.iter().find(|r| r.state == "active")
@@ -954,7 +965,7 @@ pub struct Activated {
 /// holding the line.
 ///
 /// A retired revision may be activated again — that is a rollback, and the
-/// model it names has not changed. The engine adopts either on its next start.
+/// model it names has not changed. The engine takes it up a moment later.
 pub async fn activate(
     client: &Client,
     revision: &str,

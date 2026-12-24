@@ -196,9 +196,8 @@ pub fn finding_json(f: &Finding) -> Value {
 
 /// What activation costs a model that carries KPIs.
 ///
-/// The engine adopts an activation by restarting, `engine_checkpoints` is keyed
-/// on the revision string, and a newly activated revision therefore finds no
-/// checkpoint: its window accumulators start empty. For a model with no KPIs
+/// The engine takes up a newly activated revision with nothing carried over
+/// from the one it replaces: its window accumulators start empty. For a model with no KPIs
 /// that is invisible -- the next reading publishes and is stored. For a model
 /// with KPIs the current window's figures restart, and saying nothing about
 /// that would be the engine quietly publishing a discontinuity.
@@ -216,9 +215,8 @@ pub fn kpi_restart_warning(model: &Model) -> Option<Value> {
         "refuses": false,
         "paths": topics,
         "message": format!(
-            "the engine adopts this on its next start, and a newly activated revision \
-             has no checkpoint, so the current window of these {} kpi(s) restarts from \
-             empty rather than carrying on",
+            "a newly activated revision starts clean, so the current window of these {} \
+             kpi(s) restarts from empty rather than carrying on",
             topics.len()
         ),
     }))
@@ -379,9 +377,9 @@ fn refusals(findings: &[Finding]) -> Vec<Value> {
 /// The two are separate facts and this is the only place they meet. `active`
 /// comes from the database, which is a decision somebody made; `running` comes
 /// from the engine's retained health, which is what that decision came to. The
-/// engine adopts models at start and this API cannot restart it, so a revision
-/// can be active and not running for as long as the process lives -- and
-/// before this reply carried both, nothing in the product said so.
+/// engine takes up an activation a moment later, and refuses one it cannot
+/// run, so a revision can be active and not running -- and before this reply
+/// carried both, nothing in the product said so.
 ///
 /// `running` and `in_step` are `null`, not empty, when the engine has not
 /// said; `engine.why` carries the reason. See `crate::engine`.
@@ -650,7 +648,7 @@ pub async fn activate_model(
         "root": done.root,
         "retired": done.retired,
         "already_active": done.already_active,
-        "adopted": "on the engine's next start",
+        "adopted": "within a few seconds",
         "warnings": notes,
     }))
     .into_response()

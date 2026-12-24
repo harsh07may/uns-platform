@@ -144,6 +144,34 @@ func TestCleanInstall(t *testing.T) {
 		}
 	}
 
+	// A line drawn in the console runs without anybody restarting anything.
+	line := func() string {
+		var got struct {
+			Lines []struct {
+				Root    string
+				Running []string
+			}
+		}
+		if err := json.Unmarshal(call(person, "GET", "/v1/lines", "", 200), &got); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range got.Lines {
+			if l.Root == "plant-1/hall/line1" {
+				return strings.Join(l.Running, ",")
+			}
+		}
+		return ""
+	}
+	call(person, "POST", "/v1/models", `{"revision":"line1-a","root":"plant-1/hall/line1","attributes":[{
+		"id":1,"path":"plant-1/hall/line1/press/state/tonnage","raw_topic":"raw/edge/press1/tonnage",
+		"gateway":"edge","source":"press1","kind":"integer"}]}`, 201)
+	call(person, "POST", "/v1/models/line1-a/activate", "", 200)
+	for deadline := time.Now().Add(20 * time.Second); line() != "line1-a"; time.Sleep(500 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the engine never took up an activated line: %s", call(person, "GET", "/v1/lines", "", 200))
+		}
+	}
+
 	// Stopping and starting keeps the passwords, the people and the
 	// configuration. A regenerated password would lock every service out here.
 	install(t, "down")

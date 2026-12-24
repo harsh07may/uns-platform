@@ -20,10 +20,10 @@ const SHORT: Record<Row["verdict"], string> = {
  * Every line, with what it is configured to run beside what the engine says it
  * is running.
  *
- * The two columns are the point. Activating a revision writes a row and starts
- * nothing: the engine adopts models when it starts, so a line can be
- * configured one way and running another for as long as that process lives.
- * One column would have been the screen that hid it.
+ * The two columns are the point. Activating a revision writes a row; the engine
+ * notices a moment later, and refuses one it cannot run, so a line can be
+ * configured one way and running another. One column would have been the screen
+ * that hid it.
  */
 export function Lines({
   view,
@@ -93,8 +93,8 @@ export function Lines({
                 : `${view.unaccounted.length} revisions`}{" "}
               no line claims.
             </b>{" "}
-            A model deleted from the database goes on publishing to the tree until the engine
-            restarts.
+            This lasts a few seconds after a line is changed. If it stays, the engine cannot read
+            the database.
             {view.unaccounted.map((r) => (
               <span className="notice__detail" key={r}>
                 {r}

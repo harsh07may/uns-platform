@@ -43,8 +43,6 @@ reach the machine. The platform starts empty, and healthy.
   which choice it refused. Choose `SITE` before drawing
   a model: it is the first level of the tree, and every model's root starts
   with it.
-- **Activating a model** takes effect when the engine next starts:
-  `docker compose -f deploy/compose.yml restart modelling`.
 - **Charts over history**: put `COMPOSE_PROFILES=grafana` in `deploy/.env` and
   run the start command again for Grafana on port 3000. The password for `admin` is in its container:
   `docker compose -f deploy/compose.yml exec grafana cat /secrets/admin-password`.
