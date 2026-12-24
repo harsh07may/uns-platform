@@ -33,6 +33,7 @@ export const qualityTone = (quality: Quality | "off"): Tone => QUALITY[quality];
 const VERDICT: Record<LineVerdict | GatewayVerdict, Tone> = {
   running: "ok",
   retired: "neutral",
+  "not started": "neutral",
   offline: "neutral",
   behind: "warn",
   "not running": "warn",

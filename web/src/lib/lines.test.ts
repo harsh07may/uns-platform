@@ -123,3 +123,11 @@ test("a silent engine reports as not reporting and names nothing unaccounted", (
   assert.deepEqual(v.unaccounted, [], "a null list must not reach the screen as a null");
   assert.equal(v.attention, 0);
 });
+
+test("a line saved and never started is not one that was stopped", () => {
+  const with_ = (...states: string[]) =>
+    verdictOf(line({ active: null, running: [], revisions: states.map((state, i) => ({ revision: `l-${i}`, state, created_at: "", activated_at: null, created_by: null })) }), engine([])).verdict;
+  assert.equal(with_("draft", "draft"), "not started");
+  assert.equal(with_("retired", "draft"), "retired");
+  assert.equal(with_(), "retired");
+});

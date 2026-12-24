@@ -75,9 +75,9 @@ with zero KPIs.
   device lists, name. The runtime's configuration is compiled from the
   connections and never edited; `PUT /v1/gateways/{id}/config` is refused for a
   runtime that has any. The console says "device" and never "gateway"; the
-  runtimes are a read-only table under Admin. Since I7.4 it drafts, checks,
-  saves and activates a line's model, turning a device's signals into
-  attributes with a suggested path, name and unit each. Neither a device nor a line is a JSON file any more. What it
+  runtimes are a read-only table under Admin. A line is edited as signals with
+  a machine, a name, a unit and a type, and started with one button that checks
+  it first; the console numbers its revisions. Neither a device nor a line is a JSON file any more. What it
   still cannot draw is a line's event rules or its KPIs — the editor carries
   both through untouched rather than deleting what it cannot show.
 - **People sign in, and roles decide.** Since Phase 1, users with one of three

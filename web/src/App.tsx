@@ -54,10 +54,10 @@ function Console({ session }: { session: Session }) {
   const [changing, setChanging] = useState(false);
   const snapshot = useOverview(lost);
   const lines = useLines(lost);
+  const models = useModelEditor(lost, (lines.view?.rows ?? []).flatMap((r) => r.revisions.map((v) => v.revision)));
   const connections = useConnections(lost);
   const devices = connections.list ?? [];
   const device = useMemo(() => deviceOf(lost), [lost]);
-  const models = useModelEditor(lost);
   const places: Route[] = [
     { page: "tree" },
     { page: "lines" },
@@ -137,6 +137,8 @@ function Console({ session }: { session: Session }) {
           editor={models}
           devices={devices}
           onRead={connections.get}
+          site={snapshot.site}
+          onTree={() => go({ page: "tree" })}
           canWrite={can(session.me, "model:write")}
         />
       ) : null}

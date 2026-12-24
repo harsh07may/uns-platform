@@ -8,7 +8,8 @@ import { Pill } from "./Pill";
 
 const SHORT: Record<Row["verdict"], string> = {
   running: "running",
-  retired: "retired",
+  retired: "stopped",
+  "not started": "not started",
   "not running": "not running",
   behind: "behind",
   unclaimed: "unclaimed",
@@ -31,6 +32,8 @@ export function Lines({
   editor,
   devices,
   onRead,
+  site,
+  onTree,
   canWrite,
 }: {
   view: View | null;
@@ -38,6 +41,9 @@ export function Lines({
   editor: ModelEditor;
   devices: ModelFormProps["devices"];
   onRead: ModelFormProps["onRead"];
+  /** The first level of the tree, which every line here starts with. */
+  site: string;
+  onTree: () => void;
   /** Holds `model:write`. Without it nothing here offers to change anything. */
   canWrite: boolean;
 }) {
@@ -60,8 +66,8 @@ export function Lines({
           ) : null}
         </div>
         {canWrite && editor.draft === null && !editor.loading ? (
-          <button type="button" className="form__publish" onClick={() => editor.create("")}>
-            Model a new line
+          <button type="button" className="form__publish" onClick={() => editor.create(`${site}/`)}>
+            Add a line
           </button>
         ) : null}
       </div>
@@ -103,13 +109,14 @@ export function Lines({
       ) : null}
 
       {view === null && failure === null ? <p className="lines__empty">Reading…</p> : null}
-      {view && view.rows.length === 0 ? (
+      {view && view.rows.length === 0 && editor.draft === null ? (
         <p className="lines__empty">
-          No models are stored. A line appears here once a revision is written for it.
+          There are no lines yet. A line puts the signals of your devices under names people know.
         </p>
       ) : null}
 
-      {view && view.rows.length > 0 ? (
+      {/* One thing at a time: with many lines the form would open out of sight. */}
+      {view && view.rows.length > 0 && editor.draft === null ? (
         <div className="card card--table">
         <table className="table">
           <thead>
@@ -147,17 +154,15 @@ export function Lines({
                 </td>
                 <td>
                   {canWrite ? (<>
-                  {/* Editing opens a *copy*: the stored revision stays, and
-                      this gets a new one. Two revisions publishing to the
-                      same topics is what the engine refuses at boot, so the
-                      editor never offers to overwrite one in place. */}
+                  {/* Saved as the line's next version. The one it was opened
+                      from stays as it is, for the values that came from it. */}
                   <button
                     type="button"
                     className="form__add"
                     onClick={() => editor.open(row.active ?? row.revisions[0]?.revision ?? "")}
                     disabled={row.revisions.length === 0}
                   >
-                    Edit a copy
+                    Edit
                   </button>
                   </>) : null}
                 </td>
@@ -168,17 +173,18 @@ export function Lines({
         </div>
       ) : null}
 
-      {editor.loading ? <p className="lines__empty">Reading that revision…</p> : null}
+      {editor.loading ? <p className="lines__empty">Reading it…</p> : null}
 
       {canWrite && editor.draft !== null ? (
         <section className="card">
           <h2 className="card__title">
-            {editor.base === null ? "A new model" : `From ${editor.base.revision}`}
+            {editor.base === null ? "A new line" : editor.base.root}
           </h2>
           <ModelForm
             editor={editor}
             devices={devices}
             onRead={onRead}
+            onTree={onTree}
           />
         </section>
       ) : null}

@@ -1,17 +1,21 @@
 import { useMemo, useState } from "react";
 import { Folded } from "./Folded";
-import { lines as failureLines, type Failure, type Warning } from "../data/client";
-import type { ModelEditor, Verdict } from "../data/useModelEditor";
+import { lines as failureLines } from "../data/client";
+import type { ModelEditor } from "../data/useModelEditor";
+import { nextStep } from "../data/verdict";
 import {
   KINDS,
   TRANSFORMS,
   attributesFrom,
   blankAttribute,
   diff,
+  joinPath,
+  moveRoot,
   nextId,
   problemsAt,
   problemsOf,
-  toDocument,
+  spell,
+  splitPath,
   type AttributeDraft,
   type Draft,
   type Kind,
@@ -23,18 +27,11 @@ import type { Connection } from "../lib/connection";
 import { collectedTags, type CollectedTag } from "../lib/rawTopic";
 
 /**
- * The model editor: tags in, a running line out.
+ * A line: the signals of its machines, under names people know.
  *
- * It draws. Every rule is in `lib/modelDraft`, every call in
- * `data/useModelEditor`, because the web test runner has no DOM and anything
- * written here cannot be reached by a test.
- *
- * The shape of the screen is the safety. Three buttons in one order --
- * **Check** asks without writing, **Save draft** writes something that
- * publishes nothing, **Activate** starts values flowing -- and activate is
- * offered only once a draft is stored, because the API can refuse an
- * activation on grounds no editor can check: another line already publishing
- * to a path this one claims.
+ * It draws. Every rule is in `lib/modelDraft` and `data/verdict`, every call
+ * in `data/useModelEditor`, because the web test runner has no DOM and
+ * anything written here cannot be reached by a test.
  */
 
 function Field({
@@ -82,7 +79,7 @@ function TransformFields({
 
   return (
     <div className="model__transform">
-      <Field label="Transform" problems={p("")}>
+      <Field label="Show the value" problems={p("")}>
         <select
           className="field__input"
           value={t.kind}
@@ -98,7 +95,7 @@ function TransformFields({
 
       {t.kind === "scale" ? (
         <>
-          <Field label="Factor" problems={p(".factor")}>
+          <Field label="Multiply by" problems={p(".factor")}>
             <input
               className="field__input"
               value={t.factor}
@@ -106,7 +103,7 @@ function TransformFields({
               placeholder="0.1"
             />
           </Field>
-          <Field label="Offset" problems={p(".offset")}>
+          <Field label="Then add" problems={p(".offset")}>
             <input
               className="field__input"
               value={t.offset}
@@ -119,7 +116,7 @@ function TransformFields({
 
       {t.kind === "unit" ? (
         <>
-          <Field label="From" hint="named at both ends, so the model records what was converted">
+          <Field label="From">
             <input
               className="field__input"
               value={t.from}
@@ -148,7 +145,7 @@ function TransformFields({
               placeholder="3"
             />
           </Field>
-          <Field label="When set">
+          <Field label="Word when it is 1">
             <input
               className="field__input"
               value={t.on}
@@ -156,7 +153,7 @@ function TransformFields({
               placeholder="open"
             />
           </Field>
-          <Field label="When clear">
+          <Field label="Word when it is 0">
             <input
               className="field__input"
               value={t.off}
@@ -170,13 +167,13 @@ function TransformFields({
       {t.kind === "enum_to_text" ? (
         <div className="model__codes">
           <div className="form__tags-head">
-            <span>Codes</span>
+            <span>What each number means</span>
             <button
               type="button"
               className="form__add"
               onClick={() => set({ codes: [...t.codes, { code: "", text: "" }] })}
             >
-              Add code
+              Add a number
             </button>
           </div>
           {/* An unmapped code is an error at runtime, never a passthrough, so
@@ -226,155 +223,127 @@ function TransformFields({
   );
 }
 
-function AttributeCard({
-  attribute,
+/** One signal of the line: where it hangs, what it is called, and its unit. */
+function SignalRow({
+  root,
+  attribute: a,
   index,
+  from,
   problems,
   onChange,
   onRemove,
 }: {
+  root: string;
   attribute: AttributeDraft;
   index: number;
+  /** The device it is read from, when there is one. */
+  from: string | null;
   problems: Problem[];
   onChange: (a: AttributeDraft) => void;
   onRemove: () => void;
 }) {
   const at = `attributes.${index}`;
   const p = (name: string) => problemsAt(problems, `${at}.${name}`);
-  const set = (over: Partial<AttributeDraft>) => onChange({ ...attribute, ...over });
+  const set = (over: Partial<AttributeDraft>) => onChange({ ...a, ...over });
+  const split = splitPath(root, a.path);
+  const name = split?.name || `signal ${index + 1}`;
+  const inside = problems.some(
+    (x) => x.field.startsWith(`${at}.`) && ![`${at}.path`, `${at}.kind`].includes(x.field),
+  );
 
   return (
-    <fieldset className="model__attr">
-      <legend className="form__legend">
-        <code>{attribute.path.split("/").pop() || `Attribute ${index + 1}`}</code>
-      </legend>
-      <div className="form__grid">
-        <Field
-          label="Path"
-          hint="where in the tree this publishes: <root>/<asset>/state/<name>"
-          problems={p("path")}
-          wide
-        >
-          <input
-            className="field__input field__input--mono"
-            value={attribute.path}
-            onChange={(e) => set({ path: e.target.value })}
-          />
-        </Field>
-        <Field
-          label="Kind"
-          hint="what the source reports, before any transform"
-          problems={p("kind")}
-        >
-          <select
-            className="field__input"
-            value={attribute.kind}
-            onChange={(e) => set({ kind: e.target.value as Kind })}
-          >
-            {KINDS.map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Unit" hint="of the published value, after the transform; blank for none">
-          <input
-            className="field__input"
-            value={attribute.unit}
-            onChange={(e) => set({ unit: e.target.value })}
-            // A unit on a boolean or a piece of text is nonsense, and an
-            // example in the box reads as a suggestion to put one there.
-            placeholder={attribute.kind === "real" || attribute.kind === "integer" ? "bar" : ""}
-          />
-        </Field>
-      </div>
-
-      <Folded
-        title={<>Where it comes from{attribute.raw_topic ? <code>{attribute.raw_topic}</code> : null}</>}
-        needed={attribute.raw_topic === "" || ["id", "raw_topic", "gateway", "source"].some((n) => p(n).length > 0)}
-      >
-        <div className="form__grid">
-          {/* Wide for the same reason as the path: a truncated raw topic is
-              unreadable, and these differ in their last segment. */}
-          <Field label="Raw topic" problems={p("raw_topic")} wide>
+    <li className="signal">
+      <div className="signal__row">
+        {split !== null ? (
+          <>
             <input
-              className="field__input field__input--mono"
-              value={attribute.raw_topic}
-              onChange={(e) => set({ raw_topic: e.target.value })}
-              placeholder="raw/edge/press_1/ns=2;s=Press1.Temp"
+              className="field__input"
+              value={split.machine}
+              onChange={(e) => set({ path: joinPath(root, e.target.value, split.name) })}
+              placeholder="machine"
+              aria-label={`Machine of ${name}`}
             />
+            <input
+              className="field__input"
+              value={split.name}
+              onChange={(e) => set({ path: joinPath(root, split.machine, e.target.value) })}
+              placeholder="name"
+              aria-label={`Name of signal ${index + 1}`}
+            />
+          </>
+        ) : (
+          <input
+            className="field__input field__input--mono signal__whole"
+            value={a.path}
+            onChange={(e) => set({ path: e.target.value })}
+            aria-label={`Path of signal ${index + 1}`}
+          />
+        )}
+        <input
+          className="field__input"
+          value={a.unit}
+          onChange={(e) => set({ unit: e.target.value })}
+          placeholder="unit"
+          aria-label={`Unit of ${name}`}
+        />
+        <select
+          className="field__input"
+          value={a.kind}
+          onChange={(e) => set({ kind: e.target.value as Kind })}
+          aria-label={`Type of ${name}`}
+        >
+          {KINDS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+        <button type="button" className="form__remove" aria-label={`Leave out ${name}`} onClick={onRemove}>×</button>
+      </div>
+      {[...p("path"), ...p("kind")].map((m) => <span className="field__problem" key={m}>{m}</span>)}
+      <Folded
+        title={<>{from ? `From ${from}` : a.raw_topic ? "Where it comes from" : "Say where it comes from"}{a.transform.kind !== "none" ? ", converted" : ""}</>}
+        needed={a.raw_topic === "" || inside}
+      >
+        <TransformFields attribute={a} at={at} problems={problems} onChange={(transform) => set({ transform })} />
+        <div className="form__grid">
+          <Field label="Raw topic" problems={p("raw_topic")} wide>
+            <input className="field__input field__input--mono" value={a.raw_topic}
+              onChange={(e) => set({ raw_topic: e.target.value })} placeholder="raw/edge/press_1/ns=2;s=Press1.Temp" />
           </Field>
           <Field label="Runtime" problems={p("gateway")}>
-            <input
-              className="field__input field__input--mono"
-              value={attribute.gateway}
-              onChange={(e) => set({ gateway: e.target.value })}
-            />
+            <input className="field__input field__input--mono" value={a.gateway} onChange={(e) => set({ gateway: e.target.value })} />
           </Field>
           <Field label="Device key" problems={p("source")}>
-            <input
-              className="field__input field__input--mono"
-              value={attribute.source}
-              onChange={(e) => set({ source: e.target.value })}
-            />
+            <input className="field__input field__input--mono" value={a.source} onChange={(e) => set({ source: e.target.value })} />
           </Field>
-          <Field label="Id" hint="this model's own number for it" problems={p("id")}>
-            <input
-              className="field__input field__input--mono"
-              value={attribute.id}
-              onChange={(e) => set({ id: e.target.value })}
-            />
+          <Field label="Number in this line" problems={p("id")}>
+            <input className="field__input field__input--mono" value={a.id} onChange={(e) => set({ id: e.target.value })} />
           </Field>
         </div>
       </Folded>
-
-      <TransformFields
-        attribute={attribute}
-        at={at}
-        problems={problems}
-        onChange={(transform) => set({ transform })}
-      />
-
-      <button type="button" className="form__remove-source" onClick={onRemove}>
-        Remove this attribute
-      </button>
-    </fieldset>
+    </li>
   );
 }
 
-function Findings({ title, note, items }: { title: string; note: string; items: Warning[] }) {
-  if (items.length === 0) return null;
+/** What the API or the engine has to say, in its own sentences. */
+function Told({ title, lines }: { title: string; lines: string[] }) {
+  if (lines.length === 0) return null;
   return (
-    <p className="notice">
+    <div className="notice" role="alert">
       <span className="notice__bar" aria-hidden="true" />
       <span>
-        <b>{title}</b> {note}
-        {items.map((w, i) => (
-          <span className="notice__detail" key={i}>
-            {w.message}
-          </span>
-        ))}
+        <b>{title}</b>
+        {lines.map((l, i) => <span className="notice__detail" key={i}>{l}</span>)}
       </span>
-    </p>
+    </div>
   );
 }
 
 function Comparison({ base, draft }: { base: Draft | null; draft: Draft }) {
   const d = useMemo(() => diff(base, draft), [base, draft]);
-  if (base === null) return null;
+  if (base === null || d.same) return null;
   return (
     <div className="model__diff">
       <div className="form__tags-head">
-        <span>Against {base.revision}</span>
+        <span>What changes when you start it</span>
       </div>
-      {d.same ? (
-        <p className="browse__hint">
-          Nothing differs. Activating this would publish exactly what {base.revision} publishes now
-          — which is also why it would be refused: every path this claims is a path that revision
-          already holds.
-        </p>
-      ) : null}
       {d.added.map((c) => (
         <p className="model__change model__change--add" key={`a${c.path}`}>
           <span className="model__mark">new</span> <code>{c.path}</code>
@@ -386,7 +355,7 @@ function Comparison({ base, draft }: { base: Draft | null; draft: Draft }) {
           {/* Worth saying: the engine stops publishing, but the last retained
               value stays on the broker until something clears it. */}
           <span className="browse__hint">
-            the last value stays retained on this topic until it is cleared
+            its last value stays visible until it is cleared
           </span>
         </p>
       ))}
@@ -402,259 +371,164 @@ function Comparison({ base, draft }: { base: Draft | null; draft: Draft }) {
 
 export interface ModelFormProps {
   editor: ModelEditor;
-  /** The devices whose signals this editor turns into attributes. */
+  /** The devices whose signals can be taken. */
   devices: Connection[];
   /** One of them in full: the list does not carry signals. */
   onRead: (id: number) => Promise<Connection | null>;
+  /** To where the values appear. */
+  onTree: () => void;
 }
 
-export function ModelForm({ editor, devices, onRead }: ModelFormProps) {
+export function ModelForm({ editor, devices, onRead, onTree }: ModelFormProps) {
   const draft = editor.draft;
   const [tried, setTried] = useState(false);
   const [from, setFrom] = useState("");
-  const [chosen, setChosen] = useState<Connection | null>(null);
-
+  const [read, setRead] = useState<Connection | null>(null);
+  // A late answer about a device that is no longer the chosen one is no answer.
+  const chosen = read !== null && String(read.id) === from ? read : null;
   const problems = useMemo(() => (draft === null ? [] : problemsOf(draft)), [draft]);
   if (draft === null) return null;
+  const { verdict, working } = editor;
+
+  if (editor.activated !== null) {
+    return (
+      <div className="step">
+        <p>
+          <b>{draft.root} is starting</b> as version <code>{editor.activated}</code>. Its values are in the tree
+          within a few seconds.
+        </p>
+        <div className="form__actions">
+          <button type="button" className="form__publish" onClick={onTree}>See it in the tree</button>
+          <button type="button" className="form__cancel" onClick={editor.close}>Close</button>
+        </div>
+      </div>
+    );
+  }
+
   const shown = tried ? problems : [];
-
-  const setAttribute = (i: number, a: AttributeDraft) =>
-    editor.change({ ...draft, attributes: draft.attributes.map((x, j) => (j === i ? a : x)) });
-
   const available: CollectedTag[] = chosen === null ? [] : collectedTags(chosen);
   const held = new Set(draft.attributes.map((a) => a.raw_topic));
   const fresh = available.filter((t) => !held.has(t.rawTopic));
-
-  const take = () => {
-    // The suggested path and the id allocation are decisions with tests, in
-    // the module; this only asks for them.
-    const added = attributesFrom(draft, fresh);
-    editor.change({ ...draft, attributes: [...draft.attributes, ...added] });
+  const same = editor.base !== null && diff(editor.base, draft).same;
+  const asked = verdict !== null && nextStep(verdict, false) === "ask";
+  const setAttributes = (attributes: AttributeDraft[]) => editor.change({ ...draft, attributes });
+  const go = (then: () => void) => {
+    setTried(true);
+    if (problems.length === 0) then();
   };
-
-  const document = toDocument(draft);
-  const verdict: Verdict | null = editor.verdict;
-  const storedThis = editor.stored !== null && editor.stored.revision === draft.revision.trim();
 
   return (
     <form
       className="form model"
       onSubmit={(e) => {
         e.preventDefault();
-        setTried(true);
-        if (problems.length > 0) return;
-        editor.save(document);
+        go(() => editor.start(asked));
       }}
     >
-      <div className="form__grid">
-        <Field
-          label="Line"
-          hint="the model's subtree of the UNS"
-          problems={problemsAt(shown, "root")}
-        >
-          <input
-            className="field__input field__input--mono"
-            value={draft.root}
-            onChange={(e) => editor.change({ ...draft, root: e.target.value })}
-            placeholder="demo/lab/assembly/line1"
-          />
-        </Field>
-        <Field
-          label="Revision"
-          hint={
-            editor.base === null
-              ? "identity and version at once; it is stamped on every value this model publishes"
-              : `a new one — ${editor.base.revision} stays stored, and two revisions publishing to one topic is refused at boot`
-          }
-          problems={problemsAt(shown, "revision")}
-        >
-          <input
-            className="field__input field__input--mono"
-            value={draft.revision}
-            onChange={(e) => editor.change({ ...draft, revision: e.target.value })}
-            placeholder="line1-2026-12-18"
-          />
-        </Field>
-      </div>
+      {/* Held still while it is being checked and stored: what is started has
+          to be what is on the screen. */}
+      <fieldset className="model__fields" disabled={working}>
+        {editor.base === null ? (
+          <Field label="Line" hint="Where it belongs: the plant, the area and the line, with / between them." problems={problemsAt(shown, "root")}>
+            <input
+              className="field__input"
+              value={draft.root}
+              onChange={(e) => editor.change(moveRoot(draft, spell(e.target.value)))}
+              placeholder="plant-1/hall/line1"
+            />
+          </Field>
+        ) : null}
 
-      <div className="model__import">
-        <div className="form__tags-head">
-          <span>Take the signals of a device</span>
+        <div className="model__import">
+          <div className="form__tags-head">
+            <span>Signals</span>
+          </div>
+          {devices.length === 0 ? (
+            <p className="browse__hint">There is no device to take signals from yet. Add one under <b>Devices</b> first.</p>
+          ) : (
+            <div className="browse__head">
+              <select
+                className="field__input"
+                value={from}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setFrom(id);
+                  if (id !== "") void onRead(Number(id)).then(setRead);
+                }}
+                aria-label="Device to take signals from"
+              >
+                <option value="">Take them from a device…</option>
+                {devices.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              {from !== "" ? (
+                <button
+                  type="button"
+                  className="form__add"
+                  disabled={fresh.length === 0}
+                  onClick={() => setAttributes([...draft.attributes, ...attributesFrom(draft, fresh)])}
+                >
+                  {chosen === null ? "Reading…" : fresh.length === 0 ? "Nothing new to take" : `Take ${fresh.length} ${fresh.length === 1 ? "signal" : "signals"}`}
+                </button>
+              ) : null}
+            </div>
+          )}
+          {chosen !== null && available.length === 0 ? (
+            <p className="browse__hint">No signals have been chosen for {chosen.name}. Choose them under <b>Devices</b>.</p>
+          ) : null}
+          {problemsAt(shown, "attributes").map((m) => <p className="field__problem" key={m}>{m}</p>)}
         </div>
-        <div className="browse__head">
-          <select
-            className="field__input"
-            value={from}
-            onChange={(e) => {
-              const id = e.target.value;
-              setFrom(id);
-              setChosen(null);
-              if (id.length > 0) void onRead(Number(id)).then((c) => setChosen(c));
-            }}
-            aria-label="Device to take signals from"
-          >
-            <option value="">choose a device</option>
-            {devices.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
+
+        {draft.attributes.length > 0 ? (
+          <ul className="signals">
+            <li className="signal__row signal__head" aria-hidden="true">
+              <span>Machine</span><span>Name</span><span>Unit</span><span>Type</span><span />
+            </li>
+            {draft.attributes.map((a, i) => (
+              <SignalRow
+                key={i}
+                root={draft.root}
+                attribute={a}
+                index={i}
+                from={devices.find((c) => c.runtime === a.gateway && c.key === a.source)?.name ?? null}
+                problems={shown}
+                onChange={(next) => setAttributes(draft.attributes.map((x, j) => (j === i ? next : x)))}
+                onRemove={() => setAttributes(draft.attributes.filter((_, j) => j !== i))}
+              />
             ))}
-          </select>
-          <button type="button" className="form__add" disabled={fresh.length === 0} onClick={take}>
-            {fresh.length === 0
-              ? "Nothing new to take"
-              : `Take ${fresh.length} ${fresh.length === 1 ? "signal" : "signals"}`}
-          </button>
-        </div>
-        {from.length > 0 && chosen === null ? <p className="browse__hint">Reading its signals…</p> : null}
-        {chosen !== null && available.length === 0 ? (
-          <p className="browse__hint">
-            No signals have been chosen for {chosen.name}. Choose them under <b>Devices</b>, and they
-            can be taken from here.
-          </p>
+          </ul>
         ) : null}
-        {available.length > 0 ? (
-          <p className="browse__hint">
-            A path is suggested for each from its name, and every one can be changed below. A signal
-            whose device did not say its type starts as <b>Real</b>, which is worth checking.
-          </p>
-        ) : null}
-      </div>
-
-      {problemsAt(shown, "attributes").map((m, i) => (
-        <p className="field__problem" key={i}>
-          {m}
-        </p>
-      ))}
-
-      {draft.attributes.map((a, i) => (
-        <AttributeCard
-          key={i}
-          attribute={a}
-          index={i}
-          problems={shown}
-          onChange={(next) => setAttribute(i, next)}
-          onRemove={() =>
-            editor.change({ ...draft, attributes: draft.attributes.filter((_, j) => j !== i) })
-          }
-        />
-      ))}
-
-      <button
-        type="button"
-        className="form__add"
-        onClick={() =>
-          editor.change({
-            ...draft,
-            attributes: [...draft.attributes, blankAttribute(nextId(draft.attributes))],
-          })
-        }
-      >
-        Add an attribute
-      </button>
+        <button type="button" className="link" onClick={() => setAttributes([...draft.attributes, blankAttribute(nextId(draft.attributes))])}>
+          Add one by hand
+        </button>
+      </fieldset>
 
       <Comparison base={editor.base} draft={draft} />
 
-      {verdict && !verdict.valid ? (
-        <p className="notice">
-          <span className="notice__bar" aria-hidden="true" />
-          <span>
-            <b>The control API will not load this model.</b>
-            {verdict.problems.map((l, i) => (
-              <span className="notice__detail" key={i}>
-                {l}
-              </span>
-            ))}
-          </span>
-        </p>
-      ) : null}
-
-      {verdict &&
-      verdict.valid &&
-      verdict.refusals.length === 0 &&
-      verdict.warnings.length === 0 ? (
-        <p className="browse__hint">
-          Checked: the API would load this, and found nothing to warn about.
-        </p>
-      ) : null}
-
-      <Findings
-        title="Activating this would be refused."
-        note="Another line already publishes to these paths. Nothing is wrong with the draft as a draft; it cannot become the active revision until they differ."
-        items={verdict?.refusals ?? []}
+      {verdict && !verdict.valid ? <Told title="This cannot run." lines={verdict.problems} /> : null}
+      <Told
+        title="Another line stands in the way, so nothing was started."
+        lines={(verdict?.refusals ?? []).map((w) => w.message)}
       />
-      <Findings
-        title="Reachability warnings."
-        note="Nothing here stops anything: these are tags this model addresses that no device is set up to collect, so the attribute would wait for readings."
-        items={verdict?.warnings ?? []}
-      />
-
-      {editor.failure ? <Refusal failure={editor.failure} /> : null}
-
+      <Told title="Check this before it starts." lines={(verdict?.warnings ?? []).map((w) => w.message)} />
+      {editor.failure ? <Told title="It was not saved." lines={failureLines(editor.failure)} /> : null}
       {editor.stored ? (
-        <p className="notice">
-          <span className="notice__bar" aria-hidden="true" />
-          <span>
-            <b>
-              {editor.stored.revision} is stored as {editor.stored.state}.
-            </b>{" "}
-            {editor.activated === null
-              ? "A draft publishes nothing. Activating makes it the line's revision."
-              : "The engine takes it up within a few seconds. The table above says when it is running."}
-          </span>
-        </p>
+        <p className="browse__hint" role="status">Saved as version <code>{editor.stored.revision}</code>. It is not running.</p>
       ) : null}
 
       <div className="form__actions">
-        <button
-          type="button"
-          className="form__add"
-          disabled={editor.working}
-          onClick={() => {
-            setTried(true);
-            if (problems.length === 0) editor.check(document);
-          }}
-        >
-          {editor.working ? "Asking…" : "Check"}
+        <button type="submit" className="form__publish" disabled={working || (same && editor.stored === null)}>
+          {working ? "Working…" : asked ? "Start anyway" : editor.stored ? "Start" : "Save and start"}
         </button>
-        <button type="submit" className="form__publish" disabled={editor.working}>
-          {editor.working ? "Working…" : "Save draft"}
-        </button>
-        {storedThis && editor.activated === null ? (
-          <button
-            type="button"
-            className="form__publish"
-            disabled={editor.working || (verdict?.refusals.length ?? 0) > 0}
-            onClick={() => editor.activate(draft.revision.trim())}
-          >
-            Activate {draft.revision.trim()}
+        {editor.stored === null ? (
+          <button type="button" className="form__cancel" disabled={working || same} onClick={() => go(editor.keep)}>
+            Save without starting
           </button>
         ) : null}
-        <button type="button" className="form__cancel" onClick={editor.close}>
-          Close
-        </button>
+        <button type="button" className="form__cancel" onClick={editor.close}>{editor.stored ? "Close" : "Cancel"}</button>
         {tried && problems.length > 0 ? (
-          <span className="form__count">
-            {problems.length === 1 ? "1 thing to fix" : `${problems.length} things to fix`}
-          </span>
-        ) : null}
+          <span className="form__count">{problems.length === 1 ? "1 thing to fix" : `${problems.length} things to fix`}</span>
+        ) : same ? <span className="browse__hint">Nothing changed yet.</span> : null}
       </div>
     </form>
-  );
-}
-
-function Refusal({ failure }: { failure: Failure }) {
-  return (
-    <p className="notice">
-      <span className="notice__bar" aria-hidden="true" />
-      <span>
-        <b>The control API refused this.</b>
-        {failureLines(failure).map((l, i) => (
-          <span className="notice__detail" key={i}>
-            {l}
-          </span>
-        ))}
-      </span>
-    </p>
   );
 }

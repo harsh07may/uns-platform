@@ -1,5 +1,7 @@
-import { strict as assert } from "node:assert";
-import { describe, it } from "node:test";
+import {
+  strict as assert } from "node:assert";
+import { describe,
+  it } from "node:test";
 
 import {
   addressBody,
@@ -18,6 +20,10 @@ import {
   toDocument,
   type AttributeDraft,
   type Draft,
+  splitPath,
+  joinPath,
+  moveRoot,
+  nextRevision,
 } from "./modelDraft.ts";
 import type { CollectedTag } from "./rawTopic.ts";
 
@@ -293,10 +299,6 @@ describe("what is wrong with it", () => {
     assert.deepEqual(problemsOf(draft()), []);
   });
 
-  it("requires a revision, which is the model's identity", () => {
-    assert.equal(of(draft({ revision: "  " }), "revision").length, 1);
-  });
-
   it("refuses a root with a leading or trailing slash", () => {
     assert.equal(of(draft({ root: "/demo" }), "root").length, 1);
     assert.equal(of(draft({ root: "demo/" }), "root").length, 1);
@@ -313,13 +315,9 @@ describe("what is wrong with it", () => {
   });
 
   it("requires the /state/ segment and a name after it", () => {
-    for (const path of [`${ROOT}/press1/temperature`, `${ROOT}/press1/state/`]) {
-      const d = draft({ attributes: [attribute({ path })] });
-      assert.ok(
-        of(d, "attributes.0.path").some((m) => m.includes("/state/")),
-        path,
-      );
-    }
+    const said = (path: string) => of(draft({ attributes: [attribute({ path })] }), "attributes.0.path").join();
+    assert.match(said(`${ROOT}/press1/temperature`), /\/state\//);
+    assert.match(said(`${ROOT}/press1/state/`), /name/);
   });
 
   it("refuses two attributes on one path", () => {
@@ -331,7 +329,7 @@ describe("what is wrong with it", () => {
         attribute({ id: "2", raw_topic: "raw/gw1/plc1/ns=2;s=Other" }),
       ],
     });
-    assert.match(of(d, "attributes.1.path")[0], /already publishes/);
+    assert.match(of(d, "attributes.1.path")[0], /same machine and name/);
   });
 
   it("refuses two attributes from one raw topic", () => {
@@ -556,4 +554,59 @@ it("a signal's own name and unit are what a line starts from", () => {
   // Not renamed: the device's own name is its address, already in the path.
   const [b] = attributesFrom(blankDraft("p/l"), [tag({ address: "ns=2;s=AirSupply.PressureMbar", name: "AirSupply.PressureMbar" })]);
   assert.equal(b.path, "p/l/air_supply/state/pressure_mbar");
+});
+
+describe("a signal as a machine and a name", () => {
+  it("splits what it can, and leaves the rest whole", () => {
+    assert.deepEqual(splitPath("p/l1", "p/l1/press/state/temp"), { machine: "press", name: "temp" });
+    assert.deepEqual(splitPath("p/l1/", "p/l1/cell/press/state/temp"), { machine: "cell/press", name: "temp" });
+    assert.deepEqual(splitPath("p/l1", "p/l1/a/state/b/state/c"), { machine: "a/state/b", name: "c" });
+    assert.deepEqual(splitPath("p/l1", ""), { machine: "", name: "" });
+    assert.equal(splitPath("p/l1", "p/l2/press/state/temp"), null);
+    assert.equal(splitPath("p/l1", "p/l1/press/temp"), null);
+    assert.equal(splitPath("p/l1", "p/l1/press/state/a/b"), null);
+  });
+
+  it("puts them together as a topic can be spelled", () => {
+    assert.equal(joinPath("p/l1", "press 1", "oil temp"), "p/l1/press_1/state/oil_temp");
+    assert.equal(joinPath("p/l1/", "cell/press", "a/b#+"), "p/l1/cell/press/state/a_b__");
+    // While it is being typed, an empty half stays empty and stays editable.
+    for (const [machine, name] of [["", ""], ["", "t"], ["m", ""]]) {
+      assert.deepEqual(splitPath("p/l1", joinPath("p/l1", machine, name)), { machine, name });
+    }
+  });
+
+  it("says which half is missing", () => {
+    const wrong = (machine: string, name: string) => {
+      const d = blankDraft("p/l1");
+      d.attributes = [{ ...blankAttribute(1), gateway: "edge", source: "x", raw_topic: "raw/edge/x/a", path: joinPath("p/l1", machine, name) }];
+      return problemsOf(d).map((p) => [p.field, p.message]);
+    };
+    assert.deepEqual(wrong("m", ""), [["attributes.0.path", "Give it a name"]]);
+    assert.deepEqual(wrong("", "t"), [["attributes.0.path", "Say which machine it is on"]]);
+    assert.deepEqual(wrong("m", "t"), []);
+  });
+
+  it("moves with its line", () => {
+    const d = blankDraft("p/");
+    d.attributes = ["p/press/state/t", "", "elsewhere/state/t"].map((path, i) => ({ ...blankAttribute(i), path }));
+    const moved = moveRoot(d, "p/hall/l1");
+    assert.equal(moved.root, "p/hall/l1");
+    assert.deepEqual(moved.attributes.map((a) => a.path), ["p/hall/l1/press/state/t", "", "elsewhere/state/t"]);
+    // One key at a time, as it is typed.
+    assert.equal(moveRoot(moveRoot(moved, "p/hall/"), "p/hall/l2").attributes[0].path, "p/hall/l2/press/state/t");
+  });
+});
+
+describe("naming a version", () => {
+  it("counts on from what is taken, for every line", () => {
+    assert.equal(nextRevision("p/hall/Line 1", []), "line_1-1");
+    assert.equal(nextRevision("p/l1", ["l1-1", "zz-70", "l1-9", "l1-10", "l1-old", "xl1-40", "l1-2-3"]), "l1-11");
+    assert.equal(nextRevision("p/l1/", ["l1-2"]), "l1-3");
+    assert.equal(nextRevision("", []), "line-1");
+  });
+
+  it("is what gets sent, whatever the draft was read from", () => {
+    assert.equal(toDocument({ ...blankDraft("p/l1"), revision: "l1-1" }, "l1-2").revision, "l1-2");
+  });
 });

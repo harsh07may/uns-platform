@@ -61,6 +61,8 @@ export type Verdict =
   | "running"
   /** No active revision and nothing running: a line both sides have let go. */
   | "retired"
+  /** Stored and never started. */
+  | "not started"
   /** Active, and the engine is running nothing for it. */
   | "not running"
   /** Active, and the engine is running a different revision of this line. */
@@ -112,6 +114,9 @@ export function verdictOf(line: Line, engine: Engine): Row {
     };
   }
   if (active === null) {
+    if (running.length === 0 && line.revisions.length > 0 && line.revisions.every((r) => r.state === "draft")) {
+      return { ...line, verdict: "not started", detail: "it is saved and has never been started", attention: false };
+    }
     return running.length === 0
       ? {
           ...line,
