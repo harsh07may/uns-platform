@@ -9,7 +9,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
+use axum::{Extension, Json};
 use chrono::{DateTime, Duration, Utc};
 use modelling::schema::{Action, Outcome};
 use serde::Deserialize;
@@ -19,7 +19,7 @@ use super::http::{audit, body, error, hash, unavailable};
 use super::role::{Permission, Role};
 use super::secret;
 use super::store::{self, normalise_email, ApiToken, StoreError, User};
-use super::{authenticate, cookie, guard, require, Who};
+use super::{cookie, require, Principal, Who};
 use crate::http::AppState;
 
 fn at(t: &DateTime<Utc>) -> String {
@@ -60,17 +60,7 @@ fn store_failure(e: StoreError) -> Response {
     }
 }
 
-macro_rules! try_or {
-    ($e:expr) => {
-        match $e {
-            Ok(v) => v,
-            Err(r) => return r,
-        }
-    };
-}
-
-pub async fn list_users(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    try_or!(guard(&headers, &s, Permission::UserAdmin).await);
+pub async fn list_users(State(s): State<Arc<AppState>>) -> Response {
     match store::list_users(&s.db).await {
         Ok(users) => Json(json!({ "users": users.iter().map(user_json).collect::<Vec<_>>() }))
             .into_response(),
@@ -88,10 +78,10 @@ struct NewUser {
 
 pub async fn create_user(
     State(s): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
-    let p = try_or!(guard(&headers, &s, Permission::UserAdmin).await);
     let b: NewUser = try_or!(body(&headers, &bytes));
     let role = try_or!(role_from(&b.role));
     if let Some(r) = super::http::email_too_long(&b.email) {
@@ -146,11 +136,11 @@ struct UserChange {
 
 pub async fn update_user(
     State(s): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     bytes: Bytes,
 ) -> Response {
-    let p = try_or!(guard(&headers, &s, Permission::UserAdmin).await);
     let b: UserChange = try_or!(body(&headers, &bytes));
     let role = match b.role.as_deref().map(role_from) {
         Some(Ok(r)) => Some(r),
@@ -208,11 +198,11 @@ struct PasswordChange {
 /// gets a fresh one in the reply.
 pub async fn set_password(
     State(s): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     bytes: Bytes,
 ) -> Response {
-    let p = try_or!(authenticate(&headers, &s).await);
     let b: PasswordChange = try_or!(body(&headers, &bytes));
     let own = matches!(&p.who, Who::User(u) if u.id == id);
     if own {
@@ -267,8 +257,7 @@ pub async fn set_password(
         .into_response()
 }
 
-pub async fn list_tokens(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    try_or!(guard(&headers, &s, Permission::TokenAdmin).await);
+pub async fn list_tokens(State(s): State<Arc<AppState>>) -> Response {
     match store::list_tokens(&s.db).await {
         Ok(t) => {
             Json(json!({ "tokens": t.iter().map(token_json).collect::<Vec<_>>() })).into_response()
@@ -286,10 +275,10 @@ struct NewToken {
 /// The secret is in this reply and nowhere else: only its digest is stored.
 pub async fn create_token(
     State(s): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
-    let p = try_or!(guard(&headers, &s, Permission::TokenAdmin).await);
     let b: NewToken = try_or!(body(&headers, &bytes));
     let role = try_or!(role_from(&b.role));
     let name = b.name.trim();
@@ -320,10 +309,9 @@ pub async fn create_token(
 
 pub async fn revoke_token(
     State(s): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(p): Extension<Principal>,
     Path(id): Path<i64>,
 ) -> Response {
-    let p = try_or!(guard(&headers, &s, Permission::TokenAdmin).await);
     match store::revoke_token(&s.db, id).await {
         Ok(()) => {
             audit(
@@ -353,12 +341,7 @@ pub struct AuditQuery {
     before: Option<i64>,
 }
 
-pub async fn list_audit(
-    State(s): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Query(q): Query<AuditQuery>,
-) -> Response {
-    try_or!(guard(&headers, &s, Permission::AuditRead).await);
+pub async fn list_audit(State(s): State<Arc<AppState>>, Query(q): Query<AuditQuery>) -> Response {
     let limit = q.limit.unwrap_or(AUDIT_DEFAULT).clamp(1, AUDIT_MAX);
     let rows =
         s.db.query(

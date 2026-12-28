@@ -73,8 +73,7 @@ with zero KPIs.
   reports running, and the gateways. Since Phase 2 a person adds a *device* (a connection) in four steps over
   `/v1/connections`: kind, address with a test, signals picked from what the
   device lists, name. The runtime's configuration is compiled from the
-  connections and never edited; `PUT /v1/gateways/{id}/config` is refused for a
-  runtime that has any. The console says "device" and never "gateway"; the
+  connections and nobody writes one by hand. The console says "device" and never "gateway"; the
   runtimes are a read-only table under Admin. A line is edited as signals with
   a machine, a name, a unit and a type, and started with one button that checks
   it first; the console numbers its revisions. Neither a device nor a line is a JSON file any more. What it
@@ -83,12 +82,13 @@ with zero KPIs.
 - **People sign in, and roles decide.** Since Phase 1, users with one of three
   roles (admin, editor, viewer) sign in with a session cookie, API tokens carry
   a role each, and `CONTROL_API_TOKEN` survives only as an admin-rights
-  bootstrap for scripts; every route names the one permission it needs
-  (`control::identity`) and the audit trail names the person or token. The
-  model lifecycle — draft, validate, activate, retire, delete — and gateway
-  configuration are both served over HTTP by `engine/crates/control/`, so
-  neither a line's model nor a gateway's configuration has to be a JSON file
-  any more. Every write is recorded in `control_audit` with the document as
+  bootstrap for scripts; every endpoint is a row in one table
+  (`control::endpoints`) that names its label, its permission and what it does,
+  and the router, the check and the API page are made from it. The audit trail
+  names the person or token. A
+  line's lifecycle — draft, validate, activate, retire, delete — is served under
+  `/v1/lines` and devices under `/v1/connections`, both by
+  `engine/crates/control/`. Every write is recorded in `control_audit` with the document as
   submitted, counted on `/metrics`, and refused by a `/healthz` that answers
   503 when Postgres or the broker is not answering. The engine publishes the
   revisions it has actually loaded, so `GET /v1/lines` reports configured
@@ -150,8 +150,8 @@ map where Modbus has nothing to browse.
   `$defs/node` generates a type called `Node` in both languages however the
   title reads. Name the key what the type should be called.
 - **Where a reply carries findings, the key is a decision with a test.**
-  `POST /v1/models:validate`, `POST /v1/models` and a refused
-  `POST /v1/models/{rev}/activate` all answer with `warnings` and `refusals`,
+  `POST /v1/lines:validate`, `POST /v1/lines/revisions` and a refused
+  `POST /v1/lines/revisions/{rev}/activate` all answer with `warnings` and `refusals`,
   and reading the wrong one fails silently: an empty list renders as "nothing
   to report" on the one reply that refused. So reply-reading lives in a plain
   module with tests (`web/src/data/verdict.ts`), never inline in a hook or a

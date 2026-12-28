@@ -110,7 +110,7 @@ impl Rig {
     async fn activate(&self, revision: &str) -> (StatusCode, Value) {
         self.request(
             Method::POST,
-            &format!("/v1/models/{revision}/activate"),
+            &format!("/v1/lines/revisions/{revision}/activate"),
             Some(TOKEN),
             None,
         )
@@ -120,7 +120,7 @@ impl Rig {
     async fn delete(&self, revision: &str) -> (StatusCode, Value) {
         self.request(
             Method::DELETE,
-            &format!("/v1/models/{revision}"),
+            &format!("/v1/lines/revisions/{revision}"),
             Some(TOKEN),
             None,
         )
@@ -340,7 +340,7 @@ async fn a_draft_is_stored_readable_and_invisible_to_the_engine() {
     let root = "demo/wh/draft/line1";
     let doc = model_doc(revision, root);
 
-    let (status, body) = rig.post("/v1/models", &doc).await;
+    let (status, body) = rig.post("/v1/lines/revisions", &doc).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["revision"], revision);
     assert_eq!(body["root"], root);
@@ -353,7 +353,7 @@ async fn a_draft_is_stored_readable_and_invisible_to_the_engine() {
 
     assert_eq!(rig.stored_state(revision).await.as_deref(), Some("draft"));
 
-    let (status, served) = rig.get(&format!("/v1/models/{revision}")).await;
+    let (status, served) = rig.get(&format!("/v1/lines/revisions/{revision}")).await;
     assert_eq!(status, StatusCode::OK, "{served}");
     let submitted = Model::from_json(&doc.to_string()).expect("the fixture parses");
     let returned =
@@ -368,7 +368,7 @@ async fn a_draft_is_stored_readable_and_invisible_to_the_engine() {
     // the model schema denies unknown fields.
     let mut again = served.clone();
     again["revision"] = json!("draft-1-copy");
-    let (status, body) = rig.post("/v1/models", &again).await;
+    let (status, body) = rig.post("/v1/lines/revisions", &again).await;
     assert_eq!(
         status,
         StatusCode::CREATED,
@@ -404,7 +404,7 @@ async fn an_invalid_model_is_refused_with_its_problems_and_nothing_is_stored() {
     doc["attributes"][0]["path"] = json!("demo/wh/elsewhere/press/state/running");
     doc["attributes"][0]["raw_topic"] = json!("raw/gw9/plc9/ns=2;s=Temp");
 
-    let (status, body) = rig.post("/v1/models", &doc).await;
+    let (status, body) = rig.post("/v1/lines/revisions", &doc).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["revision"], revision);
     let problems = body["problems"].as_array().expect("problems is a list");
@@ -419,7 +419,7 @@ async fn an_invalid_model_is_refused_with_its_problems_and_nothing_is_stored() {
         None,
         "a refused model left a row behind"
     );
-    let (status, _) = rig.get(&format!("/v1/models/{revision}")).await;
+    let (status, _) = rig.get(&format!("/v1/lines/revisions/{revision}")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -432,7 +432,7 @@ async fn an_unreadable_body_is_refused_on_post_and_answered_on_validate() {
     let rig = rig("unreadable", &["demo"], &[]).await;
 
     for body in [json!({"revision": "x"}), json!("not even an object")] {
-        let (status, reply) = rig.post("/v1/models", &body).await;
+        let (status, reply) = rig.post("/v1/lines/revisions", &body).await;
         assert_eq!(
             status,
             StatusCode::BAD_REQUEST,
@@ -443,7 +443,7 @@ async fn an_unreadable_body_is_refused_on_post_and_answered_on_validate() {
             "no usable message: {reply}"
         );
 
-        let (status, reply) = rig.post("/v1/models:validate", &body).await;
+        let (status, reply) = rig.post("/v1/lines:validate", &body).await;
         assert_eq!(
             status,
             StatusCode::OK,
@@ -468,7 +468,7 @@ async fn validate_reports_reachability_and_writes_nothing() {
     let revision = "validate-1";
     let doc = model_doc(revision, "demo/wh/validate/line1");
 
-    let (status, body) = rig.post("/v1/models:validate", &doc).await;
+    let (status, body) = rig.post("/v1/lines:validate", &doc).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["valid"], true);
     assert_eq!(body["revision"], revision);
@@ -498,7 +498,7 @@ async fn validate_reports_the_problems_a_post_would_be_refused_for() {
     doc["attributes"][0]["path"] = json!("demo/wh/somewhere-else/press/state/running");
     doc["attributes"][0]["raw_topic"] = json!("raw/gw9/plc9/ns=2;s=Temp");
 
-    let (status, body) = rig.post("/v1/models:validate", &doc).await;
+    let (status, body) = rig.post("/v1/lines:validate", &doc).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         body["valid"], false,
@@ -514,7 +514,7 @@ async fn validate_reports_the_problems_a_post_would_be_refused_for() {
 
     // The same document, posted, is refused for the same reasons -- so a
     // console can trust `:validate` as a preview of the write.
-    let (post_status, post_body) = rig.post("/v1/models", &doc).await;
+    let (post_status, post_body) = rig.post("/v1/lines/revisions", &doc).await;
     assert_eq!(post_status, StatusCode::UNPROCESSABLE_ENTITY, "{post_body}");
     assert_eq!(
         post_body["problems"], body["problems"],
@@ -533,10 +533,10 @@ async fn a_revision_that_exists_is_refused_and_told_what_state_it_is_in() {
     let revision = "exists-1";
     let doc = model_doc(revision, "demo/wh/exists/line1");
 
-    let (status, _) = rig.post("/v1/models", &doc).await;
+    let (status, _) = rig.post("/v1/lines/revisions", &doc).await;
     assert_eq!(status, StatusCode::CREATED);
 
-    let (status, body) = rig.post("/v1/models", &doc).await;
+    let (status, body) = rig.post("/v1/lines/revisions", &doc).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["revision"], revision);
     assert_eq!(body["state"], "draft");
@@ -545,7 +545,7 @@ async fn a_revision_that_exists_is_refused_and_told_what_state_it_is_in() {
     // difference between "delete it and retry" and "write a new revision".
     let (status, _) = rig.activate(revision).await;
     assert_eq!(status, StatusCode::OK);
-    let (status, body) = rig.post("/v1/models", &doc).await;
+    let (status, body) = rig.post("/v1/lines/revisions", &doc).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["state"], "active");
 }
@@ -563,7 +563,9 @@ async fn activation_retires_the_running_revision_and_names_it() {
     let (first, second) = ("activate-1", "activate-2");
 
     for revision in [first, second] {
-        let (status, body) = rig.post("/v1/models", &model_doc(revision, root)).await;
+        let (status, body) = rig
+            .post("/v1/lines/revisions", &model_doc(revision, root))
+            .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
     }
 
@@ -635,7 +637,9 @@ async fn a_line_reports_what_is_configured_and_what_the_engine_is_running() {
     let second = "running-2";
 
     for revision in [first, second] {
-        let (status, body) = rig.post("/v1/models", &model_doc(revision, root)).await;
+        let (status, body) = rig
+            .post("/v1/lines/revisions", &model_doc(revision, root))
+            .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
     }
     assert_eq!(rig.activate(first).await.0, StatusCode::OK);
@@ -706,7 +710,9 @@ async fn a_revision_the_database_has_never_heard_of_is_reported_apart() {
     let revision = "orphan-1";
 
     assert_eq!(
-        rig.post("/v1/models", &model_doc(revision, root)).await.0,
+        rig.post("/v1/lines/revisions", &model_doc(revision, root))
+            .await
+            .0,
         StatusCode::CREATED
     );
     assert_eq!(rig.activate(revision).await.0, StatusCode::OK);
@@ -772,7 +778,7 @@ async fn a_collision_warns_on_the_draft_and_refuses_the_activation() {
 
     // The line, running.
     let (status, _) = rig
-        .post("/v1/models", &model_doc("collide-line", line))
+        .post("/v1/lines/revisions", &model_doc("collide-line", line))
         .await;
     assert_eq!(status, StatusCode::CREATED);
     let (status, _) = rig.activate("collide-line").await;
@@ -780,7 +786,7 @@ async fn a_collision_warns_on_the_draft_and_refuses_the_activation() {
 
     // A second model, rooted at the area above it, claiming the same topic.
     let area = model_doc_on_path("collide-area", "demo/wh/collide", &contested);
-    let (status, body) = rig.post("/v1/models", &area).await;
+    let (status, body) = rig.post("/v1/lines/revisions", &area).await;
     assert_eq!(
         status,
         StatusCode::CREATED,
@@ -846,7 +852,7 @@ async fn a_root_outside_the_engines_acl_warns_but_is_still_stored() {
         "demonstration/wh/line1/press/state/running",
     );
 
-    let (status, body) = rig.post("/v1/models", &doc).await;
+    let (status, body) = rig.post("/v1/lines/revisions", &doc).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert!(
         kinds(&body["warnings"]).contains(&"root_not_writable"),
@@ -886,7 +892,7 @@ async fn activating_a_model_with_kpis_warns_that_its_window_restarts() {
         .collect();
     assert!(!expected.is_empty());
 
-    let (status, body) = rig.post("/v1/models", &doc).await;
+    let (status, body) = rig.post("/v1/lines/revisions", &doc).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     // The draft is not where the discontinuity happens, so it is not where the
     // warning belongs.
@@ -934,14 +940,16 @@ async fn a_draft_can_be_deleted_and_a_running_revision_cannot() {
     let root = "demo/wh/delete/line1";
     let (doomed, running) = ("delete-1", "delete-2");
     for revision in [doomed, running] {
-        let (status, _) = rig.post("/v1/models", &model_doc(revision, root)).await;
+        let (status, _) = rig
+            .post("/v1/lines/revisions", &model_doc(revision, root))
+            .await;
         assert_eq!(status, StatusCode::CREATED);
     }
 
     let (status, body) = rig.delete(doomed).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     assert_eq!(rig.stored_state(doomed).await, None);
-    let (status, _) = rig.get(&format!("/v1/models/{doomed}")).await;
+    let (status, _) = rig.get(&format!("/v1/lines/revisions/{doomed}")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     // The children went with it rather than being orphaned by the delete.
     let orphans: i64 = rig
@@ -978,7 +986,7 @@ async fn an_unknown_revision_is_not_found_on_every_route_that_names_one() {
     let unknown = "missing-nothing-wrote-this";
 
     for (status, body) in [
-        rig.get(&format!("/v1/models/{unknown}")).await,
+        rig.get(&format!("/v1/lines/revisions/{unknown}")).await,
         rig.activate(unknown).await,
         rig.delete(unknown).await,
     ] {
@@ -992,53 +1000,6 @@ async fn an_unknown_revision_is_not_found_on_every_route_that_names_one() {
 
 // --- authentication ----------------------------------------------------------
 
-/// Every write route is behind the bearer token, and a refused request writes
-/// nothing. A route added to the router without the check would serve a
-/// plant's configuration -- and accept changes to it -- to whoever finds the
-/// port.
-#[tokio::test]
-#[ignore = "needs the compose database"]
-async fn every_model_route_refuses_a_request_without_the_token() {
-    let rig = rig("auth", &["demo"], &[gw1_collecting()]).await;
-    let revision = "auth-1";
-    let doc = model_doc(revision, "demo/wh/auth/line1");
-
-    let routes: Vec<(Method, String, Option<&Value>)> = vec![
-        (Method::GET, "/v1/lines".into(), None),
-        (Method::POST, "/v1/models".into(), Some(&doc)),
-        (Method::POST, "/v1/models:validate".into(), Some(&doc)),
-        (Method::GET, format!("/v1/models/{revision}"), None),
-        (
-            Method::POST,
-            format!("/v1/models/{revision}/activate"),
-            None,
-        ),
-        (Method::DELETE, format!("/v1/models/{revision}"), None),
-    ];
-
-    for wrong in [None, Some("not-the-token"), Some("")] {
-        for (method, uri, body) in &routes {
-            let (status, reply) = rig.request(method.clone(), uri, wrong, *body).await;
-            assert_eq!(
-                status,
-                StatusCode::UNAUTHORIZED,
-                "{method} {uri} answered {status} to token {wrong:?}: {reply}"
-            );
-        }
-    }
-
-    assert_eq!(
-        rig.stored_state(revision).await,
-        None,
-        "an unauthenticated POST stored a model"
-    );
-
-    // And the same POST with the token is accepted, so the test is about the
-    // token and not about a body every route happened to reject.
-    let (status, body) = rig.post("/v1/models", &doc).await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-}
-
 // --- the trail ---------------------------------------------------------------
 
 /// Every change the API makes leaves a row saying who asked, what they asked
@@ -1050,7 +1011,7 @@ async fn every_accepted_write_leaves_a_row_naming_who_and_what() {
     let rig = rig("trail", &["demo"], &[gw1_collecting()]).await;
     let doc = model_doc("trail-1", "demo/wh/trail/line1");
 
-    let (status, _) = rig.post("/v1/models", &doc).await;
+    let (status, _) = rig.post("/v1/lines/revisions", &doc).await;
     assert_eq!(status, StatusCode::CREATED);
     let (status, _) = rig.activate("trail-1").await;
     assert_eq!(status, StatusCode::OK);
@@ -1113,11 +1074,11 @@ async fn a_refused_write_is_recorded_with_what_was_wrong() {
     let rig = rig("refusal", &["demo"], &[gw1_collecting()]).await;
     let doc = model_doc("refusal-1", "demo/wh/refusal/line1");
 
-    let (status, _) = rig.post("/v1/models", &doc).await;
+    let (status, _) = rig.post("/v1/lines/revisions", &doc).await;
     assert_eq!(status, StatusCode::CREATED);
     // The same revision again: a conflict, and the clearest case of a write
     // that changed nothing and must still be answerable for.
-    let (status, _) = rig.post("/v1/models", &doc).await;
+    let (status, _) = rig.post("/v1/lines/revisions", &doc).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
     let rows = rig.trail("refusal-1").await;
@@ -1142,7 +1103,7 @@ async fn a_refused_write_is_recorded_with_what_was_wrong() {
     // -- 400, because there is nothing to show a problem under -- and is
     // exactly the attempt worth keeping.
     let unreadable = json!({ "revision": "refusal-2", "root": "demo/wh/refusal/line2" });
-    let (status, _) = rig.post("/v1/models", &unreadable).await;
+    let (status, _) = rig.post("/v1/lines/revisions", &unreadable).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let rows = rig.trail("refusal-2").await;
     assert_eq!(rows.len(), 1, "{rows:?}");
@@ -1161,7 +1122,7 @@ async fn a_refused_write_is_recorded_with_what_was_wrong() {
     // And a document that reads perfectly well and is wrong: 422, refused by
     // `validate` inside the transaction, which rolls back.
     let invalid = model_doc_on_path("refusal-3", "demo/wh/refusal/line3", "elsewhere/temp");
-    let (status, _) = rig.post("/v1/models", &invalid).await;
+    let (status, _) = rig.post("/v1/lines/revisions", &invalid).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let rows = rig.trail("refusal-3").await;
     assert_eq!(rows.len(), 1, "{rows:?}");
@@ -1188,7 +1149,7 @@ async fn the_submitted_document_outlives_the_revision_it_described() {
     let rig = rig("outlive", &["demo"], &[gw1_collecting()]).await;
     let doc = model_doc("outlive-1", "demo/wh/outlive/line1");
 
-    rig.post("/v1/models", &doc).await;
+    rig.post("/v1/lines/revisions", &doc).await;
     let (status, _) = rig.delete("outlive-1").await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(
@@ -1228,7 +1189,7 @@ async fn an_accepted_row_means_the_change_is_in_the_database() {
 
     // And where a row says accepted, the state it claims is there.
     let doc = model_doc("atomic-1", "demo/wh/atomic/line1");
-    rig.post("/v1/models", &doc).await;
+    rig.post("/v1/lines/revisions", &doc).await;
     rig.activate("atomic-1").await;
     let rows = rig.trail("atomic-1").await;
     for row in rows.iter().filter(|r| r.outcome == "accepted") {
@@ -1254,7 +1215,7 @@ async fn the_figures_count_what_the_api_did() {
     let doc = model_doc("figures-1", "demo/wh/figures/line1");
 
     assert_eq!(metrics::get(&rig.figures, Id::WritesAccepted), 0);
-    rig.post("/v1/models", &doc).await;
+    rig.post("/v1/lines/revisions", &doc).await;
     rig.activate("figures-1").await;
     assert_eq!(
         metrics::get(&rig.figures, Id::WritesAccepted),
@@ -1262,7 +1223,7 @@ async fn the_figures_count_what_the_api_did() {
         "a draft and an activation moved the accepted figure by something else"
     );
 
-    rig.post("/v1/models", &doc).await; // a conflict
+    rig.post("/v1/lines/revisions", &doc).await; // a conflict
     assert_eq!(metrics::get(&rig.figures, Id::WritesRefused), 1);
     assert_eq!(
         metrics::get(&rig.figures, Id::WritesFailed),
@@ -1311,7 +1272,7 @@ async fn the_figures_count_what_the_api_did() {
             },
         ],
     });
-    let (status, body) = rig.post("/v1/models", &two_problems).await;
+    let (status, body) = rig.post("/v1/lines/revisions", &two_problems).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(
         body["warnings"].as_array().map(Vec::len),

@@ -6,7 +6,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
+use axum::{Extension, Json};
 use chrono::{Duration, Utc};
 use modelling::schema::{self, Action, Audit, Outcome};
 use serde::Deserialize;
@@ -16,7 +16,7 @@ use super::role::permissions;
 use super::secret::{self, SecretError};
 use super::store::{self, normalise_email, StoreError, User};
 use super::throttle::Instant;
-use super::{authenticate, cookie, Principal, Who};
+use super::{cookie, Principal, Who};
 use crate::http::AppState;
 use crate::metrics::{self, Id};
 
@@ -336,9 +336,6 @@ pub async fn delete_session(State(s): State<Arc<AppState>>, headers: HeaderMap) 
         .into_response()
 }
 
-pub async fn get_me(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    match authenticate(&headers, &s).await {
-        Ok(p) => Json(me_body(&p)).into_response(),
-        Err(r) => r,
-    }
+pub async fn get_me(Extension(p): Extension<Principal>) -> Json<Value> {
+    Json(me_body(&p))
 }

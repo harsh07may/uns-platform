@@ -44,7 +44,7 @@ export function Lines({
   /** The first level of the tree, which every line here starts with. */
   site: string;
   onTree: () => void;
-  /** Holds `model:write`. Without it nothing here offers to change anything. */
+  /** Holds `line:write`. Without it nothing here offers to change anything. */
   canWrite: boolean;
 }) {
   return (

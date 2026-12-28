@@ -22,7 +22,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;
 
 use crate::api::{
-    Freshness, GatewaySummary, ModelSummary, Overview, Quality, Reading, SourceSummary,
+    Freshness, LineSummary, Overview, Quality, Reading, RuntimeSummary, SourceSummary,
 };
 use crate::cache::Cache;
 use crate::store::{Attribute, ModelRow, StoredValue};
@@ -271,7 +271,7 @@ pub fn tag_count(source: &Value) -> usize {
 
 /// assemble builds the whole response.
 pub fn assemble(i: Inputs<'_>) -> Overview {
-    let mut gateways = Vec::new();
+    let mut runtimes = Vec::new();
 
     for gw in i.cache.gateway_ids() {
         let desired = i.cache.desired.get(&gw);
@@ -328,8 +328,8 @@ pub fn assemble(i: Inputs<'_>) -> Overview {
         }
 
         let detail = mismatch_detail(desired, reported);
-        gateways.push(GatewaySummary {
-            gateway_id: gw,
+        runtimes.push(RuntimeSummary {
+            id: gw,
             health,
             desired_revision: revision(desired),
             reported_revision: revision(reported),
@@ -376,7 +376,7 @@ pub fn assemble(i: Inputs<'_>) -> Overview {
     }
     readings.sort_by(|a, b| a.path.cmp(&b.path));
 
-    let models = i
+    let lines = i
         .models
         .iter()
         .map(|m| {
@@ -385,7 +385,7 @@ pub fn assemble(i: Inputs<'_>) -> Overview {
                 .iter()
                 .filter(|a| a.model_revision == m.revision)
                 .count();
-            ModelSummary {
+            LineSummary {
                 revision: m.revision.clone(),
                 root: m.root.clone(),
                 attribute_count: attrs,
@@ -409,9 +409,9 @@ pub fn assemble(i: Inputs<'_>) -> Overview {
 
     Overview {
         site: i.site,
-        gateways,
+        runtimes,
         readings,
-        models,
+        lines,
         freshness: Freshness {
             historian_lag_s: if historian_lag_s.is_nan() {
                 -1.0

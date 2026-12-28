@@ -73,7 +73,7 @@ export function useModelEditor(onUnauthorised: () => void, revisions: string[]):
       setLoading(true);
       void (async () => {
         const result = await send<unknown>({
-          path: `/v1/models/${encodeURIComponent(revision)}`,
+          path: `/v1/lines/revisions/${encodeURIComponent(revision)}`,
         });
         setLoading(false);
         if (!result.ok) {
@@ -126,7 +126,7 @@ export function useModelEditor(onUnauthorised: () => void, revisions: string[]):
     // tries, and then it is said rather than tried for ever.
     for (let left = 5; ; left -= 1) {
       const revision = nextRevision(d.root, taken);
-      const r = await send<unknown>({ method: "POST", path: "/v1/models", body: toDocument(d, revision) });
+      const r = await send<unknown>({ method: "POST", path: "/v1/lines/revisions", body: toDocument(d, revision) });
       if (r.ok) {
         setStored({ revision, state: "draft" });
         setVerdict(verdictOfWrite(r.data));
@@ -143,7 +143,7 @@ export function useModelEditor(onUnauthorised: () => void, revisions: string[]):
   const run = async (d: Draft, anyway: boolean) => {
     const checked = await send<unknown>({
       method: "POST",
-      path: "/v1/models:validate",
+      path: "/v1/lines:validate",
       body: toDocument(d, stored?.revision ?? nextRevision(d.root, revisions)),
     });
     if (!checked.ok) return failed(checked.failure);
@@ -156,7 +156,7 @@ export function useModelEditor(onUnauthorised: () => void, revisions: string[]):
     if (revision === null) return;
     const r = await send<unknown>({
       method: "POST",
-      path: `/v1/models/${encodeURIComponent(revision)}/activate`,
+      path: `/v1/lines/revisions/${encodeURIComponent(revision)}/activate`,
       body: {},
     });
     if (!r.ok) {

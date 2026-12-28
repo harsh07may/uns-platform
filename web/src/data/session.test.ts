@@ -12,10 +12,10 @@ const body = (role: string, permissions: string[]) => ({
 });
 
 test("a 200 with a valid body is a person", () => {
-  const r = readMe(200, body("editor", ["data:read", "model:write"]));
+  const r = readMe(200, body("editor", ["data:read", "line:write"]));
   assert.ok("me" in r);
   assert.equal(r.me.role, "editor");
-  assert.deepEqual(r.me.permissions, ["data:read", "model:write"]);
+  assert.deepEqual(r.me.permissions, ["data:read", "line:write"]);
 });
 
 test("a 401 is signed out, not an error", () => {
@@ -60,9 +60,9 @@ test("can: a viewer reads only, null has nothing, matching is exact", () => {
     kind: "user",
   };
   assert.equal(can(viewer, "data:read"), true);
-  assert.equal(can(viewer, "model:write"), false);
+  assert.equal(can(viewer, "line:write"), false);
   assert.equal(can(null, "data:read"), false);
-  const editor: Me = { ...viewer, role: "editor", permissions: ["model:write"] };
-  assert.equal(can(editor, "model:writer"), false);
-  assert.equal(can(editor, "model:write"), true);
+  const editor: Me = { ...viewer, role: "editor", permissions: ["line:write"] };
+  assert.equal(can(editor, "line:writer"), false);
+  assert.equal(can(editor, "line:write"), true);
 });

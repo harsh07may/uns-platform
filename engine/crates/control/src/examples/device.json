@@ -1,0 +1,10 @@
+{
+  "protocol": "opcua",
+  "settings": {
+    "endpoint": "opc.tcp://192.168.0.10:4840",
+    "security_policy": "Basic256Sha256",
+    "security_mode": "SignAndEncrypt",
+    "username": "reader"
+  },
+  "password": "the device's password"
+}

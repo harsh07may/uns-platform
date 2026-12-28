@@ -1,22 +1,22 @@
 /**
- * What `GET /v1/gateways` means, turned into something a screen can show.
+ * What `GET /v1/runtimes` means, turned into something a screen can show.
  *
- * Three facts per gateway are deliberately not reduced to one by the API, and
+ * Three facts per runtime are deliberately not reduced to one by the API, and
  * are not reduced to one here either: what was asked for (`desired_revision`),
- * what the gateway says it is doing (`reported`), and whether it is answering
+ * what the runtime says it is doing (`reported`), and whether it is answering
  * at all (`health`). The case that matters most is the one where the first two
- * agree and the gateway is still not collecting -- a rejected revision is
+ * agree and the runtime is still not collecting -- a rejected revision is
  * reported *as* that revision -- so a console that compared the two numbers
  * would call it in step and say nothing.
  *
- * The sentences come from the API, which writes them per gateway; only the
+ * The sentences come from the API, which writes them per runtime; only the
  * word for the column and the order of precedence are decided here, because
  * they are what a test can reach and what an operator reads first.
  */
 
 export interface Reported {
   revision: number | null;
-  /** `applied`, `rejected` or `failed`, or something a later gateway sends. */
+  /** `applied`, `rejected` or `failed`, or something a later runtime sends. */
   status: string | null;
   ts: string | null;
   error: string | null;
@@ -27,19 +27,17 @@ export interface Health {
   ts: string | null;
   /**
    * Whether that health message is inside the freshness horizon. `false` means
-   * a retained message older than the horizon, which is a gateway nobody has
-   * heard from rather than a gateway that is up.
+   * a retained message older than the horizon, which is a runtime nobody has
+   * heard from rather than a runtime that is up.
    */
   current: boolean | null;
 }
 
-export interface Gateway {
-  gateway_id: string;
+export interface Runtime {
+  id: string;
   desired_revision: number | null;
-  /** The revision the gateway's health says it is running, where it says. */
+  /** The revision the runtime's health says it is running, where it says. */
   running_revision: number | null;
-  /** The lowest revision a `PUT` will accept. Typed by nobody. */
-  next_revision: number | null;
   reported: Reported | null;
   health: Health | null;
   in_step: boolean;
@@ -47,17 +45,17 @@ export interface Gateway {
   detail: string[];
 }
 
-export interface GatewaysReply {
-  gateways: Gateway[];
+export interface RuntimesReply {
+  runtimes: Runtime[];
   note: string | null;
 }
 
 export type Verdict =
   /** In step, and answering. */
   | "running"
-  /** The gateway refused the configuration outright. */
+  /** The runtime refused the configuration outright. */
   | "rejected"
-  /** Valid, and the gateway could not apply it. */
+  /** Valid, and the runtime could not apply it. */
   | "failed"
   /** Applied something below the revision that is waiting. */
   | "behind"
@@ -70,7 +68,7 @@ export type Verdict =
   /** Reporting a status this console does not know. */
   | "unknown";
 
-export interface Row extends Gateway {
+export interface Row extends Runtime {
   verdict: Verdict;
   /** Why, in sentences: the API's where it wrote them, ours only where not. */
   reason: string[];
@@ -80,36 +78,36 @@ export interface Row extends Gateway {
 const alive = (health: Health | null): boolean => health !== null && health.current !== false;
 
 /**
- * One gateway's verdict.
+ * One runtime's verdict.
  *
  * The order is what to do about it, not what is easiest to compute. A refusal
  * outranks being offline because a refusal is a specific thing to fix and it
- * stays true while the gateway is away; being offline outranks running
- * because a gateway nobody has heard from is not running, whatever its last
+ * stays true while the runtime is away; being offline outranks running
+ * because a runtime nobody has heard from is not running, whatever its last
  * retained report said.
  */
-export function verdictOf(gateway: Gateway): Row {
-  const status = gateway.reported?.status ?? null;
+export function verdictOf(runtime: Runtime): Row {
+  const status = runtime.reported?.status ?? null;
   const row = (verdict: Verdict, ours: string[] = []): Row => ({
-    ...gateway,
+    ...runtime,
     verdict,
-    reason: gateway.detail.length > 0 ? gateway.detail : ours,
+    reason: runtime.detail.length > 0 ? runtime.detail : ours,
     attention: verdict !== "running",
   });
 
   if (status === "rejected") return row("rejected");
   if (status === "failed") return row("failed");
-  if (gateway.desired_revision === null && gateway.reported !== null) return row("unconfigured");
-  if (gateway.desired_revision !== null && gateway.reported === null) return row("silent");
+  if (runtime.desired_revision === null && runtime.reported !== null) return row("unconfigured");
+  if (runtime.desired_revision !== null && runtime.reported === null) return row("silent");
   if (status !== null && status !== "applied") {
     return row("unknown", [
-      `the gateway reports status ${status}, which this console does not know; it may not be collecting what was asked for`,
+      `the runtime reports status ${status}, which this console does not know; it may not be collecting what was asked for`,
     ]);
   }
-  if (!gateway.in_step) return row("behind");
-  if (!alive(gateway.health)) {
+  if (!runtime.in_step) return row("behind");
+  if (!alive(runtime.health)) {
     return row("offline", [
-      "the gateway has not published health inside the freshness horizon, so this is what it last said rather than what it is doing now",
+      "the runtime has not published health inside the freshness horizon, so this is what it last said rather than what it is doing now",
     ]);
   }
   return row("running");
@@ -122,7 +120,7 @@ export interface View {
   note: string | null;
 }
 
-export function view(reply: GatewaysReply): View {
-  const rows = reply.gateways.map(verdictOf);
+export function view(reply: RuntimesReply): View {
+  const rows = reply.runtimes.map(verdictOf);
   return { rows, attention: rows.filter((r) => r.attention).length, note: reply.note };
 }

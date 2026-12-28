@@ -6,7 +6,7 @@
 //!
 //! **Why there are two of them.** The gateway is what runs a configuration, so
 //! its validator is the contract; the control API refuses a configuration
-//! *before* publishing it, because a `PUT` that answered `202` and left the
+//! *before* publishing it, because publishing it and leaving the
 //! gateway to report `rejected` seconds later would put the failure on a topic
 //! the person who wrote it is not watching. One implementation cannot be in
 //! two processes, so the cost is two, and the vectors are what keep that cost

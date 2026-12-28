@@ -104,13 +104,13 @@ func TestCleanInstall(t *testing.T) {
 	var overview struct {
 		Site     string
 		Readings []any
-		Models   []any
+		Lines    []any
 	}
 	if err := json.Unmarshal(call(person, "GET", "/v1/overview", "", 200), &overview); err != nil {
 		t.Fatal(err)
 	}
-	if overview.Readings == nil || overview.Models == nil || len(overview.Readings) != 0 || len(overview.Models) != 0 {
-		t.Errorf("a new install must be empty, has %d readings and %d models", len(overview.Readings), len(overview.Models))
+	if overview.Readings == nil || overview.Lines == nil || len(overview.Readings) != 0 || len(overview.Lines) != 0 {
+		t.Errorf("a new install must be empty, has %d readings and %d lines", len(overview.Readings), len(overview.Lines))
 	}
 
 	// A device added in the console reaches the runtime that came with the
@@ -171,10 +171,10 @@ func TestCleanInstall(t *testing.T) {
 		}
 		return ""
 	}
-	call(person, "POST", "/v1/models", `{"revision":"line1-a","root":"plant-1/hall/line1","attributes":[{
+	call(person, "POST", "/v1/lines/revisions", `{"revision":"line1-a","root":"plant-1/hall/line1","attributes":[{
 		"id":1,"path":"plant-1/hall/line1/press/state/tonnage","raw_topic":"raw/edge/press_1/tonnage",
 		"gateway":"edge","source":"press_1","kind":"integer"}]}`, 201)
-	call(person, "POST", "/v1/models/line1-a/activate", "", 200)
+	call(person, "POST", "/v1/lines/revisions/line1-a/activate", "", 200)
 	for deadline := time.Now().Add(20 * time.Second); line() != "line1-a"; time.Sleep(500 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the engine never took up an activated line: %s", call(person, "GET", "/v1/lines", "", 200))

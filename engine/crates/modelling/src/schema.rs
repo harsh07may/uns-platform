@@ -811,7 +811,6 @@ pub enum Action {
     CreateDraft,
     Activate,
     DeleteDraft,
-    PublishConfig,
     /// A browse of a device: not a change to anything, but an outward action
     /// this service caused -- a session opened on somebody's PLC, with
     /// credentials -- so it leaves the same trail a write does.
@@ -836,7 +835,6 @@ impl Action {
             Action::CreateDraft => "create_draft",
             Action::Activate => "activate",
             Action::DeleteDraft => "delete_draft",
-            Action::PublishConfig => "publish_config",
             Action::Discover => "discover",
             Action::Setup => "setup",
             Action::SignIn => "sign_in",

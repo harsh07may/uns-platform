@@ -140,14 +140,3 @@ pub fn require(p: &Principal, perm: Permission) -> Result<(), Response> {
     )
         .into_response())
 }
-
-/// `authenticate` then `require`, for the handlers that need nothing else.
-pub async fn guard(
-    headers: &HeaderMap,
-    s: &AppState,
-    perm: Permission,
-) -> Result<Principal, Response> {
-    let p = authenticate(headers, s).await?;
-    require(&p, perm)?;
-    Ok(p)
-}

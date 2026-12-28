@@ -1884,9 +1884,9 @@ func TestModellingAdoptsAnActivatedLine(t *testing.T) {
 		return nil
 	}
 
-	post("/v1/models", fmt.Sprintf(`{"revision":%q,"root":%q,"attributes":[%s,%s]}`,
+	post("/v1/lines/revisions", fmt.Sprintf(`{"revision":%q,"root":%q,"attributes":[%s,%s]}`,
 		first, root, attribute(1, speed, rawSpeed), attribute(2, load, rawLoad)), http.StatusCreated)
-	post("/v1/models/"+first+"/activate", "", http.StatusOK)
+	post("/v1/lines/revisions/"+first+"/activate", "", http.StatusOK)
 	waitFor(t, 30*time.Second, "both values in the tree", func() bool {
 		return newest(speed) != nil && newest(load) != nil
 	})
@@ -1895,9 +1895,9 @@ func TestModellingAdoptsAnActivatedLine(t *testing.T) {
 	}
 
 	// The next revision drops a tag. Its topic must not go on showing 7.
-	post("/v1/models", fmt.Sprintf(`{"revision":%q,"root":%q,"attributes":[%s]}`,
+	post("/v1/lines/revisions", fmt.Sprintf(`{"revision":%q,"root":%q,"attributes":[%s]}`,
 		second, root, attribute(1, speed, rawSpeed)), http.StatusCreated)
-	post("/v1/models/"+second+"/activate", "", http.StatusOK)
+	post("/v1/lines/revisions/"+second+"/activate", "", http.StatusOK)
 	waitFor(t, 30*time.Second, "the new revision to take over", func() bool {
 		m := newest(speed)
 		return len(m.Payload) > 0 && m.env(t).Model == second

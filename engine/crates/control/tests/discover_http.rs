@@ -1,4 +1,5 @@
-//! `POST /v1/gateways/{id}/discover`, through the real router.
+//! Asking a device what it offers, with `POST /v1/connections:browse`, through
+//! the real router.
 //!
 //! `#[ignore]`d because every path through the handler writes an audit row,
 //! and the row is half of what the endpoint promises: a browse dials a
@@ -50,7 +51,7 @@ impl Rig {
     async fn post(&self, token: Option<&str>, body: &Value) -> (StatusCode, Value) {
         let mut req = Request::builder()
             .method(Method::POST)
-            .uri(format!("/v1/gateways/{GATEWAY}/discover"))
+            .uri("/v1/connections:browse")
             .header(header::CONTENT_TYPE, "application/json");
         if let Some(t) = token {
             req = req.header(header::AUTHORIZATION, format!("Bearer {t}"));
@@ -147,14 +148,12 @@ async fn rig_refusing(why: &str) -> Rig {
     rig_with(Recorder::refusing(why)).await
 }
 
-/// A browse of an OPC UA server's Objects folder: the body a console sends,
-/// with neither the gateway id nor the correlation id, because those are the
-/// service's to set.
+/// A browse of an OPC UA server's Objects folder.
 fn browse_body() -> Value {
     json!({
-        "source_id": "plc1",
+        "runtime": GATEWAY,
         "protocol": "opcua",
-        "opcua": {
+        "settings": {
             "endpoint": "opc.tcp://plc1.plant.example:4840",
             "security_policy": "Basic256Sha256",
             "security_mode": "SignAndEncrypt"
@@ -196,31 +195,6 @@ async fn a_browse_without_the_token_asks_nothing() {
     );
     assert_eq!(metrics::get(&rig.figures, Id::DiscoveriesRequested), 0);
     assert!(rig.trail().await.is_empty(), "a refused auth left a row");
-}
-
-#[tokio::test]
-#[ignore = "needs Postgres"]
-async fn a_caller_cannot_address_the_browse_itself() {
-    let rig = rig().await;
-    let mut body = browse_body();
-    body["correlation_id"] = json!("borrowed-id");
-    let (status, doc) = rig.post(Some(TOKEN), &body).await;
-
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let problems = doc["problems"].as_array().expect("problems").clone();
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.as_str().unwrap_or_default().contains("correlation_id")),
-        "nothing said why: {problems:?}"
-    );
-    assert!(
-        rig.recorder.published().is_empty(),
-        "a request this service refused was published anyway"
-    );
-    let trail = rig.trail().await;
-    assert_eq!(trail.len(), 1, "the refusal was not recorded: {trail:?}");
-    assert_eq!(trail[0].0, "refused");
 }
 
 #[tokio::test]

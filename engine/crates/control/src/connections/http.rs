@@ -9,7 +9,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
+use axum::{Extension, Json};
 use chrono::Utc;
 use modelling::schema::{Action, Outcome};
 use serde::Deserialize;
@@ -20,20 +20,10 @@ use super::{
     Retained, Runtime, Signal,
 };
 use crate::discover;
-use crate::gateways::model_warnings;
 use crate::http::AppState;
-use crate::identity::guard;
 use crate::identity::http::{audit, body, error, unavailable};
-use crate::identity::role::Permission;
-
-macro_rules! try_or {
-    ($e:expr) => {
-        match $e {
-            Ok(v) => v,
-            Err(r) => return r,
-        }
-    };
-}
+use crate::identity::Principal;
+use crate::runtimes::model_warnings;
 
 /// What the API says about a connection. `signals` in full only where one was
 /// asked for: a list of machines does not need every tag of each.
@@ -86,8 +76,7 @@ fn not_found() -> Response {
     error(StatusCode::NOT_FOUND, "there is no such connection")
 }
 
-pub async fn list(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    try_or!(guard(&headers, &s, Permission::DataRead).await);
+pub async fn list(State(s): State<Arc<AppState>>) -> Response {
     let connections = try_or!(store::list(&s.db).await.map_err(unavailable));
     let views = try_or!(views(&s, &connections, false).await);
     (
@@ -97,12 +86,7 @@ pub async fn list(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Respons
         .into_response()
 }
 
-pub async fn get(
-    State(s): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(id): Path<i64>,
-) -> Response {
-    try_or!(guard(&headers, &s, Permission::DataRead).await);
+pub async fn get(State(s): State<Arc<AppState>>, Path(id): Path<i64>) -> Response {
     match try_or!(store::get(&s.db, id).await.map_err(unavailable)) {
         Some(c) => reply(&s, StatusCode::OK, c).await,
         None => not_found(),
@@ -189,8 +173,12 @@ struct New {
     password: Option<String>,
 }
 
-pub async fn create(State(s): State<Arc<AppState>>, headers: HeaderMap, bytes: Bytes) -> Response {
-    let p = try_or!(guard(&headers, &s, Permission::ConnectionWrite).await);
+pub async fn create(
+    State(s): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
     let b: New = try_or!(body(&headers, &bytes));
     let now = Utc::now();
     let mut c = Connection {
@@ -313,12 +301,12 @@ fn changed_meanwhile() -> Response {
 
 pub async fn update(
     State(s): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     Query(q): Query<Confirm>,
     bytes: Bytes,
 ) -> Response {
-    let p = try_or!(guard(&headers, &s, Permission::ConnectionWrite).await);
     let b: Change = try_or!(body(&headers, &bytes));
     let Some(before) = try_or!(store::get(&s.db, id).await.map_err(unavailable)) else {
         return not_found();
@@ -373,11 +361,10 @@ pub async fn update(
 
 pub async fn delete(
     State(s): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(p): Extension<Principal>,
     Path(id): Path<i64>,
     Query(q): Query<Confirm>,
 ) -> Response {
-    let p = try_or!(guard(&headers, &s, Permission::ConnectionWrite).await);
     let Some(c) = try_or!(store::get(&s.db, id).await.map_err(unavailable)) else {
         return not_found();
     };
@@ -424,11 +411,11 @@ struct Ask {
 
 async fn ask(
     s: &AppState,
+    p: &Principal,
     headers: &HeaderMap,
     bytes: &Bytes,
     is_test: bool,
 ) -> Result<Value, Response> {
-    let p = guard(headers, s, Permission::ConnectionWrite).await?;
     let b: Ask = body(headers, bytes)?;
     let stored = match b.id {
         Some(id) => Some(
@@ -477,7 +464,7 @@ async fn ask(
             .into_response());
     }
     let mut answer =
-        discover::ask(s, &p, &c.runtime, &question(&c, is_test, b.path.as_deref())).await?;
+        discover::ask(s, p, &c.runtime, &question(&c, is_test, b.path.as_deref())).await?;
     // The runtime names the source it is speaking of, and this one is nameless.
     if let Some(why) = answer["error"].as_str() {
         answer["error"] = json!(why.strip_prefix("source test: ").unwrap_or(why));
@@ -486,12 +473,22 @@ async fn ask(
 }
 
 /// Whether the device answers, before anything is saved.
-pub async fn test(State(s): State<Arc<AppState>>, headers: HeaderMap, bytes: Bytes) -> Response {
-    let answer = try_or!(ask(&s, &headers, &bytes, true).await);
+pub async fn test(
+    State(s): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    let answer = try_or!(ask(&s, &p, &headers, &bytes, true).await);
     Json(json!({ "ok": answer["status"] == "ok", "reason": answer["error"] })).into_response()
 }
 
 /// What the device has to collect.
-pub async fn browse(State(s): State<Arc<AppState>>, headers: HeaderMap, bytes: Bytes) -> Response {
-    Json(try_or!(ask(&s, &headers, &bytes, false).await)).into_response()
+pub async fn browse(
+    State(s): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    Json(try_or!(ask(&s, &p, &headers, &bytes, false).await)).into_response()
 }

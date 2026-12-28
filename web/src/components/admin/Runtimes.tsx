@@ -1,5 +1,5 @@
 import { lines as failureLines } from "../../data/client";
-import { useGateways } from "../../data/useGateways";
+import { useRuntimes } from "../../data/useRuntimes";
 import { verdictTone } from "../../lib/tone";
 import { Pill } from "../Pill";
 
@@ -9,7 +9,7 @@ import { Pill } from "../Pill";
  * change here: only whether it is doing it.
  */
 export function Runtimes({ onUnauthorised }: { onUnauthorised: () => void }) {
-  const { view, failure } = useGateways(onUnauthorised);
+  const { view, failure } = useRuntimes(onUnauthorised);
   if (view === null) {
     return <p className="lines__empty">{failure ? failureLines(failure).join(" ") : "Reading…"}</p>;
   }
@@ -26,8 +26,8 @@ export function Runtimes({ onUnauthorised }: { onUnauthorised: () => void }) {
           </thead>
           <tbody>
             {view.rows.map((row) => (
-              <tr key={row.gateway_id} className={row.attention ? "table__row--attention" : undefined}>
-                <td data-label="Runtime" className="lines__root table__long">{row.gateway_id}</td>
+              <tr key={row.id} className={row.attention ? "table__row--attention" : undefined}>
+                <td data-label="Runtime" className="lines__root table__long">{row.id}</td>
                 <td data-label="Asked for" className="lines__rev">{row.desired_revision ?? "—"}</td>
                 <td data-label="Running" className="lines__rev">{row.running_revision ?? "—"}</td>
                 <td data-label="State" className="table__long">

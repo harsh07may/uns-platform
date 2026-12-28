@@ -1,0 +1,220 @@
+//! Every `/v1` endpoint, in one table: what it is called, where it belongs,
+//! who may use it and what it does.
+//!
+//! The router, the check in front of each handler and the description served at
+//! `/v1/openapi.json` are all made from it, so an endpoint cannot exist without
+//! saying who may call it, and the description cannot fall behind.
+
+use std::sync::Arc;
+
+use axum::extract::{Request, State};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{self, MethodRouter};
+use axum::Router;
+
+use crate::connections::http as connections;
+use crate::http::{self as data, AppState};
+use crate::identity::role::Permission;
+use crate::identity::{admin, authenticate, http as identity, require};
+use crate::{lines, openapi, runtimes};
+
+/// The part of the product an endpoint belongs to. The console uses the same
+/// words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Label {
+    Connections,
+    Lines,
+    Data,
+    Access,
+    System,
+}
+
+impl Label {
+    pub const ALL: [Label; 5] = [
+        Label::Connections,
+        Label::Lines,
+        Label::Data,
+        Label::Access,
+        Label::System,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Label::Connections => "Connections",
+            Label::Lines => "Lines",
+            Label::Data => "Data",
+            Label::Access => "Access",
+            Label::System => "System",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            Label::Connections => "The devices that are read, and what is read from each.",
+            Label::Lines => "What signals mean: the names, units and places they have in the tree.",
+            Label::Data => "Current values and stored history.",
+            Label::Access => "Signing in, people and API tokens.",
+            Label::System => "The programs behind it, and who did what.",
+        }
+    }
+}
+
+/// Who may call an endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// Anybody: it is how somebody signs in, or out.
+    Open,
+    SignedIn,
+    Needs(Permission),
+}
+
+pub struct Endpoint {
+    pub label: Label,
+    pub method: &'static str,
+    pub path: &'static str,
+    pub access: Access,
+    pub summary: &'static str,
+    /// What may follow the `?`: a name, and what it does.
+    pub query: &'static [(&'static str, &'static str)],
+    /// A body it accepts.
+    pub example: Option<&'static str>,
+    handler: MethodRouter<Arc<AppState>>,
+}
+
+impl Endpoint {
+    fn query(mut self, query: &'static [(&'static str, &'static str)]) -> Self {
+        self.query = query;
+        self
+    }
+
+    fn example(mut self, body: &'static str) -> Self {
+        self.example = Some(body);
+        self
+    }
+}
+
+/// `get(Label, "/v1/…", access, "What it does", handler)`, for each method.
+macro_rules! methods {
+    ($($name:ident $method:literal),*) => {$(
+        fn $name<H, T>(
+            label: Label,
+            path: &'static str,
+            access: Access,
+            summary: &'static str,
+            handler: H,
+        ) -> Endpoint
+        where
+            H: axum::handler::Handler<T, Arc<AppState>>,
+            T: 'static,
+        {
+            Endpoint {
+                label, method: $method, path, access, summary,
+                query: &[], example: None, handler: routing::$name(handler),
+            }
+        }
+    )*};
+}
+methods!(get "get", post "post", put "put", patch "patch", delete "delete");
+
+pub fn all() -> Vec<Endpoint> {
+    use Access::{Needs, Open, SignedIn};
+    use Label::{Access as People, Connections, Data, Lines, System};
+    use Permission::{AuditRead, ConnectionWrite, DataRead, LineWrite, TokenAdmin, UserAdmin};
+
+    const CONFIRM: &[(&str, &str)] = &[(
+        "confirm",
+        "`true` to go ahead although a running line loses signals",
+    )];
+
+    vec![
+        get(Connections, "/v1/connections", Needs(DataRead), "List the devices and how each is doing", connections::list),
+        post(Connections, "/v1/connections", Needs(ConnectionWrite), "Add a device", connections::create)
+            .example(include_str!("examples/connection.json")),
+        get(Connections, "/v1/connections/{id}", Needs(DataRead), "One device, with its signals", connections::get),
+        put(Connections, "/v1/connections/{id}", Needs(ConnectionWrite), "Change a device", connections::update)
+            .query(CONFIRM)
+            .example(r#"{"version": 1, "name": "Press 1", "enabled": false}"#),
+        delete(Connections, "/v1/connections/{id}", Needs(ConnectionWrite), "Delete a device; its history stays", connections::delete)
+            .query(CONFIRM),
+        post(Connections, "/v1/connections:test", Needs(ConnectionWrite), "Try a device without saving it", connections::test)
+            .example(include_str!("examples/device.json")),
+        post(Connections, "/v1/connections:browse", Needs(ConnectionWrite), "List what a device has to read", connections::browse)
+            .example(include_str!("examples/device.json")),
+
+        get(Lines, "/v1/lines", Needs(DataRead), "List the lines: what each should run and what it runs", lines::list),
+        post(Lines, "/v1/lines:validate", Needs(LineWrite), "Check a line without storing it", lines::validate)
+            .example(include_str!("examples/line.json")),
+        post(Lines, "/v1/lines/revisions", Needs(LineWrite), "Store a line without starting it", lines::store_draft)
+            .example(include_str!("examples/line.json")),
+        get(Lines, "/v1/lines/revisions/{revision}", Needs(DataRead), "One revision of a line, as it was stored", lines::get),
+        delete(Lines, "/v1/lines/revisions/{revision}", Needs(LineWrite), "Delete a revision that was never started", lines::delete),
+        post(Lines, "/v1/lines/revisions/{revision}/activate", Needs(LineWrite), "Start a revision in place of the one that runs", lines::activate),
+
+        get(Data, "/v1/overview", Needs(DataRead), "The tree with its newest values, and how fresh they are", data::overview),
+        get(Data, "/v1/history", Needs(DataRead), "Stored values of one topic", data::history)
+            .query(&[
+                ("topic", "the topic, in full; required"),
+                ("from", "RFC 3339; an hour before `to` if left out"),
+                ("to", "RFC 3339; now if left out"),
+                ("limit", "at most this many values, up to 5000"),
+            ]),
+
+        get(People, "/v1/setup", Open, "Whether the first administrator is still to be made", identity::get_setup),
+        post(People, "/v1/setup", Open, "Make the first administrator; works once", identity::post_setup)
+            .example(r#"{"email": "first@example.com", "name": "First", "password": "at least twelve characters"}"#),
+        post(People, "/v1/session", Open, "Sign in", identity::post_session)
+            .example(r#"{"email": "first@example.com", "password": "at least twelve characters"}"#),
+        delete(People, "/v1/session", Open, "Sign out", identity::delete_session),
+        get(People, "/v1/me", SignedIn, "Who is asking, and what they may do", identity::get_me),
+        get(People, "/v1/users", Needs(UserAdmin), "List the people", admin::list_users),
+        post(People, "/v1/users", Needs(UserAdmin), "Add a person", admin::create_user)
+            .example(r#"{"email": "ada@example.com", "name": "Ada", "role": "editor", "password": "a temporary password"}"#),
+        patch(People, "/v1/users/{id}", Needs(UserAdmin), "Change a person's name or role, or shut them out", admin::update_user)
+            .example(r#"{"role": "viewer", "disabled": false}"#),
+        post(People, "/v1/users/{id}/password", SignedIn, "Change your own password, or as an administrator anybody's", admin::set_password)
+            .example(r#"{"current": "the old password", "password": "at least twelve characters"}"#),
+        get(People, "/v1/tokens", Needs(TokenAdmin), "List the API tokens", admin::list_tokens),
+        post(People, "/v1/tokens", Needs(TokenAdmin), "Make an API token; it is shown once", admin::create_token)
+            .example(r#"{"name": "reporting", "role": "viewer"}"#),
+        delete(People, "/v1/tokens/{id}", Needs(TokenAdmin), "Revoke an API token", admin::revoke_token),
+
+        get(System, "/v1/runtimes", Needs(DataRead), "The programs that read the devices, and whether they keep up", runtimes::list),
+        get(System, "/v1/audit", Needs(AuditRead), "Who changed what, newest first", admin::list_audit)
+            .query(&[
+                ("limit", "at most this many entries, up to 500"),
+                ("before", "an entry's id, for the ones older than it"),
+            ]),
+        get(System, "/v1/openapi.json", SignedIn, "This description", openapi::serve),
+    ]
+}
+
+/// The routes, each behind the check its entry asks for.
+pub fn routes(state: &Arc<AppState>) -> Router<Arc<AppState>> {
+    all().into_iter().fold(Router::new(), |router, e| {
+        let check = middleware::from_fn_with_state((Arc::clone(state), e.access), check);
+        router.route(e.path, e.handler.route_layer(check))
+    })
+}
+
+/// Lets a request through to its handler with who is asking attached, for the
+/// handler to take as a [`crate::identity::Principal`].
+async fn check(
+    State((s, access)): State<(Arc<AppState>, Access)>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    if access != Access::Open {
+        let who = match authenticate(request.headers(), &s).await {
+            Ok(p) => p,
+            Err(refused) => return refused,
+        };
+        if let Access::Needs(permission) = access {
+            if let Err(refused) = require(&who, permission) {
+                return refused;
+            }
+        }
+        request.extensions_mut().insert(who);
+    }
+    next.run(request).await.into_response()
+}

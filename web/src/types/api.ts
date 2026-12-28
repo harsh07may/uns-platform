@@ -11,8 +11,8 @@ import type { UnsEnvelope } from "./uns-envelope";
 
 export type Protocol = "opcua" | "modbus_tcp" | "mqtt";
 
-export interface GatewaySummary {
-  gateway_id: string;
+export interface RuntimeSummary {
+  id: string;
   /** From retained `_meta/<gw>/health`, so this is current, not stored. */
   health: Health | null;
   /** Revision on `config/<gw>/desired`. */
@@ -91,7 +91,7 @@ export interface Freshness {
   served_at: string;
 }
 
-export interface ModelSummary {
+export interface LineSummary {
   revision: string;
   root: string;
   attribute_count: number;
@@ -101,9 +101,9 @@ export interface ModelSummary {
 
 export interface Overview {
   site: string;
-  gateways: GatewaySummary[];
+  runtimes: RuntimeSummary[];
   /** One per model attribute that has a stored value. */
   readings: Reading[];
-  models: ModelSummary[];
+  lines: LineSummary[];
   freshness: Freshness;
 }

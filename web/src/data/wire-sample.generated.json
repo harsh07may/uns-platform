@@ -1,8 +1,8 @@
 {
   "site": "plant-1",
-  "gateways": [
+  "runtimes": [
     {
-      "gateway_id": "gw_lab_1",
+      "id": "gw_lab_1",
       "health": {
         "clock_skew_ms": 12,
         "config_revision": 6,
@@ -59,7 +59,7 @@
       "seq": 41
     }
   ],
-  "models": [
+  "lines": [
     {
       "revision": "rig-2026-12-02",
       "root": "demo/lab/assembly/line1",

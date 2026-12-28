@@ -113,13 +113,13 @@ for (const s of allSources) {
   byGateway.get(s.gateway_id).push(s);
 }
 
-const gateways = [...byGateway.entries()].map(([gateway_id, sources], i) => {
+const runtimes = [...byGateway.entries()].map(([id, sources], i) => {
   // The second gateway has not adopted its newest configuration, so the
   // mismatch state is visible rather than theoretical.
   const desired = 7 + i;
   const reported = i === 1 ? desired - 1 : desired;
   return {
-    gateway_id,
+    id,
     health: {
       status: "online",
       age_ms: 4_000,
@@ -156,9 +156,9 @@ function exampleStatesOf(model) {
 
 const out = {
   site: "plant-1",
-  gateways,
+  runtimes,
   readings: models.flatMap(({ model }) => readingsOf(model)),
-  models: models.map(({ model }) => ({
+  lines: models.map(({ model }) => ({
     revision: model.revision,
     root: model.root,
     attribute_count: model.attributes.length,
@@ -181,7 +181,7 @@ export const rawFixture = ${JSON.stringify(out, null, 2)} as const;
 `,
 );
 console.log(
-  `fixture: ${out.gateways.length} gateways, ${allSources.length} sources, ` +
-    `${out.readings.length} readings, ${out.models.length} models, ` +
+  `fixture: ${out.runtimes.length} runtimes, ${allSources.length} sources, ` +
+    `${out.readings.length} readings, ${out.lines.length} lines, ` +
     `${Object.keys(out.example_states).length} enumerated tags`,
 );

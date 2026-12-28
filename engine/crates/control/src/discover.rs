@@ -28,8 +28,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
 use tokio::sync::{oneshot, Mutex};
@@ -37,8 +36,8 @@ use tokio::sync::{oneshot, Mutex};
 use modelling::schema::{Action, Outcome};
 
 use crate::http::AppState;
+use crate::lines::actor;
 use crate::metrics::{self, Id};
-use crate::write::actor;
 
 /// How long a gateway is given to answer.
 ///
@@ -215,61 +214,13 @@ fn correlation_id() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// What a submitted body may not set for itself.
-///
-/// The gateway id comes from the path, and the correlation id is this
-/// service's to mint: a caller that chose its own could collide with another
-/// caller's outstanding browse, or -- choosing one already outstanding -- be
-/// handed somebody else's answer. The body carries the connection; the
-/// addressing is ours.
-const OURS_TO_SET: [&str; 2] = ["gateway_id", "correlation_id"];
-
-/// Builds the request to publish from what the caller submitted.
-///
-/// Separated from the handler because it is the decision worth testing: which
-/// fields the caller owns, which this service owns, and what a caller is told
-/// when it tries to set one of ours.
-pub fn request_from(body: &Value, gateway: &str, correlation: &str) -> Result<Value, Vec<String>> {
-    let Some(obj) = body.as_object() else {
-        return Err(vec!["the body must be a JSON object".to_string()]);
-    };
-
-    let mut problems: Vec<String> = Vec::new();
-    for key in OURS_TO_SET {
-        if obj.contains_key(key) {
-            problems.push(format!(
-                "{key} is set by this service, not by the caller: the gateway comes \
-                 from the path and the correlation id has to be unique across \
-                 everyone browsing at once"
-            ));
-        }
-    }
-    if !problems.is_empty() {
-        return Err(problems);
-    }
-
-    for settings in obj.values().filter_map(Value::as_object) {
-        if settings.contains_key(SEALED) {
-            return Err(vec![format!(
-                "{SEALED} is not the caller's to send: a runtime would open it for \
-                 whatever address came with it"
-            )]);
-        }
-    }
-    address(body, gateway, correlation)
-}
-
 const SEALED: &str = "password_sealed";
 
 /// Puts the addressing on a request and holds it to the contract.
-fn address(body: &Value, gateway: &str, correlation: &str) -> Result<Value, Vec<String>> {
-    let Some(obj) = body.as_object() else {
-        return Err(vec!["the body must be a JSON object".to_string()]);
-    };
-    let mut out = obj.clone();
-    out.insert("gateway_id".to_string(), json!(gateway));
-    out.insert("correlation_id".to_string(), json!(correlation));
-    let doc = Value::Object(out);
+fn address(question: &Value, gateway: &str, correlation: &str) -> Result<Value, Vec<String>> {
+    let mut doc = question.clone();
+    doc["gateway_id"] = json!(gateway);
+    doc["correlation_id"] = json!(correlation);
 
     // The same schema and hand-written rules the gateway will apply, so a
     // request that could never be answered is refused here, where the person
@@ -277,48 +228,6 @@ fn address(body: &Value, gateway: &str, correlation: &str) -> Result<Value, Vec<
     // refusal on a topic nobody is reading.
     contracts::discovery::validate_request(&doc)?;
     Ok(doc)
-}
-
-/// `POST /v1/gateways/{id}/discover`
-pub async fn post_discover(
-    State(s): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(gateway): Path<String>,
-    body: axum::body::Bytes,
-) -> Response {
-    let principal = match crate::identity::guard(
-        &headers,
-        &s,
-        crate::identity::role::Permission::ConnectionWrite,
-    )
-    .await
-    {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
-    metrics::inc(&s.figures, Id::DiscoveriesRequested);
-
-    let submitted: Value = match serde_json::from_slice(&body) {
-        Ok(v) => v,
-        Err(e) => {
-            let why = format!("the body is not JSON: {e}");
-            record(&s, &principal, &gateway, Outcome::Refused, &why, None).await;
-            return (StatusCode::BAD_REQUEST, axum::Json(json!({ "error": why }))).into_response();
-        }
-    };
-
-    let correlation = correlation_id();
-    let request = match request_from(&submitted, &gateway, &correlation) {
-        Ok(r) => r,
-        Err(problems) => return refuse(&s, &principal, &gateway, &submitted, problems).await,
-    };
-    match answer(&s, &principal, &gateway, &correlation, request).await {
-        // The gateway's document, passed through whole. This service adds
-        // nothing to it: anything it computed here would be a second opinion
-        // about a device it cannot see.
-        Ok(doc) => (StatusCode::OK, axum::Json(doc)).into_response(),
-        Err(r) => r,
-    }
 }
 
 /// Asks a runtime about a connection this service put together itself, stored
@@ -527,7 +436,7 @@ async fn record(
         d
     });
     let audit = actor(p, document.as_ref());
-    crate::write::record_attempt(s, Action::Discover, gateway, outcome, detail, Some(&audit)).await;
+    crate::lines::record_attempt(s, Action::Discover, gateway, outcome, detail, Some(&audit)).await;
 }
 
 #[cfg(test)]
@@ -548,7 +457,7 @@ mod tests {
 
     #[test]
     fn a_request_is_the_callers_connection_with_our_addressing() {
-        let doc = request_from(&opcua_body(), "gw_lab_1", "0f8c2a4b6d1e3f50").unwrap();
+        let doc = address(&opcua_body(), "gw_lab_1", "0f8c2a4b6d1e3f50").unwrap();
         assert_eq!(doc["gateway_id"], json!("gw_lab_1"));
         assert_eq!(doc["correlation_id"], json!("0f8c2a4b6d1e3f50"));
         assert_eq!(doc["source_id"], json!("rig_plc"));
@@ -557,23 +466,6 @@ mod tests {
             json!("opc.tcp://testserver:4840"),
             "the connection must reach the gateway unchanged"
         );
-    }
-
-    /// A caller choosing its own correlation id could pick one already
-    /// outstanding and be handed somebody else's answer -- about somebody
-    /// else's device.
-    #[test]
-    fn a_caller_may_not_address_its_own_request() {
-        for key in OURS_TO_SET {
-            let mut body = opcua_body();
-            body[key] = json!("gw_somebody_else");
-            let problems = request_from(&body, "gw_lab_1", "0f8c2a4b6d1e3f50")
-                .expect_err("setting our fields must be refused");
-            assert!(
-                problems.iter().any(|p| p.contains(key)),
-                "the refusal must name {key}, got {problems:?}"
-            );
-        }
     }
 
     #[test]
@@ -590,7 +482,7 @@ mod tests {
                 "security_mode": "None"
             }
         });
-        let problems = request_from(&body, "gw1", "0f8c2a4b6d1e3f50")
+        let problems = address(&body, "gw1", "0f8c2a4b6d1e3f50")
             .expect_err("modbus with a connection object must be refused");
         assert!(
             problems.iter().any(|p| p.contains("no discovery")),
@@ -607,16 +499,8 @@ mod tests {
                 "security_mode": "None"
             }
         });
-        request_from(&bad_endpoint, "gw1", "0f8c2a4b6d1e3f50")
+        address(&bad_endpoint, "gw1", "0f8c2a4b6d1e3f50")
             .expect_err("an endpoint that is not opc.tcp:// must be refused");
-    }
-
-    #[test]
-    fn a_body_that_is_not_an_object_is_refused() {
-        for body in [json!([1, 2, 3]), json!("browse please"), json!(7)] {
-            request_from(&body, "gw1", "0f8c2a4b6d1e3f50")
-                .expect_err("only an object can carry a connection");
-        }
     }
 
     #[test]

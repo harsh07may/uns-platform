@@ -69,7 +69,7 @@ export function readSignIn(
   return { error: said(body, `sign in failed (${status})`) };
 }
 
-/** Exact match: `model:write` is not `model:writer`. */
+/** Exact match: `line:write` is not `line:writer`. */
 export function can(me: Me | null, permission: string): boolean {
   return me !== null && me.permissions.includes(permission);
 }

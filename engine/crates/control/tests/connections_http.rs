@@ -427,24 +427,6 @@ async fn a_viewer_reads_and_an_editor_writes_and_the_trail_says_who() {
     rig.t.drop_schema().await;
 }
 
-/// Two authors of one document would overwrite each other.
-#[tokio::test]
-#[ignore = "needs the compose database"]
-async fn a_runtime_with_connections_takes_no_document_by_hand() {
-    let rig = rig().await;
-    rig.create("Press", speed()).await;
-    let doc = json!({"revision": 9, "gateway_id": "edge", "sources": []});
-    let r = rig.call("PUT", "/v1/gateways/edge/config", Some(doc)).await;
-    assert_eq!(r.status, 409, "{}", r.body);
-    assert!(r.body.contains("connections"), "{}", r.body);
-    let doc = json!({"revision": 9, "gateway_id": "other", "sources": []});
-    let r = rig
-        .call("PUT", "/v1/gateways/other/config", Some(doc))
-        .await;
-    assert_eq!(r.status, 202, "{}", r.body);
-    rig.t.drop_schema().await;
-}
-
 const PASSWORD: &str = "hunter2-and-more";
 
 fn locked(name: &str) -> Value {
@@ -500,7 +482,7 @@ async fn a_password_goes_to_the_runtime_and_nowhere_else() {
     for uri in [
         &uri,
         "/v1/connections",
-        "/v1/gateways/edge/config",
+        "/v1/runtimes",
         "/v1/overview",
         "/v1/audit",
     ] {
@@ -592,27 +574,20 @@ async fn a_stored_password_is_kept_replaced_or_taken_away() {
 #[ignore = "needs the compose database"]
 async fn a_sealed_password_is_not_accepted_from_outside() {
     let rig = rig().await;
-    let opcua = json!({"endpoint": "opc.tcp://mine:4840", "security_policy": "Basic256Sha256",
+    let settings = json!({"endpoint": "opc.tcp://mine:4840", "security_policy": "Basic256Sha256",
         "security_mode": "SignAndEncrypt", "username": "reader", "password_sealed": "v1.c2VhbGVk"});
-    let r = rig
-        .call(
-            "POST",
-            "/v1/gateways/edge/discover",
-            Some(json!({"source_id": "x", "protocol": "opcua", "opcua": opcua})),
-        )
-        .await;
-    assert_eq!(r.status, 422, "{}", r.body);
-    let mut source = opcua.clone();
-    source["tags"] = json!(["a"]);
-    let r = rig
-        .call(
-            "PUT",
-            "/v1/gateways/other/config",
-            Some(json!({"revision": 1, "gateway_id": "other",
-        "sources": [{"source_id": "x", "protocol": "opcua", "opcua": source}]})),
-        )
-        .await;
-    assert_eq!(r.status, 422, "{}", r.body);
+    let ask = json!({"protocol": "opcua", "settings": settings});
+    let mut save = ask.clone();
+    save["name"] = json!("Mine");
+    for (uri, body) in [
+        ("/v1/connections:test", &ask),
+        ("/v1/connections:browse", &ask),
+        ("/v1/connections", &save),
+    ] {
+        let r = rig.call("POST", uri, Some(body.clone())).await;
+        assert_eq!(r.status, 422, "{uri}: {}", r.body);
+        assert!(r.body.contains("beside the settings"), "{uri}: {}", r.body);
+    }
     assert!(rig.sent.published().is_empty());
     rig.t.drop_schema().await;
 }
@@ -876,12 +851,14 @@ async fn a_refused_model_takes_nobody_elses_device_with_it() {
         "../../../../schemas/examples/valid/model/minimal.json"
     ))
     .unwrap();
-    let r = rig.call("POST", "/v1/models", Some(model.clone())).await;
+    let r = rig
+        .call("POST", "/v1/lines/revisions", Some(model.clone()))
+        .await;
     assert_eq!(r.status, 201, "{}", r.body);
     for i in 0..40 {
         let name = format!("Press {i}");
         let (again, c) = tokio::join!(
-            rig.call("POST", "/v1/models", Some(model.clone())),
+            rig.call("POST", "/v1/lines/revisions", Some(model.clone())),
             rig.create(&name, speed()),
         );
         assert_eq!(again.status, 409, "{}", again.body);
@@ -957,5 +934,53 @@ async fn a_password_from_the_environment_is_guarded_like_a_stored_one() {
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(json_of(&r)["has_password"], false);
+    rig.t.drop_schema().await;
+}
+
+/// Somebody copies these off the API page, so each has to work as it stands.
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn every_example_in_the_description_is_accepted() {
+    let rig = rig().await;
+    let doc = json_of(&rig.call("GET", "/v1/openapi.json", None).await);
+    // Setting up comes first: it makes the person who signs in.
+    let mut paths: Vec<_> = doc["paths"].as_object().unwrap().iter().collect();
+    paths.sort_by_key(|(path, _)| *path != "/v1/setup");
+    let mut tried = 0;
+    for (path, methods) in paths {
+        for (method, op) in methods.as_object().unwrap() {
+            let example = &op["requestBody"]["content"]["application/json"]["example"];
+            // Your own password, with a session; `identity_http` changes one.
+            if example.is_null() || path == "/v1/users/{id}/password" {
+                continue;
+            }
+            tried += 1;
+            let asked = path.contains(":test") || path.contains(":browse");
+            let answers = asked.then(|| runtime_answers(&rig, "ok", None));
+            // The first person is the only administrator, and has to stay one.
+            let id = if path.starts_with("/v1/users") {
+                "2"
+            } else {
+                "1"
+            };
+            let uri = path.replace("{id}", id);
+            let r = rig
+                .call(&method.to_uppercase(), &uri, Some(example.clone()))
+                .await;
+            assert!(
+                r.status.is_success(),
+                "{method} {uri}: {} {}",
+                r.status,
+                r.body
+            );
+            if let Some(answers) = answers {
+                answers.await.unwrap();
+            }
+            if path == "/v1/lines:validate" {
+                assert_eq!(json_of(&r)["valid"], true, "{}", r.body);
+            }
+        }
+    }
+    assert_eq!(tried, 11);
     rig.t.drop_schema().await;
 }

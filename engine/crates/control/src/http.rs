@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::extract::{Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
@@ -19,14 +19,14 @@ use tokio::sync::RwLock;
 use tokio_postgres::Client;
 
 use crate::cache::Cache;
+use crate::endpoints;
 use crate::engine::{self, Loaded};
-use crate::gateways;
 use crate::health::{probed, Link, Readiness, DATABASE_PROBE};
 use crate::metrics::{self, Figures, Id};
 use crate::overview::{assemble, Inputs};
 use crate::publish::Publisher;
+use crate::runtimes;
 use crate::store;
-use crate::write;
 
 pub struct AppState {
     /// For single statements only; see `transactions`.
@@ -44,8 +44,6 @@ pub struct AppState {
     /// Reachability warns about a model rooted outside them; empty means the
     /// question cannot be answered and the check is not made.
     pub writable_roots: Vec<String>,
-    /// Whose name goes in the audit trail. One shared token, so one label
-    /// until a UI has sessions; the column takes a user id unchanged.
     /// `Secure` on the session cookie: set when the console is served over TLS.
     pub secure_cookies: bool,
     /// Failed sign-ins per email.
@@ -70,90 +68,13 @@ pub struct AppState {
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
-    Router::new()
+    endpoints::routes(&state)
         // Both unauthenticated, as everywhere else in this stack: a probe
         // runs before anything has a token, and a scrape is a sidecar. What
         // they reveal is this service's own state -- counts and whether its
         // dependencies answer -- not a plant's configuration or its data.
         .route("/healthz", get(healthz))
         .route("/metrics", get(metrics_scrape))
-        .route("/v1/overview", get(overview))
-        .route("/v1/history", get(history))
-        // The model lifecycle. `models:validate` is a literal path, not a
-        // capture: axum captures with braces, so the colon is just a
-        // character, and this reads as the sub-resource it is.
-        // Identity. Setup and sign-in are the only /v1 routes that take no
-        // credential: they are how one is obtained.
-        .route(
-            "/v1/setup",
-            get(crate::identity::http::get_setup).post(crate::identity::http::post_setup),
-        )
-        .route(
-            "/v1/session",
-            post(crate::identity::http::post_session).delete(crate::identity::http::delete_session),
-        )
-        .route("/v1/me", get(crate::identity::http::get_me))
-        .route(
-            "/v1/users",
-            get(crate::identity::admin::list_users).post(crate::identity::admin::create_user),
-        )
-        .route("/v1/users/{id}", patch(crate::identity::admin::update_user))
-        .route(
-            "/v1/users/{id}/password",
-            post(crate::identity::admin::set_password),
-        )
-        .route(
-            "/v1/tokens",
-            get(crate::identity::admin::list_tokens).post(crate::identity::admin::create_token),
-        )
-        .route(
-            "/v1/tokens/{id}",
-            delete(crate::identity::admin::revoke_token),
-        )
-        .route("/v1/audit", get(crate::identity::admin::list_audit))
-        .route("/v1/lines", get(write::lines))
-        .route("/v1/models", post(write::post_model))
-        .route("/v1/models:validate", post(write::validate_model))
-        .route(
-            "/v1/models/{revision}",
-            get(write::get_model).delete(write::delete_model),
-        )
-        .route(
-            "/v1/models/{revision}/activate",
-            post(write::activate_model),
-        )
-        // Connections: what a person sets up. Each runtime's configuration is
-        // compiled from them; see `connections`.
-        .route(
-            "/v1/connections",
-            get(crate::connections::http::list).post(crate::connections::http::create),
-        )
-        .route("/v1/connections:test", post(crate::connections::http::test))
-        .route(
-            "/v1/connections:browse",
-            post(crate::connections::http::browse),
-        )
-        .route(
-            "/v1/connections/{id}",
-            get(crate::connections::http::get)
-                .put(crate::connections::http::update)
-                .delete(crate::connections::http::delete),
-        )
-        // The gateway half. `PUT` is the only write this service makes to the
-        // broker; everything else here reads what the broker retains.
-        .route("/v1/gateways", get(gateways::gateways))
-        .route(
-            "/v1/gateways/{gateway_id}/config",
-            get(gateways::get_config).put(gateways::put_config),
-        )
-        // Discovery. `POST` because it makes the gateway do something, even
-        // though it stores nothing: a browse dials a device and reads its
-        // address space, which is neither safe nor idempotent in the sense
-        // `GET` promises.
-        .route(
-            "/v1/gateways/{gateway_id}/discover",
-            post(crate::discover::post_discover),
-        )
         .with_state(state)
 }
 
@@ -202,7 +123,7 @@ async fn metrics_scrape(State(s): State<Arc<AppState>>) -> Response {
     }
     let (behind, silent, loaded) = {
         let cache = s.cache.read().await;
-        let (behind, silent) = gateways::lagging(&cache);
+        let (behind, silent) = runtimes::lagging(&cache);
         (behind, silent, Loaded::of(&cache))
     };
     metrics::set(&s.figures, Id::GatewaysBehind, behind);
@@ -247,18 +168,7 @@ fn db_error(e: tokio_postgres::Error) -> Response {
         .into_response()
 }
 
-async fn overview(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    // `write::authorised` rather than `bearer_ok` directly: it counts the
-    // refusals, and a token that stopped working is the same incident whether
-    // it was reading or writing.
-    let _principal =
-        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::DataRead)
-            .await
-        {
-            Ok(p) => p,
-            Err(r) => return r,
-        };
-
+pub async fn overview(State(s): State<Arc<AppState>>) -> Response {
     let models = match store::models(&s.db).await {
         Ok(v) => v,
         Err(e) => return db_error(e),
@@ -341,19 +251,7 @@ pub fn resolve_window(
     Ok((from, to, limit))
 }
 
-async fn history(
-    State(s): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Query(q): Query<HistoryQuery>,
-) -> Response {
-    let _principal =
-        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::DataRead)
-            .await
-        {
-            Ok(p) => p,
-            Err(r) => return r,
-        };
-
+pub async fn history(State(s): State<Arc<AppState>>, Query(q): Query<HistoryQuery>) -> Response {
     let (from, to, limit) = match resolve_window(&q, Utc::now()) {
         Ok(v) => v,
         Err(e) => {
