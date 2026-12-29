@@ -121,7 +121,9 @@ break-glass; the audit trail names it `token:bootstrap`. Integrations get their
 own tokens, with a role each, under **Admin → API tokens**.
 
 Devices are added under **Devices**, lines edited under **Lines**, and the values
-are in the **Data Catalog**.
+are in the **Data Catalog**. **Live Data** draws up to eight tags of a line over
+time, from `/v1/history/chart`: at most a few hundred points however long the
+time is, each with the lowest and highest reading behind it.
 
 nginx serves the built bundle and proxies `/v1` to the control API on the same
 origin, so the console calls its API exactly as it does under `npm run dev`.

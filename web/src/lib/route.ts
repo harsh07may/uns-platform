@@ -5,17 +5,29 @@ export type AdminSection = "people" | "tokens" | "runtimes" | "storage" | "audit
 export type Route =
   | { page: "devices"; at: "list" | "new" | number }
   | { page: "lines" }
-  | { page: "monitor" }
+  /** A folder or a tag of the catalog; "" is wherever it opens. */
+  | { page: "monitor"; path: string }
+  | { page: "live" }
   | { page: "admin"; section: AdminSection };
 
 export type Page = Route["page"];
 
 const SECTIONS: readonly string[] = ["people", "tokens", "runtimes", "storage", "audit", "api"];
 
+/** A segment as it was typed, if somebody typed half an escape. */
+function decoded(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 /** What an address means. One that means nothing is the data, which is
  *  what somebody most often wants. */
 export function routeOf(pathname: string): Route {
-  const [page, rest, which = ""] = pathname.split("/").filter((s) => s.length > 0);
+  const segments = pathname.split("/").filter((s) => s.length > 0);
+  const [page, rest, which = ""] = segments;
   if (page === "onboarding") {
     if (rest === "lines") return { page: "lines" };
     if (which === "new") return { page: "devices", at: "new" };
@@ -24,7 +36,9 @@ export function routeOf(pathname: string): Route {
   if (page === "admin") {
     return { page, section: SECTIONS.includes(rest ?? "") ? (rest as AdminSection) : "people" };
   }
-  return { page: "monitor" };
+  if (page === "live-data") return { page: "live" };
+  if (page === "monitor") return { page, path: segments.slice(1).map(decoded).join("/") };
+  return { page: "monitor", path: "" };
 }
 
 export function pathOf(route: Route): string {
@@ -34,7 +48,9 @@ export function pathOf(route: Route): string {
     case "lines":
       return "/onboarding/lines";
     case "monitor":
-      return "/monitor";
+      return ["/monitor", ...route.path.split("/").filter((s) => s.length > 0).map(encodeURIComponent)].join("/");
+    case "live":
+      return "/live-data";
     case "admin":
       return route.section === "people" ? "/admin" : `/admin/${route.section}`;
   }

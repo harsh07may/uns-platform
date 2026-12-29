@@ -29,6 +29,7 @@ macro_rules! try_or {
 pub mod api;
 pub mod auth;
 pub mod cache;
+pub mod chart;
 pub mod connections;
 pub mod discover;
 pub mod endpoints;

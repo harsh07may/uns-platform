@@ -4,7 +4,9 @@ import { pathOf, routeOf, type Route } from "./route.ts";
 
 test("every place has an address that leads back to it", () => {
   const places: Route[] = [
-    { page: "monitor" },
+    { page: "monitor", path: "" },
+    { page: "monitor", path: "plant-1/hall/50% mix/temp °C?" },
+    { page: "live" },
     { page: "lines" },
     { page: "devices", at: "list" },
     { page: "devices", at: "new" },
@@ -19,16 +21,18 @@ test("every place has an address that leads back to it", () => {
 });
 
 test("an address that means nothing still shows something", () => {
-  assert.deepEqual(routeOf("/nowhere"), { page: "monitor" });
+  assert.deepEqual(routeOf("/nowhere"), { page: "monitor", path: "" });
   assert.deepEqual(routeOf("/onboarding/devices/abc"), { page: "devices", at: "list" });
   assert.deepEqual(routeOf("/admin/secrets"), { page: "admin", section: "people" });
   assert.deepEqual(routeOf("/onboarding/lines/"), { page: "lines" });
+  assert.deepEqual(routeOf("/monitor/plant/50%"), { page: "monitor", path: "plant/50%" });
 });
 
 test("each page has a plain address", () => {
   assert.equal(pathOf({ page: "devices", at: "list" }), "/onboarding/devices");
   assert.equal(pathOf({ page: "lines" }), "/onboarding/lines");
-  assert.equal(pathOf({ page: "monitor" }), "/monitor");
+  assert.equal(pathOf({ page: "monitor", path: "" }), "/monitor");
+  assert.equal(pathOf({ page: "monitor", path: "plant/is it 5%?" }), "/monitor/plant/is%20it%205%25%3F");
   assert.equal(pathOf({ page: "admin", section: "people" }), "/admin");
 });
 

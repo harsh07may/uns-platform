@@ -303,8 +303,7 @@ pub async fn hourly(
             "SELECT * FROM (
                  SELECT h.hour, h.unit, h.readings, h.min, h.max, h.average, h.first, h.last
                    FROM samples_hourly h
-                   JOIN topics t ON t.id = h.topic_id
-                  WHERE t.topic = $1 AND h.hour >= $2 AND h.hour <= $3
+                  WHERE h.topic_id = (SELECT id FROM topics WHERE topic = $1) AND h.hour >= $2 AND h.hour <= $3
                   ORDER BY h.hour DESC, h.unit
                   LIMIT $4
              ) newest ORDER BY hour ASC, unit",

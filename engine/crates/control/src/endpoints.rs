@@ -17,7 +17,7 @@ use crate::connections::http as connections;
 use crate::http::{self as data, AppState};
 use crate::identity::role::Permission;
 use crate::identity::{admin, authenticate, http as identity, require};
-use crate::{lines, openapi, runtimes, storage};
+use crate::{chart, lines, openapi, runtimes, storage};
 
 /// The part of the product an endpoint belongs to. The console uses the same
 /// words.
@@ -167,6 +167,12 @@ pub fn all() -> Vec<Endpoint> {
                 ("from", "RFC 3339; a week before `to` if left out"),
                 ("to", "RFC 3339; now if left out"),
                 ("limit", "at most this many hours, up to 5000"),
+            ]),
+        get(Data, "/v1/history/chart", Needs(DataRead), "One topic in at most a few hundred points, for a chart", chart::chart)
+            .query(&[
+                ("topic", "the topic, in full; required"),
+                ("from", "RFC 3339; an hour before `to` if left out"),
+                ("to", "RFC 3339; now if left out"),
             ]),
         get(Data, "/v1/storage", Needs(DataRead), "How long values are kept, and how much there is", storage::get),
         put(Data, "/v1/storage", Needs(StorageWrite), "Keep values for this many days, or with `null` for good", storage::put)

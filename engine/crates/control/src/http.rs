@@ -156,7 +156,7 @@ async fn metrics_scrape(State(s): State<Arc<AppState>>) -> Response {
         .into_response()
 }
 
-fn db_error(e: tokio_postgres::Error) -> Response {
+pub(crate) fn db_error(e: tokio_postgres::Error) -> Response {
     // The message can name tables, columns and the connection. It goes to the
     // log, where an operator can read it; the caller gets that something
     // failed, because an error page is not a place to publish schema.
@@ -273,7 +273,7 @@ pub async fn hourly(State(s): State<Arc<AppState>>, Query(q): Query<HistoryQuery
     }
 }
 
-fn bad_request(e: String) -> Response {
+pub(crate) fn bad_request(e: String) -> Response {
     (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response()
 }
 

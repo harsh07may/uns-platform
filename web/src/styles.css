@@ -50,7 +50,8 @@
   --overlay: #01064673;
   --danger: #b92f29;
 
-  /* Categorical slots for enumerated states. Deliberately not the status
+  /* Categorical slots for enumerated states and for the tags of one chart.
+     Deliberately not the status
      colours, which mean one thing each: a state like `filling` is an identity,
      and painting the fourth state of a tag in fault red would tell a controls
      engineer something untrue at a glance. Both sets pass the six checks
@@ -61,6 +62,9 @@
   --slot-2: #008c7a;
   --slot-3: #a8780a;
   --slot-4: #a83fa8;
+  --slot-5: #1e7d1e;
+  --slot-6: #6a3fc4;
+  --slot-7: #c4304f;
   --slot-fg: #ffffff;
 
   --font: "Inter Variable", system-ui, "Segoe UI", sans-serif;
@@ -122,6 +126,9 @@
   --slot-2: #00a888;
   --slot-3: #d28e05;
   --slot-4: #e24d8b;
+  --slot-5: #0aac23;
+  --slot-6: #9887ef;
+  --slot-7: #eb6263;
   --slot-fg: #000116;
 }
 
@@ -510,6 +517,20 @@ button { color: inherit; }
   border-right: 1px solid var(--border);
 }
 
+/* Stays in reach however far down the tree somebody is. */
+.namespace__bar {
+  position: sticky;
+  z-index: 1;
+  top: -12px;
+  display: flex;
+  gap: 16px;
+  margin: -12px -8px 6px;
+  padding: 12px 16px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+}
+
 .main {
   display: flex;
   flex-direction: column;
@@ -556,7 +577,16 @@ button { color: inherit; }
   white-space: nowrap;
 }
 
-.tree-row__count { flex: 0 0 auto; font-size: 12px; font-weight: 400; color: var(--muted); }
+.tree-row__count {
+  flex: 0 0 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
 
 /* --- a branch's tags ---------------------------------------------------- */
 
@@ -569,6 +599,8 @@ button { color: inherit; }
 }
 
 .head .facts { margin-top: 5px; }
+.head__up { padding: 0; border: 0; background: none; color: var(--brand); font: inherit; font-weight: 500; cursor: pointer; }
+.head__up:hover { text-decoration: underline; }
 
 .schedule td {
   height: var(--row);
@@ -584,7 +616,6 @@ button { color: inherit; }
 
 /* A bar down the edge as well as a tint, so the row's own status colours stay
    readable. */
-.schedule tbody tr.picked { background: var(--brand-soft); box-shadow: inset 3px 0 0 var(--brand); }
 
 .cell-tag {
   max-width: 320px;
@@ -754,7 +785,7 @@ button { color: inherit; }
 .form__remove-source { margin-top: 12px; }
 .form__remove-source:hover { color: var(--bad); border-color: var(--bad-line); background: var(--bad-bg); }
 
-.form__remove, .detail__close {
+.form__remove {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -769,7 +800,6 @@ button { color: inherit; }
 }
 
 .form__remove:hover { color: var(--bad); background: var(--bad-bg); }
-.detail__close:hover { color: var(--fg); background: var(--surface-2); }
 
 /* --- fields ------------------------------------------------------------- */
 
@@ -954,7 +984,9 @@ button { color: inherit; }
 }
 
 .detail__head > :first-child { flex: 1 1 320px; min-width: 0; }
-.detail__path { font-family: var(--mono); font-size: 15px; font-weight: 600; color: var(--heading); }
+.detail__now { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.detail__value { font-size: 26px; font-weight: 600; line-height: 1.2; color: var(--heading); overflow-wrap: anywhere; }
+.detail__unit { color: var(--muted); }
 .detail__lineage { margin-top: 3px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .detail__lineage b { white-space: nowrap; }
 .detail__controls { display: flex; align-items: center; gap: 8px; }
@@ -1035,6 +1067,89 @@ button { color: inherit; }
 }
 
 .band__label { fill: var(--slot-fg); font-family: var(--mono); font-size: 11px; }
+
+/* --- live data ---------------------------------------------------------- */
+
+.swatch--0 { background: var(--slot-0); }
+.live__series--0 { color: var(--slot-0); }
+.swatch--1 { background: var(--slot-1); }
+.live__series--1 { color: var(--slot-1); }
+.swatch--2 { background: var(--slot-2); }
+.live__series--2 { color: var(--slot-2); }
+.swatch--3 { background: var(--slot-3); }
+.live__series--3 { color: var(--slot-3); }
+.swatch--4 { background: var(--slot-4); }
+.live__series--4 { color: var(--slot-4); }
+.swatch--5 { background: var(--slot-5); }
+.live__series--5 { color: var(--slot-5); }
+.swatch--6 { background: var(--slot-6); }
+.live__series--6 { color: var(--slot-6); }
+.swatch--7 { background: var(--slot-7); }
+.live__series--7 { color: var(--slot-7); }
+.swatch { flex: 0 0 auto; width: 14px; height: 3px; border-radius: 2px; }
+
+.live__controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 16px; padding: 14px 16px 16px; }
+.live__of { flex: 0 1 260px; }
+.live__times { min-width: 0; }
+.live__times .windows { max-width: 100%; overflow-x: auto; }
+.live__times .windows__btn { flex: 0 0 auto; }
+.live__dates { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; margin-top: 12px; }
+.live__run { display: flex; align-items: center; gap: 6px; min-height: 34px; font-weight: 500; }
+.live__when { margin: -4px 0 -6px; font-size: 13px; color: var(--muted); }
+.live__error { color: var(--bad); }
+
+.live__panel { padding: 12px 0 6px; }
+.live__legend { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 0; padding: 0 16px 6px; list-style: none; font-size: 13px; }
+.live__legend li { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.live__name { padding: 0; border: 0; background: none; color: var(--muted); font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.live__name:hover { color: var(--brand); text-decoration: underline; }
+.live__value { color: var(--muted); }
+.live__value b { color: var(--fg); }
+.live__plot { overflow: hidden; }
+.live__plot svg { display: block; touch-action: pan-y; }
+.live__plot svg:focus-visible { outline-offset: -2px; }
+.live__line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.live__shade { fill: currentColor; stroke: currentColor; opacity: 0.18; }
+.live__series circle { fill: currentColor; stroke: var(--surface); stroke-width: 2; }
+.live__moment { stroke: var(--border-strong); stroke-width: 1; pointer-events: none; }
+.live__note { padding: 4px 16px 6px; font-size: 13px; color: var(--warn); }
+
+.tagpick { position: relative; flex: 1 1 420px; min-width: 0; }
+.tagpick .field__label { display: block; margin-bottom: 4px; }
+.tagpick__box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 36px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctl);
+  background: var(--surface);
+}
+.tagpick__box:focus-within { outline: 2px solid var(--ring); outline-offset: -1px; }
+.tagpick__box input { flex: 1 1 110px; min-width: 0; padding: 0 6px; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+.tagpick__chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 4px 2px 9px; border-radius: 999px; background: var(--brand-soft); font-size: 13px; overflow-wrap: anywhere; }
+.tagpick__chip button { display: inline-flex; padding: 4px; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.tagpick__chip button:hover { color: var(--fg); }
+.tagpick__list {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  max-height: 340px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.tagpick__bar { position: sticky; top: 0; display: flex; justify-content: space-between; gap: 12px; padding: 9px 12px; border-bottom: 1px solid var(--border); background: var(--surface); font-size: 13px; color: var(--muted); }
+.tagpick__row { display: flex; align-items: center; gap: 10px; padding: 7px 12px; cursor: pointer; }
+.tagpick__row:hover { background: var(--surface-2); }
+.tagpick__name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.tagpick__value { flex: 0 0 auto; font-size: 13px; color: var(--muted); }
+.tagpick__none { padding: 14px 12px; color: var(--muted); }
 
 .trend__table-wrap {
   max-height: 320px;

@@ -30,6 +30,7 @@ const WHO: &[(&str, &str, Least)] = &[
     ("get", "/v1/overview", Viewer),
     ("get", "/v1/history", Viewer),
     ("get", "/v1/history/hourly", Viewer),
+    ("get", "/v1/history/chart", Viewer),
     ("get", "/v1/storage", Viewer),
     ("get", "/v1/runtimes", Viewer),
     ("get", "/v1/connections", Viewer),

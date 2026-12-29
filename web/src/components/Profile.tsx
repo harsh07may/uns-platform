@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { Me } from "../data/session";
 import { useTheme } from "../data/useTheme";
 import { initials } from "../lib/initials";
 import { CHOICES } from "../lib/theme";
 import { Icon } from "./Icon";
+import { useDismiss } from "./useDismiss";
 
 /** Who is signed in, and what they can change about that. */
 export function Profile({
@@ -21,26 +22,10 @@ export function Profile({
   const button = useRef<HTMLButtonElement>(null);
   const name = me?.name ?? "";
 
-  // Escape, a click beside it and moving on with the keyboard all close it.
-  useEffect(() => {
-    if (!open) return;
-    const beside = (e: Event) => {
-      if (!whole.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      button.current?.focus();
-    };
-    addEventListener("pointerdown", beside);
-    addEventListener("focusin", beside);
-    addEventListener("keydown", escape);
-    return () => {
-      removeEventListener("pointerdown", beside);
-      removeEventListener("focusin", beside);
-      removeEventListener("keydown", escape);
-    };
-  }, [open]);
+  useDismiss(whole, open, (escaped) => {
+    setOpen(false);
+    if (escaped) button.current?.focus();
+  });
 
   return (
     <div className="profile" ref={whole}>

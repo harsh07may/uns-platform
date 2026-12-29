@@ -6,16 +6,19 @@ import { useModelEditor } from "./data/useModelEditor";
 import { useOverview, type Snapshot } from "./data/useOverview";
 import { useRoute } from "./data/useRoute";
 import { can } from "./data/session";
+import { LiveData } from "./components/live/LiveData";
 import { Admin } from "./components/admin/Admin";
 import { useSession, type Session } from "./data/useSession";
 import { causes, sourcesOf } from "./lib/cause";
 import { statusWord } from "./lib/connection";
+import { brought, opened, type View } from "./lib/live";
 import { pathOf, type Page, type Route } from "./lib/route";
 import { when } from "./lib/when";
 import { branchToShow, buildTree, leavesUnder, nodeAt } from "./lib/tree";
 import { ConnectionList } from "./components/connections/ConnectionList";
 import { ConnectionPage } from "./components/connections/ConnectionPage";
 import { NewConnection } from "./components/connections/NewConnection";
+import { Crumbs } from "./components/Crumbs";
 import { Header } from "./components/Header";
 import { Lines } from "./components/Lines";
 import { Namespace } from "./components/Namespace";
@@ -31,6 +34,7 @@ const TITLES: Record<Page, string> = {
   devices: "Devices",
   lines: "Lines",
   monitor: "Data Catalog",
+  live: "Live Data",
   admin: "Admin",
 };
 
@@ -68,7 +72,8 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
   const places: Route[] = [
     { page: "devices", at: "list" },
     { page: "lines" },
-    { page: "monitor" },
+    { page: "monitor", path: "" },
+    { page: "live" },
     ...(can(session.me, "user:admin") ? ([{ page: "admin", section: "people" }] as const) : []),
   ];
   const attention: Partial<Record<Page, number>> = {
@@ -84,17 +89,19 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
   }));
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
-  const [picked, setPicked] = useState<string | null>(null);
-  const selected = branchToShow(picked, snapshot.lines);
+  // What the address names, a folder or a tag: one choice, shown beside the
+  // tree. Going back in the browser goes back through them.
+  const browse = (path: string) => go({ page: "monitor", path });
+  const selected = branchToShow(route.page === "monitor" && route.path !== "" ? route.path : null, snapshot.lines);
 
-  // Which tag's history is open. Held as a path rather than as the reading
-  // itself, so the panel follows the live value on every poll instead of
-  // freezing on whatever the row said when it was clicked.
-  const [openTag, setOpenTag] = useState<string | null>(null);
-  const open = snapshot.readings.find((r) => r.path === openTag) ?? null;
+  // Up here so that it is still there after a look at another page.
+  const roots = snapshot.lines.map((l) => l.root);
+  const [shown, setShown] = useState<View | null>(null);
+  const view = shown ?? opened(roots, snapshot.readings);
 
   const node = nodeAt(tree, selected);
   const readings = useMemo(() => leavesUnder(tree, selected), [tree, selected]);
+  const tag = node?.reading ?? null;
   const model = snapshot.lines.find((m) => selected.startsWith(m.root));
   const down = causes(readings, devices);
 
@@ -109,7 +116,7 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
         site={snapshot.site}
         destinations={destinations}
         current={tab}
-        onGo={(page) => go(places.find((p) => p.page === page) ?? { page: "monitor" })}
+        onGo={(page) => go(places.find((p) => p.page === page) ?? places[0])}
         me={session.me}
         onChangePassword={() => setChanging(true)}
         onSignOut={() => void session.signOut()}
@@ -145,7 +152,7 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
           devices={devices}
           onRead={(id) => connections.get(id).then((r) => (r.ok ? r.data : null))}
           site={snapshot.site}
-          onCatalog={() => go({ page: "monitor" })}
+          onCatalog={() => browse("")}
           canWrite={can(session.me, "line:write")}
         />
       ) : null}
@@ -186,18 +193,29 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
         />
       ) : null}
 
+      {route.page === "live" ? (
+        <LiveData
+          lines={roots}
+          readings={snapshot.readings}
+          view={view}
+          onView={setShown}
+          onOpen={browse}
+          onUnauthorised={lost}
+        />
+      ) : null}
+
       {/* Rendered conditionally rather than hidden: `.shell` sets `display`,
           which beats the `hidden` attribute, so a hidden shell was drawn
           underneath the lines table. The tab's state lives up here, so
           unmounting it loses nothing. */}
       {tab === "monitor" ? (
         <div className="shell">
-          <Namespace nodes={tree} selected={selected} onSelect={setPicked} />
+          <Namespace nodes={tree} selected={selected} onSelect={browse} />
 
           <main className="main">
             <div className="head">
-              <h2 className="head__path">{selected || "—"}</h2>
-              <div className="facts">
+              <Crumbs path={selected} onOpen={browse} />
+              {tag ? null : <div className="facts">
                 <span className="fact">
                   <b>{readings.length}</b> tags
                 </span>
@@ -224,7 +242,7 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
                     <b>{model.rule_count}</b> rules producing {model.events.join(", ")}
                   </span>
                 ) : null}
-              </div>
+              </div>}
             </div>
 
             {down.map(({ connection: c, tags }) => (
@@ -241,18 +259,21 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
               </p>
             ))}
 
-            <Schedule
-              readings={readings}
-              root={node?.path ?? selected}
-              selected={openTag}
-              onSelect={(path) => setOpenTag((cur) => (cur === path ? null : path))}
-            />
+            {tag ? (
+              <TagDetail
+                key={tag.path}
+                reading={tag}
+                onLive={() => {
+                  setShown(brought(view, roots, tag.path));
+                  go({ page: "live" });
+                }}
+                onUnauthorised={lost}
+              />
+            ) : (
+              <Schedule readings={readings} root={selected} onSelect={browse} />
+            )}
 
-            {open ? (
-              <TagDetail reading={open} onClose={() => setOpenTag(null)} onUnauthorised={lost} />
-            ) : null}
-
-            <Sources sources={sourcesOf(readings, devices)} onOpen={(id) => go({ page: "devices", at: id })} />
+            <Sources single={tag !== null} sources={sourcesOf(readings, devices)} onOpen={(id) => go({ page: "devices", at: id })} />
           </main>
         </div>
       ) : null}
