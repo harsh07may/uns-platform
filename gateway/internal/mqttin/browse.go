@@ -129,7 +129,7 @@ func (d Driver) observe(
 				// to close is being a bad guest.
 				Subscriptions: []paho.SubscribeOptions{{Topic: *m.TopicFilter, QoS: 0}},
 			}); err != nil {
-				refuse(fmt.Errorf("the broker refused to send %q: %w", *m.TopicFilter, err))
+				refuse(refusedToSend(*m.TopicFilter, err))
 				return
 			}
 			// The window starts when the subscription is made, not when the

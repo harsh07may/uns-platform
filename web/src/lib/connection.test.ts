@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ADVANCED, KINDS, addressOf, blank, draftOf, guessPayload, losses, passwordOf, plainly, pointerOf, readAddress,
+  ADVANCED, KINDS, addressOf, blank, browsesAtOnce, draftOf, guessPayload, losses, passwordOf, plainly, pointerOf, readAddress,
   readRegister, settingsOf, signalProblems, statusWord, suggestName, summary, whereKey, whereProblems,
   type Connection, type Draft, type Protocol,
 } from "./connection.ts";
@@ -110,6 +110,14 @@ test("something has to be chosen, and what is chosen has a name", () => {
   assert.ok(signalProblems({ ...mqtt, payload: "json_pointer" }).pointer);
 });
 
+test("a device is asked what it has when somebody is choosing, not when it is opened", () => {
+  const chosen = opcua({ signals: [{ address: "a", name: "A" }] });
+  assert.equal(browsesAtOnce(opcua(), false), true, "a new one");
+  assert.equal(browsesAtOnce(chosen, false), true, "a new one somebody came back to");
+  assert.equal(browsesAtOnce(opcua(), true), true, "a stored one with nothing chosen yet");
+  assert.equal(browsesAtOnce(chosen, true), false, "a stored one that is being read");
+});
+
 test("a register is read as the manual prints it", () => {
   assert.deepEqual(readRegister("40101", "coil"), { area: "holding_register", address: 100 });
   assert.deepEqual(readRegister("30001", "coil"), { area: "input_register", address: 0 });
@@ -160,6 +168,7 @@ test("what went wrong is said in words somebody can act on", () => {
   assert.match(said("StatusBadUserAccessDenied"), /username or password/i);
   assert.match(said("network Error : not Authorized"), /username or password/i);
   assert.match(said("dial tcp 10.0.0.5:4840: i/o timeout"), /did not answer in time/i);
+  assert.match(said(`the broker refused to send "plant/#": failed to subscribe to topic: not authorized`), /does not let this user read/i);
   assert.match(said("no answer within 8s (context deadline exceeded)"), /did not answer in time/i);
 });
 

@@ -366,6 +366,11 @@ impl<'de> ::serde::Deserialize<'de> for HealthVersion {
 #[doc = "      \"description\": \"Whether the source session is up.\","]
 #[doc = "      \"type\": \"boolean\""]
 #[doc = "    },"]
+#[doc = "    \"error\": {"]
+#[doc = "      \"description\": \"Why the source is not connected, as the device or the network said it on the last attempt. Never holds a password. Absent while it is connected, and before the first attempt has ended.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"maxLength\": 300"]
+#[doc = "    },"]
 #[doc = "    \"since\": {"]
 #[doc = "      \"description\": \"When the source last entered this state.\","]
 #[doc = "      \"type\": \"string\","]
@@ -381,11 +386,88 @@ impl<'de> ::serde::Deserialize<'de> for HealthVersion {
 pub struct SourceHealth {
     #[doc = "Whether the source session is up."]
     pub connected: bool,
+    #[doc = "Why the source is not connected, as the device or the network said it on the last attempt. Never holds a password. Absent while it is connected, and before the first attempt has ended."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub error: ::std::option::Option<SourceHealthError>,
     #[doc = "When the source last entered this state."]
     pub since: ::chrono::DateTime<::chrono::offset::Utc>,
 }
 impl ::std::convert::From<&SourceHealth> for SourceHealth {
     fn from(value: &SourceHealth) -> Self {
         value.clone()
+    }
+}
+#[doc = "Why the source is not connected, as the device or the network said it on the last attempt. Never holds a password. Absent while it is connected, and before the first attempt has ended."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Why the source is not connected, as the device or the network said it on the last attempt. Never holds a password. Absent while it is connected, and before the first attempt has ended.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"maxLength\": 300"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct SourceHealthError(::std::string::String);
+impl ::std::ops::Deref for SourceHealthError {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<SourceHealthError> for ::std::string::String {
+    fn from(value: SourceHealthError) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&SourceHealthError> for SourceHealthError {
+    fn from(value: &SourceHealthError) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for SourceHealthError {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 300usize {
+            return Err("longer than 300 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for SourceHealthError {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SourceHealthError {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SourceHealthError {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SourceHealthError {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
     }
 }

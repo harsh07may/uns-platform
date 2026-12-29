@@ -139,9 +139,7 @@ export function ConnectionPage({
       </div>
       {live.status.detail ? <div className="notice"><span className="notice__bar" aria-hidden="true" /><Reason text={live.status.detail} /></div> : null}
 
-      {live.status.state === "not_connected" && canWrite ? (
-        <p className="page__hint">It is tried again every few seconds. <b>Test connection</b> says what is in the way.</p>
-      ) : null}
+      {live.status.state === "not_connected" ? <p className="page__hint">It is tried again every few seconds.</p> : null}
 
       <fieldset className="connection__form" disabled={!canWrite || busy}>
         <section className="card">
@@ -149,6 +147,7 @@ export function ConnectionPage({
           <What
             // Another address is another device, with other things to choose from.
             key={whereKey(before)}
+            stored
             canWrite={canWrite}
             draft={draft} change={setDraft} problems={tried ? problems : {}} device={device} hasPassword={stored.has_password} />
         </section>

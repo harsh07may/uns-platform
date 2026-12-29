@@ -213,6 +213,10 @@ export function signalProblems(d: Draft): Problems {
   return out;
 }
 
+/** Whether to ask a device what it has without being told to. One that is being
+ *  read is opened to see how it is doing, and asking takes its time. */
+export const browsesAtOnce = (d: Draft, stored: boolean): boolean => !stored || d.signals.length === 0;
+
 // --- to and from the API ---------------------------------------------------
 
 /** What the form shows. Anything else a device came with is kept. */
@@ -353,6 +357,7 @@ export const statusWord = (state: string): [Tone, string] => SAID[state] ?? ["in
  * on. The first that fits: "no answer" often wraps the reason there was none.
  */
 const MEANS: [RegExp, string][] = [
+  [/the broker refused to send/i, "The broker does not let this user read those topics."],
   [/could not resolve|no such host|server misbehaving/i, "There is no device by that name on this network. Check the address."],
   [/connection refused/i, "Nothing answers on that port. Check that the device is on, and its port."],
   [/no route to host|network is unreachable/i, "That address cannot be reached from here. Check the address and the network."],

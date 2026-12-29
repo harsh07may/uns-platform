@@ -1793,6 +1793,11 @@ type SourceHealth struct {
 	// Whether the source session is up.
 	Connected bool `json:"connected"`
 
+	// Why the source is not connected, as the device or the network said it on the
+	// last attempt. Never holds a password. Absent while it is connected, and before
+	// the first attempt has ended.
+	Error *string `json:"error,omitempty"`
+
 	// When the source last entered this state.
 	Since time.Time `json:"since"`
 }
@@ -1813,6 +1818,9 @@ func (j *SourceHealth) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if plain.Error != nil && len(*plain.Error) > 300 {
+		return fmt.Errorf("field %s length: must be <= %d", "error", 300)
 	}
 	*j = SourceHealth(plain)
 	return nil

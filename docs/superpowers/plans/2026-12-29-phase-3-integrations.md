@@ -76,10 +76,10 @@ A **destination** is somewhere data can be sent: a kind, an address, a password.
 
 **Produces:** `type StateFunc func(sourceID string, connected bool, reason string, at time.Time)`; `health.SourceState{Connected bool; Since time.Time; Error string}`. `connections::status` puts the reason in `detail`, which the list and the device's page already show in plain words.
 
-- [ ] Failing tests: each driver gives the reason of a refused connection; `set` changes the reason without moving `Since`; an empty reason does not replace a known one; connecting clears it; a changed reason is published at once; `TestAReasonNeverHoldsThePassword`; a broker that refuses the subscription is reported with that reason (today it reports nothing); Rust `not_connected_carries_the_runtimes_reason`
-- [ ] Implement; remove the hint that sends people to Test connection for the reason
-- [ ] Mutation: compare only `Connected` when deciding whether to publish
-- [ ] Commit
+- [x] Failing tests: each driver gives the reason of a refused connection; `set` changes the reason without moving `Since`; an empty reason does not replace a known one; connecting clears it; a changed reason is published at once; `TestAReasonNeverHoldsThePassword`; a broker that refuses the subscription is reported with that reason (today it reports nothing); Rust `not_connected_carries_the_runtimes_reason`
+- [x] Implement; remove the hint that sends people to Test connection for the reason
+- [x] Mutation: compare only `Connected` when deciding whether to publish
+- [x] Commit
 
 ### Task A3: opening a device does not browse it
 

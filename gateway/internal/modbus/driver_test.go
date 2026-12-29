@@ -49,13 +49,20 @@ type collector struct {
 	samples   []driver.Sample
 	states    []bool
 	connected bool
+	reason    string
 }
 
-func (c *collector) state(_ string, connected bool, _ time.Time) {
+func (c *collector) state(_ string, connected bool, reason string, _ time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.states = append(c.states, connected)
-	c.connected = connected
+	c.connected, c.reason = connected, reason
+}
+
+func (c *collector) why() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reason
 }
 
 func (c *collector) snapshot() []driver.Sample {
@@ -170,6 +177,15 @@ func TestItPollsAndPublishesEveryTag(t *testing.T) {
 // publishing it as bad, would both be the gateway inventing a reading for a
 // device it cannot reach -- and a wrong number that keeps arriving is worse
 // than no number, because every consumer treats it as current.
+func TestADeviceThatIsNotThereSaysWhy(t *testing.T) {
+	d := newFakeDevice(t)
+	cfg := settings(d, tag("count", contracts.ModbusTagAreaHoldingRegister, 0,
+		contracts.ModbusTagTypeUint16, contracts.ModbusTagWordOrderBig))
+	cfg.Host, cfg.Port = "127.0.0.1", 1
+	c := run(t, sourceFor(cfg))
+	waitFor(t, 5*time.Second, "the reason", func() bool { return strings.Contains(c.why(), "connection refused") })
+}
+
 func TestADeviceGoingAwayIsNotReportedAsData(t *testing.T) {
 	d := newFakeDevice(t)
 	d.setRegisters(0, 0x0007)
@@ -184,6 +200,8 @@ func TestADeviceGoingAwayIsNotReportedAsData(t *testing.T) {
 	waitFor(t, 5*time.Second, "the source to be reported down", func() bool {
 		return !c.isConnected()
 	})
+
+	waitFor(t, 5*time.Second, "a reason for it", func() bool { return c.why() != "" })
 
 	// Whatever arrived before the device went is fine and must be good. What
 	// matters is that nothing arrives while it is gone.
@@ -348,7 +366,7 @@ func TestZeroSettingsAreRefusedRatherThanInterpreted(t *testing.T) {
 			tc.edit(m)
 
 			err := Driver{}.Run(context.Background(), sourceFor(m),
-				make(chan driver.Sample, 1), func(string, bool, time.Time) {})
+				make(chan driver.Sample, 1), func(string, bool, string, time.Time) {})
 			if err == nil {
 				t.Fatalf("a zero %s must be refused", tc.field)
 			}
@@ -368,7 +386,7 @@ func TestTheDriverRefusesASourceOfAnotherProtocol(t *testing.T) {
 		Opcua: &contracts.OpcuaSettings{
 			Endpoint: "opc.tcp://x:4840", Tags: []string{"ns=2;s=A"},
 		},
-	}, make(chan driver.Sample, 1), func(string, bool, time.Time) {})
+	}, make(chan driver.Sample, 1), func(string, bool, string, time.Time) {})
 	if err == nil {
 		t.Fatal("an opcua source must not be run by the modbus driver")
 	}

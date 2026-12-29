@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -140,11 +141,11 @@ func (s *supervisor) start(ctx context.Context, src contracts.Source, d driver.D
 
 	// Down until it says otherwise, so a device that has never answered is
 	// reported rather than missing.
-	s.states.set(src.SourceId, false, time.Now())
+	s.states.set(src.SourceId, false, "", time.Now())
 	go func() {
 		defer close(r.done)
 		if err := d.Run(ctx, src, s.samples, s.states.set); err != nil {
-			s.states.set(src.SourceId, false, time.Now())
+			s.states.set(src.SourceId, false, err.Error(), time.Now())
 			slog.Error("source stopped",
 				"source_id", src.SourceId, "protocol", d.Protocol(), "error", err)
 		}
@@ -185,17 +186,33 @@ func newSourceStates() *sourceStates {
 	return &sourceStates{by: make(map[string]health.SourceState)}
 }
 
-func (s *sourceStates) set(sourceID string, connected bool, at time.Time) {
+func (s *sourceStates) set(sourceID string, connected bool, reason string, at time.Time) {
+	// The device's page names the source already.
+	reason = strings.TrimPrefix(reason, "source "+sourceID+": ")
+	if long := []rune(reason); len(long) > longestReason {
+		reason = string(long[:longestReason])
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now, known := s.by[sourceID]
 	// Only move `Since` when the state actually changes, so health reports how
 	// long a source has been in its current state rather than when it was last
 	// looked at.
-	if existing, ok := s.by[sourceID]; ok && existing.Connected == connected {
+	if !known || now.Connected != connected {
+		s.by[sourceID] = health.SourceState{Connected: connected, Since: at.UTC(), Error: reason}
 		return
 	}
-	s.by[sourceID] = health.SourceState{Connected: connected, Since: at.UTC()}
+	// The last attempt says most about what is wrong now. One that says
+	// nothing does not take away what is known.
+	if reason != "" {
+		now.Error = reason
+		s.by[sourceID] = now
+	}
 }
+
+// longestReason is the health schema's limit, in characters.
+const longestReason = 300
 
 // forget drops sources that are no longer configured, so health does not keep
 // reporting a source a deploy removed.

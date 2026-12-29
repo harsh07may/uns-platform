@@ -75,7 +75,9 @@ func (p *plant) Run(ctx context.Context, src contracts.Source, _ chan<- driver.S
 	up := !p.off[src.Opcua.Endpoint]
 	p.mu.Unlock()
 	if up {
-		state(id, true, time.Now())
+		state(id, true, "", time.Now())
+	} else {
+		state(id, false, "source "+id+": connection refused", time.Now())
 	}
 	<-ctx.Done()
 	// A session takes a moment to close.
@@ -199,6 +201,45 @@ func TestAChangedSourceIsDownUntilItConnects(t *testing.T) {
 }
 
 // The last device can be taken away like any other.
+// "Not connected" sends a person to look for the cause. The runtime knows it.
+func TestAReasonIsKeptUntilThereIsABetterOne(t *testing.T) {
+	s := newSourceStates()
+	began := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	at := func(minutes int) time.Time { return began.Add(time.Duration(minutes) * time.Minute) }
+	for i, step := range []struct {
+		connected    bool
+		reason, want string
+		since        time.Time
+	}{
+		{false, "", "", at(0)},
+		{false, "source press: no such host", "no such host", at(0)},
+		{false, "", "no such host", at(0)},
+		{false, "connection refused", "connection refused", at(0)},
+		{true, "", "", at(4)},
+		{false, "", "", at(5)},
+		{false, strings.Repeat("é", 400), strings.Repeat("é", 300), at(5)},
+	} {
+		s.set("press", step.connected, step.reason, at(i))
+		got := s.snapshot()["press"]
+		if got.Connected != step.connected || got.Error != step.want || !got.Since.Equal(step.since) {
+			t.Fatalf("step %d: got %+v, want error %q since %s", i, got, step.want, step.since)
+		}
+	}
+}
+
+// A device that is switched off says so through the whole supervisor.
+func TestADeviceThatIsOffSaysWhy(t *testing.T) {
+	s, _ := newPlant(t, "press")
+	if err := s.Apply(t.Context(), reading(1, "press=press")); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(2 * time.Second); s.states.snapshot()["press"].Error != "connection refused"; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("got %+v", s.states.snapshot()["press"])
+		}
+	}
+}
+
 func TestRemovingEverySourceStopsThem(t *testing.T) {
 	s, p := newPlant(t)
 	mustApply(t, s, reading(1, "press=a", "oven=b"))

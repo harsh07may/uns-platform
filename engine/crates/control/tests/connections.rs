@@ -259,6 +259,14 @@ fn a_connection_says_the_first_thing_that_is_true_of_it() {
         state(&press(), &sent, &applied, Some(&down)).state,
         "not_connected"
     );
+    let mut why = down.clone();
+    why["sources"]["press"]["error"] = json!("connection refused");
+    assert_eq!(
+        state(&press(), &sent, &applied, Some(&why))
+            .detail
+            .as_deref(),
+        Some("connection refused")
+    );
 
     let mut c = press();
     c.enabled = false;

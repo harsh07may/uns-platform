@@ -42,4 +42,8 @@ export interface SourceHealth {
    * When the source last entered this state.
    */
   since: string;
+  /**
+   * Why the source is not connected, as the device or the network said it on the last attempt. Never holds a password. Absent while it is connected, and before the first attempt has ended.
+   */
+  error?: string;
 }

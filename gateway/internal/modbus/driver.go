@@ -99,7 +99,7 @@ func (Driver) Run(
 			// that never answers at all would otherwise never say anything,
 			// and "source down, no reason" is not something an operator can
 			// act on.
-			state(sourceID, false, time.Now().UTC())
+			state(sourceID, false, err.Error(), time.Now().UTC())
 			slog.Warn("modbus connect failed",
 				"source", sourceID, "host", m.Host, "port", m.Port,
 				"retry_in", backoff.String(), "error", err)
@@ -110,7 +110,7 @@ func (Driver) Run(
 			continue
 		}
 
-		state(sourceID, true, time.Now().UTC())
+		state(sourceID, true, "", time.Now().UTC())
 		backoff = backoffMin
 
 		err = pollUntilError(ctx, k, &blocks, sourceID, interval, out)
@@ -126,7 +126,7 @@ func (Driver) Run(
 		// engine is what marks its tags stale. Re-publishing the last value,
 		// or publishing it as bad, would both be the gateway inventing a
 		// reading for a device it cannot reach.
-		state(sourceID, false, time.Now().UTC())
+		state(sourceID, false, err.Error(), time.Now().UTC())
 		slog.Warn("modbus source disconnected",
 			"source", sourceID, "host", m.Host,
 			"retry_in", backoff.String(), "error", err)

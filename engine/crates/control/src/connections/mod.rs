@@ -474,7 +474,7 @@ pub fn status(
         } else {
             "not_connected"
         },
-        detail: None,
+        detail: source["error"].as_str().map(str::to_string),
         since: source["since"].as_str().map(str::to_string),
     }
 }

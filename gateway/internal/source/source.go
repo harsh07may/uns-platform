@@ -144,7 +144,7 @@ func (d Driver) Run(
 			// defer; it is the only report on the paths that matter most.
 			// sourceStates.set ignores a repeat of the same state, which is what
 			// makes the overlap on the streaming path harmless.
-			state(string(cfg.SourceId), false, time.Now().UTC())
+			state(string(cfg.SourceId), false, err.Error(), time.Now().UTC())
 		}
 
 		// A session that got as far as connecting means the server is
@@ -270,10 +270,10 @@ func session(
 
 	// The client runs its own publish loop from Connect, so there is nothing
 	// to pump here.
-	state(sourceID, true, time.Now().UTC())
+	state(sourceID, true, "", time.Now().UTC())
 	// In a function of its own: the arguments of a plain defer are worked out
 	// here, which would date the end of the connection to its beginning.
-	defer func() { state(sourceID, false, time.Now().UTC()) }()
+	defer func() { state(sourceID, false, "", time.Now().UTC()) }()
 
 	// A server that dies mid-subscription may simply go quiet rather than
 	// delivering an error, so the connection state is polled as well as the
