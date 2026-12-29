@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Failure } from "../../data/client";
+import type { Alarms } from "../../data/useAlarms";
 import type { Connections, Saved } from "../../data/useConnections";
 import { deviceOf } from "../../data/useDevice";
 import {
@@ -7,6 +8,7 @@ import {
   type Connection, type Draft, type Loss,
 } from "../../lib/connection";
 import { when } from "../../lib/when";
+import { DeviceAlarms } from "../alarms/DeviceAlarms";
 import { Dialog } from "../Dialog";
 import { Pill } from "../Pill";
 import { Reason } from "./Reason";
@@ -19,12 +21,14 @@ type Asking = { loses: Loss[]; again: () => Promise<Saved>; what: string; keep: 
 export function ConnectionPage({
   id,
   connections,
+  alarms,
   canWrite,
   onUnauthorised,
   onGone,
 }: {
   id: number;
   connections: Connections;
+  alarms: Alarms;
   canWrite: boolean;
   onUnauthorised: () => void;
   onGone: () => void;
@@ -165,6 +169,8 @@ export function ConnectionPage({
           <Where draft={draft} change={setDraft} problems={tried ? problems : {}} device={device} hasPassword={stored.has_password} />
         </section>
       </fieldset>
+
+      <DeviceAlarms id={id} alarms={alarms} canWrite={canWrite} onUnauthorised={onUnauthorised} />
 
       {canWrite && (dirty || message.length > 0) ? (
         <div className="savebar" role="region" aria-label="Unsaved changes">

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { Integrations } from "../../data/useIntegrations";
-import { plainlySent, routeBody, routeDraft, routeProblems, routeWord, waits, type Route } from "../../lib/integration";
+import {
+  destinationAddress, plainlySent, routeBody, routeDraft, routeProblems, routeWord, suited, takes, waits, type Route,
+} from "../../lib/integration";
 import { when } from "../../lib/when";
 import type { Reading } from "../../types/api";
 import { Reason } from "../connections/Reason";
@@ -9,6 +11,7 @@ import { Pill } from "../Pill";
 import { HowToSend } from "./HowToSend";
 import { SaveBar } from "./SaveBar";
 import { WhatToSend } from "./WhatToSend";
+import { WhichAlarms } from "./WhichAlarms";
 
 /** One route: how it is doing, and everything about it that can be changed. */
 export function RoutePage({
@@ -36,7 +39,9 @@ export function RoutePage({
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const destinations = integrations.destinations ?? [];
+  const alarms = live.carries === "alarms";
+  const one = alarms ? "alarm" : "value";
+  const destinations = (integrations.destinations ?? []).filter((d) => takes(d.kind, live.carries));
   const to = destinations.find((d) => d.id === live.destination_id);
   const [tone, word] = routeWord(live.status.state);
   const problems = routeProblems(draft);
@@ -89,19 +94,19 @@ export function RoutePage({
       ) : null}
       {live.set_aside > 0 ? (
         <p className="notice"><span className="notice__bar" aria-hidden="true" /><span>
-          <b>{live.set_aside.toLocaleString("en")} {live.set_aside === 1 ? "value was" : "values were"} left out.</b> The other system refused{" "}
+          <b>{live.set_aside.toLocaleString("en")} {live.set_aside === 1 ? `${one} was` : `${one}s were`} left out.</b> The other system refused{" "}
           {live.set_aside === 1 ? "it" : "them"} while it accepted others, so the rest went on. The service's log says why.
         </span></p>
       ) : null}
       {live.dropped > 0 ? (
         <p className="notice"><span className="notice__bar" aria-hidden="true" /><span>
-          <b>{live.dropped.toLocaleString("en")} {live.dropped === 1 ? "value was" : "values were"} dropped.</b> The other system was away for so long
-          that there was no room for more, and the oldest made way. They are still in the history here.
+          <b>{live.dropped.toLocaleString("en")} {live.dropped === 1 ? `${one} was` : `${one}s were`} dropped.</b> The other system was away for so long
+          that there was no room for more, and the oldest made way. {live.dropped === 1 ? "It is" : "They are"} still in the history here.
         </span></p>
       ) : null}
       {!live.enabled ? (
         <p className="page__hint">
-          What changes while it is off is not sent later. Turned on again, it starts with the current values.
+          {alarms ? "An alarm while it is off is not sent later." : "What changes while it is off is not sent later. Turned on again, it starts with the current values."}
           {live.waiting > 0 ? ` The ${live.waiting.toLocaleString("en")} already waiting are sent then too.` : ""}
         </p>
       ) : null}
@@ -109,7 +114,8 @@ export function RoutePage({
       <fieldset className="connection__form" disabled={!canWrite || busy}>
         <section className="card">
           <h2 className="card__title">What to send</h2>
-          <WhatToSend site={site} readings={readings} filter={draft.filter} change={(filter) => setDraft({ ...draft, filter })} />
+          {alarms ? <WhichAlarms draft={draft} change={setDraft} />
+            : <WhatToSend site={site} readings={readings} filter={draft.filter} change={(filter) => setDraft({ ...draft, filter })} />}
         </section>
         <section className="card">
           <h2 className="card__title">Name and destination</h2>
@@ -120,12 +126,15 @@ export function RoutePage({
             </label>
             <label className="door__field">
               Send to
-              <select value={draft.destination ?? ""} onChange={(e) => setDraft({ ...draft, destination: Number(e.target.value) })}>
+              <select value={draft.destination ?? ""} onChange={(e) => {
+                const d = destinations.find((d) => d.id === Number(e.target.value));
+                if (d) setDraft(suited({ ...draft, destination: d.id }, d.kind, destinationAddress(d)));
+              }}>
                 {destinations.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
               </select>
             </label>
             <HowToSend draft={draft} change={setDraft} kind={destinations.find((d) => d.id === draft.destination)?.kind ?? "webhook"} problems={tried ? problems : {}} />
-            <p className="field__hint">Values are sent. Events are not, for now.</p>
+            {alarms ? null : <p className="field__hint">Values are sent. Events are not, for now.</p>}
           </div>
         </section>
       </fieldset>
@@ -141,7 +150,7 @@ export function RoutePage({
       {deleting ? (
         <Dialog title={`Delete ${live.name}?`} onClose={() => setDeleting(false)}>
           <p className="door__lede">
-            Nothing more is sent. What was sent stays at the other system{live.waiting > 0 ? `, and the ${live.waiting.toLocaleString("en")} values still waiting are not sent` : ""}.
+            Nothing more is sent. What was sent stays at the other system{live.waiting > 0 ? `, and the ${live.waiting.toLocaleString("en")} ${one}s still waiting are not sent` : ""}.
           </p>
           <div className="dialog__actions">
             <button type="button" className="form__cancel" onClick={() => setDeleting(false)}>Cancel</button>

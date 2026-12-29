@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  blankDestination, chosenPath, destinationDraft, destinationPassword, destinationProblems, destinationSettings, filterOf,
-  matches, plainlySent, routeWord, sends, suggestDestination, waits, type Destination, type DestinationDraft,
+  blankDestination, blankRoute, chosenPath, destinationDraft, destinationPassword, destinationProblems, destinationSettings, filterOf,
+  matches, plainlySent, routeWord, sends, suggestDestination, suited, takes, waits, type Destination, type DestinationDraft,
 } from "./integration.ts";
 
 const filled = (kind: DestinationDraft["kind"], over: Partial<DestinationDraft>) => ({ ...blankDestination(kind), ...over });
@@ -65,4 +65,34 @@ test("how a route is doing", () => {
   assert.match(plainlySent("401 Unauthorized"), /did not accept/);
   assert.match(plainlySent("dial tcp: lookup hq: no such host"), /no system by that name/);
   assert.equal(plainlySent("the device is on fire"), "the device is on fire");
+});
+
+test("a mail server, as somebody types it and back", () => {
+  const typed = {
+    ...blankDestination("email"), address: "mail.example.com:465", from: "Plant 1 <uns@example.com>",
+    to: "ann@example.com, bob@example.com\n", username: "uns", password: "x",
+  };
+  assert.deepEqual(destinationProblems(typed), {});
+  const settings = destinationSettings(typed);
+  assert.deepEqual(settings, {
+    host: "mail.example.com", port: 465, security: "tls", from: "Plant 1 <uns@example.com>",
+    to: ["ann@example.com", "bob@example.com"], username: "uns",
+  });
+  const again = destinationDraft({ id: 1, name: "Shift", kind: "email", settings, has_password: true, version: 1 });
+  assert.deepEqual(destinationSettings(again), settings);
+  assert.equal(destinationSettings({ ...typed, address: "mail.example.com" }).security, "starttls");
+  assert.match(destinationProblems({ ...typed, to: "ann@example.com, bob" }).to, /^bob is not/);
+  assert.ok(destinationProblems({ ...typed, encrypted: false }).signIn);
+});
+
+test("alarms go in the words of where they go", () => {
+  const alarms = { ...blankRoute("plant-1/#"), carries: "alarms" as const };
+  const as = (kind: "webhook" | "mqtt" | "email", address = "") => suited(alarms, kind, address).format;
+  assert.equal(as("webhook", "https://hooks.slack.com/services/T0/B0/x"), "slack");
+  assert.equal(as("webhook", "prod-1.westeurope.logic.azure.com/workflows/x"), "teams");
+  assert.equal(as("webhook", "https://hooks.slack.com.evil.example/x"), "envelope");
+  assert.equal(as("mqtt"), "envelope");
+  assert.equal(suited(alarms, "webhook", "https://proxy.example.com", "teams").format, "teams");
+  assert.equal(suited(blankRoute("plant-1/#"), "webhook", "https://hooks.slack.com/x").format, "flat");
+  assert.deepEqual([takes("email", "values"), takes("postgres", "alarms"), takes("mqtt", "alarms")], [false, false, true]);
 });

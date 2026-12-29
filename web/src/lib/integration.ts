@@ -4,12 +4,55 @@
  * decided here, where a test can reach it.
  */
 import type { Reading } from "../types/api";
+import type { Severity } from "./alarms";
 import { plainly, readHost, type Problems, type Status } from "./connection.ts";
 import type { Tone } from "./tone";
 
-export type DestinationKind = "webhook" | "postgres" | "mqtt";
+export type DestinationKind = "webhook" | "postgres" | "mqtt" | "email";
 
-export const DESTINATION_KINDS: { kind: DestinationKind; name: string; about: string; example: string }[] = [
+/** What a route takes: part of the tree, or alarms. */
+export type Carries = "values" | "alarms";
+
+export type Format = "envelope" | "flat" | "slack" | "teams";
+
+export interface KindOfDestination {
+  kind: DestinationKind;
+  name: string;
+  about: string;
+  example: string;
+  /** For a chat service, which is a web address that wants its own words. */
+  chat?: "slack" | "teams";
+}
+
+const EMAIL: KindOfDestination = {
+  kind: "email",
+  name: "Email",
+  about: "One or more people, by way of your company's mail server.",
+  example: "mail.example.com",
+};
+
+/** Where alarms can go, in the order people think of it. */
+export const ALARM_KINDS: KindOfDestination[] = [
+  EMAIL,
+  {
+    kind: "webhook", chat: "slack", name: "Slack",
+    about: "A channel. In Slack, add an incoming webhook to it and copy its address.",
+    example: "https://hooks.slack.com/services/…",
+  },
+  {
+    kind: "webhook", chat: "teams", name: "Microsoft Teams",
+    about: "A channel. In Teams, add a workflow that posts when a webhook request arrives, and copy its address.",
+    example: "https://….logic.azure.com/workflows/…",
+  },
+  {
+    kind: "webhook", name: "Web address (webhook)",
+    about: "Another service, or your own program. Alarms are sent there as JSON.",
+    example: "https://example.com/alarms",
+  },
+  { kind: "mqtt", name: "MQTT broker", about: "Another broker, on the topic _alarm/notice.", example: "broker.example.com" },
+];
+
+export const DESTINATION_KINDS: KindOfDestination[] = [
   {
     kind: "webhook",
     name: "Web address (webhook)",
@@ -31,7 +74,23 @@ export const DESTINATION_KINDS: { kind: DestinationKind; name: string; about: st
 ];
 
 export const kindNamed = (kind: DestinationKind) =>
-  DESTINATION_KINDS.find((k) => k.kind === kind) ?? DESTINATION_KINDS[0];
+  kind === "email" ? EMAIL : (DESTINATION_KINDS.find((k) => k.kind === kind) ?? DESTINATION_KINDS[0]);
+
+/** Whether this kind of destination takes that. */
+export const takes = (kind: DestinationKind, carries: Carries) =>
+  carries === "alarms" ? kind !== "postgres" : kind !== "email";
+
+/** The chat service an address belongs to. */
+export function chatAt(address: string): "slack" | "teams" | null {
+  let host: string;
+  try {
+    host = new URL(webAddress(address)).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (host === "hooks.slack.com") return "slack";
+  return /\.(logic\.azure\.com|powerplatform\.com|webhook\.office\.com)$/.test(host) ? "teams" : null;
+}
 
 export interface Destination {
   id: number;
@@ -58,6 +117,11 @@ export interface DestinationDraft {
   table: string;
   prefix: string;
   certificate: string;
+  /** Of an email: who it is from, and to whom, one on a line. */
+  from: string;
+  to: string;
+  /** How a mail server encrypts, when that is not the usual way for its port. */
+  security: "" | "starttls" | "tls";
 }
 
 export const blankDestination = (kind: DestinationKind): DestinationDraft => ({
@@ -65,16 +129,27 @@ export const blankDestination = (kind: DestinationKind): DestinationDraft => ({
   name: "",
   address: "",
   encrypted: true,
-  signIn: kind === "postgres" ? "basic" : "none",
+  signIn: kind === "postgres" || kind === "email" ? "basic" : "none",
   username: "",
   password: "",
   database: "",
   table: "",
   prefix: "",
   certificate: "",
+  from: "",
+  to: "",
+  security: "",
 });
 
-const PORT = { postgres: () => "5432", mqtt: (encrypted: boolean) => (encrypted ? "8883" : "1883") };
+const PORT = { postgres: () => "5432", email: () => "587", mqtt: (encrypted: boolean) => (encrypted ? "8883" : "1883") };
+
+/** Mail servers encrypt from the start on 465, and after a first word on others. */
+const usualSecurity = (port: string) => (port === "465" ? "tls" : "starttls");
+
+/** The addresses in a field, however somebody put them there. */
+export const mailAddresses = (typed: string) => typed.split(/[\n,;]+/).map((a) => a.trim()).filter((a) => a !== "");
+
+const isMailAddress = (typed: string) => /^([^<>]*<[^\s<>,;@]+@[^\s<>,;@]+>|[^\s<>,;@]+@[^\s<>,;@]+)$/.test(typed.trim());
 
 /** A web address in full; somebody who leaves out the beginning means https. */
 const webAddress = (typed: string) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(typed.trim()) ? typed.trim() : `https://${typed.trim()}`);
@@ -82,8 +157,8 @@ const webAddress = (typed: string) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(typed.tri
 export const isOpenWeb = (d: DestinationDraft) => d.kind === "webhook" && /^http:\/\//i.test(d.address.trim());
 
 function hostOf(d: DestinationDraft) {
-  const kind = d.kind === "postgres" ? "postgres" : "mqtt";
-  const bare = d.address.trim().replace(/^(postgres(ql)?|mqtts?|ssl|tls|tcp):\/\//i, "");
+  const kind = d.kind === "webhook" ? "mqtt" : d.kind;
+  const bare = d.address.trim().replace(/^(postgres(ql)?|mqtts?|smtps?|ssl|tls|tcp):\/\//i, "");
   return readHost(bare, PORT[kind](d.encrypted), kindNamed(kind).example);
 }
 
@@ -114,6 +189,15 @@ export function destinationProblems(d: DestinationDraft, hasPassword = false): P
   if (d.kind === "mqtt" && (/[+#]/.test(d.prefix) || d.prefix.trim().endsWith("/"))) {
     out.prefix = "Without + or #, and without a slash at the end";
   }
+  if (d.kind === "email") {
+    if (!isMailAddress(d.from)) out.from = d.from.trim() === "" ? "Type the address it comes from" : "That is not an email address";
+    const to = mailAddresses(d.to);
+    const odd = to.find((a) => !isMailAddress(a));
+    if (to.length === 0) out.to = "Type at least one address";
+    else if (odd !== undefined) out.to = `${odd} is not an email address`;
+    else if (to.length > 50) out.to = "At most 50 addresses";
+    if (!d.encrypted && d.signIn !== "none") out.signIn = "A password is not sent without encryption";
+  }
   if (d.signIn === "basic" && d.username.trim() === "") out.username = "Type the username";
   if (d.signIn !== "none" && d.kind !== "postgres" && d.password === "" && !hasPassword) {
     out.password = d.signIn === "bearer" ? "Paste the token" : "Type the password";
@@ -135,6 +219,12 @@ export function destinationSettings(d: DestinationDraft): Record<string, unknown
       out.port = Number(at.port);
       out.database = d.database.trim();
       if (d.table.trim() !== "") out.table = d.table.trim();
+    } else if (d.kind === "email") {
+      out.host = at.host.replace(/^\[|\]$/g, "");
+      out.port = Number(at.port);
+      out.security = d.security || usualSecurity(at.port);
+      out.from = d.from.trim();
+      out.to = mailAddresses(d.to);
     } else {
       out.broker = `${d.encrypted ? "mqtts" : "mqtt"}://${at.host}:${at.port}`;
       if (d.prefix.trim() !== "") out.topic_prefix = d.prefix.trim();
@@ -160,7 +250,7 @@ export function destinationAddress(d: Pick<Destination, "kind" | "settings">): s
   if (d.kind === "webhook") return text(s.url).replace(/^https?:\/\//, "").replace(/[/?#].*$/, "");
   if (d.kind === "mqtt") return text(s.broker).replace(/^mqtts?:\/\//, "");
   const host = text(s.host);
-  return `${host.includes(":") ? `[${host}]` : host}:${text(s.port) || "5432"}`;
+  return `${host.includes(":") ? `[${host}]` : host}:${text(s.port) || (d.kind === "email" ? "587" : "5432")}`;
 }
 
 export function destinationDraft(d: Destination): DestinationDraft {
@@ -177,6 +267,9 @@ export function destinationDraft(d: Destination): DestinationDraft {
     table: text(s.table),
     prefix: text(s.topic_prefix),
     certificate: text(s.ca_certificate),
+    from: text(s.from),
+    to: Array.isArray(s.to) ? s.to.map(text).join("\n") : "",
+    security: text(s.security) === usualSecurity(text(s.port) || "587") ? "" : (text(s.security) as DestinationDraft["security"]),
   };
 }
 
@@ -184,6 +277,12 @@ export function destinationDraft(d: Destination): DestinationDraft {
 export const triedKey = (d: DestinationDraft) => JSON.stringify({ ...d, name: "" });
 
 export function suggestDestination(d: DestinationDraft): string {
+  const chat = d.kind === "webhook" ? chatAt(d.address) : null;
+  if (chat !== null) return chat === "slack" ? "Slack" : "Teams";
+  if (d.kind === "email") {
+    const to = mailAddresses(d.to);
+    return to.length === 0 ? "Email" : `Email to ${to[0].replace(/^.*<|>$/g, "")}${to.length > 1 ? ` and ${to.length - 1} more` : ""}`;
+  }
   const what = { webhook: "Webhook", postgres: "PostgreSQL", mqtt: "MQTT" }[d.kind];
   const at = destinationAddress({ kind: d.kind, settings: destinationSettings(d) }).replace(/:\d+$/, "");
   return `${what} ${at}`.trim();
@@ -196,10 +295,13 @@ export interface Route {
   name: string;
   destination_id: number;
   filter: string;
-  format: "envelope" | "flat";
+  format: Format;
   batch_size: number;
   interval_ms: number;
   enabled: boolean;
+  carries: Carries;
+  least_severity: Severity;
+  began_only: boolean;
   version: number;
   status: Status;
   waiting: number;
@@ -236,6 +338,12 @@ export function sends(filter: string, readings: Pick<Reading, "path">[]): string
   return tags === 0 ? "No tags yet" : tags === 1 ? "1 tag now" : `${tags} tags now`;
 }
 
+/** What a route for alarms sends, in words. */
+export function tells(least: Severity, over: boolean): string {
+  const what = { info: "Every alarm", warning: "Critical alarms and warnings", critical: "Critical alarms only" }[least];
+  return `${what}, ${over ? "and when they are over" : "not when they are over"}`;
+}
+
 export function suggestRoute(filter: string, to: string): string {
   return `${chosenPath(filter)?.split("/").at(-1) ?? filter} to ${to}`;
 }
@@ -244,10 +352,14 @@ export interface RouteDraft {
   name: string;
   destination: number | null;
   filter: string;
-  format: Route["format"];
+  format: Format;
   /** As typed. */
   batch: string;
   seconds: string;
+  carries: Carries;
+  /** Of alarms: at least this serious, and whether also when they are over. */
+  least: Severity;
+  over: boolean;
 }
 
 export const blankRoute = (filter: string): RouteDraft => ({
@@ -257,7 +369,18 @@ export const blankRoute = (filter: string): RouteDraft => ({
   format: "flat",
   batch: "100",
   seconds: "1",
+  carries: "values",
+  least: "warning",
+  over: true,
 });
+
+/** The draft for a destination of this kind: alarms go in its own words, and a
+ *  mail waits a little longer for others to put with it. */
+export function suited(d: RouteDraft, kind: DestinationKind, address: string, chat: "slack" | "teams" | null = null): RouteDraft {
+  if (d.carries === "values") return { ...d, format: d.format === "envelope" ? "envelope" : "flat" };
+  const format = kind === "webhook" ? (chatAt(address) ?? chat ?? "envelope") : "envelope";
+  return { ...d, format, seconds: kind === "email" ? "10" : "2" };
+}
 
 export const routeDraft = (r: Route): RouteDraft => ({
   name: r.name,
@@ -266,6 +389,9 @@ export const routeDraft = (r: Route): RouteDraft => ({
   format: r.format,
   batch: String(r.batch_size),
   seconds: String(r.interval_ms / 1000),
+  carries: r.carries,
+  least: r.least_severity,
+  over: !r.began_only,
 });
 
 export function routeProblems(d: RouteDraft): Problems {
@@ -284,6 +410,9 @@ export const routeBody = (d: RouteDraft) => ({
   format: d.format,
   batch_size: Number(d.batch),
   interval_ms: Math.round(Number(d.seconds) * 1000),
+  carries: d.carries,
+  least_severity: d.least,
+  began_only: !d.over,
 });
 
 // --- how it is doing -----------------------------------------------------------
@@ -318,6 +447,8 @@ export function waits(r: Pick<Route, "waiting" | "delay_s" | "status">): string 
 }
 
 const MEANS: [RegExp, string][] = [
+  [/does not support STARTTLS/i, "This mail server does not offer encryption on that port. Try 465, or choose Not encrypted if you accept that."],
+  [/\b53[45]\b|does not support SMTP AUTH/i, "It did not accept the username and password. Some mail services want a password made for programs."],
   [/password authentication failed|\b28P01\b|\b401\b|not authori[sz]ed|bad user ?name or password/i, "It did not accept the username, password or token."],
   [/\b403\b|permission denied/i, "It does not let this user write there."],
   [/\b404\b/, "There is nothing at that address. Check all of it, also what comes after the name."],
