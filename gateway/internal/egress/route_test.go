@@ -233,6 +233,22 @@ func TestADestinationThatRefusesEverythingLosesNothing(t *testing.T) {
 	}
 }
 
+// Text at the head of the queue, and a destination that takes only numbers.
+func TestManyRefusedMessagesInARowDoNotBlockTheRest(t *testing.T) {
+	for _, batch := range []int{1, 10, 100} {
+		t.Run(fmt.Sprint(batch), func(t *testing.T) {
+			t.Parallel()
+			o := &other{answer: refusing(names(1, 25)...)}
+			r := open(t, queueOf(t), settingsOf(batch, 0), o)
+			put(t, r, names(1, 60)...)
+			eventually(t, "nothing waits", func() bool { return r.Health().Waiting == 0 })
+			if got, h := lastTimes(o.received()), r.Health(); h.SetAside != 25 || !slices.Equal(got, names(26, 60)) {
+				t.Errorf("received %v, health %+v", got, h)
+			}
+		})
+	}
+}
+
 // lastTimes is what was received, by when each came for the last time. That is
 // the order that counts, because the last one is the one that stays.
 func lastTimes(got []string) []string {

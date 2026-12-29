@@ -25,8 +25,12 @@ const (
 	longestWait = 30 * time.Second
 
 	// comparison is how many refused messages are looked at, none accepted,
-	// before the refusals are taken to be about the destination.
+	// before it is asked about as many others from further back. If it refuses
+	// those too, the refusals are taken to be about the destination.
 	comparison = 10
+
+	// lookAhead is how far back in the queue those others can come from.
+	lookAhead = 5000
 
 	// longestReason is what health.schema.json allows.
 	longestReason = 300
@@ -245,14 +249,15 @@ func (r *Route) deliver(ctx context.Context, batch []buffer.Message) error {
 		err = r.try(ctx, more, &a)
 	}
 
-	if !a.accepted {
-		if err == nil {
-			err = a.why
-		}
-		return err
+	// Many bad ones in a row say nothing yet about what comes behind them.
+	if err == nil && !a.accepted && len(a.refused) >= comparison {
+		a.accepted, err = r.acceptsLater(ctx, a.refused[len(a.refused)-1].Key)
 	}
 	if err != nil {
 		return err
+	}
+	if !a.accepted {
+		return a.why
 	}
 	// Asked once more, because the destination may have been put right in the
 	// middle of this attempt. If so, what came after goes again as well: what a
@@ -274,6 +279,28 @@ func (r *Route) deliver(ctx context.Context, batch []buffer.Message) error {
 		}
 	}
 	return r.ack(a.after)
+}
+
+// acceptsLater tries a few messages from among those that wait behind key, and
+// says whether the destination accepted one. They stay in the queue, and go
+// again in their turn: an older value may not come after a newer one.
+func (r *Route) acceptsLater(ctx context.Context, key uint64) (bool, error) {
+	waiting, err := r.queue.Peek(key, lookAhead)
+	if err != nil {
+		return false, err
+	}
+	tries := min(comparison, len(waiting))
+	for i := 1; i <= tries; i++ {
+		err := r.send(ctx, waiting[i*len(waiting)/tries-1:][:1])
+		var refused Refused
+		if err == nil {
+			return true, nil
+		}
+		if !errors.As(err, &refused) {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 func (r *Route) ack(keys []uint64) error {

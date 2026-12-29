@@ -8,12 +8,10 @@ import (
 )
 
 // ValidateEgress enforces the rules egress-config.schema.json cannot express:
-// that names are used once and refer to something, that a destination has the
-// settings its kind calls for, that a route stays inside the site, and that
-// nothing leaves unencrypted unless somebody accepted it.
-//
-// The errors are reported back and shown, so none of them repeats a webhook's
-// address, which can be its secret.
+// that names are used once and refer to something, and that a route stays
+// inside the site. A destination that cannot be used is no reason to refuse
+// the others: ValidateDestination is asked when it is opened, and its routes
+// alone say what is wrong with it.
 func ValidateEgress(c EgressConfig, site string) error {
 	destinations := make(map[string]bool, len(c.Destinations))
 	for _, d := range c.Destinations {
@@ -21,9 +19,6 @@ func ValidateEgress(c EgressConfig, site string) error {
 			return fmt.Errorf("two destinations are called %s", d.Key)
 		}
 		destinations[d.Key] = true
-		if err := ValidateDestination(d); err != nil {
-			return fmt.Errorf("destination %s: %w", d.Key, err)
-		}
 	}
 	routes := make(map[string]bool, len(c.Routes))
 	for _, r := range c.Routes {
@@ -41,7 +36,12 @@ func ValidateEgress(c EgressConfig, site string) error {
 	return nil
 }
 
-// ValidateDestination checks one destination by itself, as Test does.
+// ValidateDestination checks one destination by itself: that it has the
+// settings its kind calls for, and that nothing leaves unencrypted unless
+// somebody accepted it.
+//
+// The errors are reported back and shown, so none of them repeats a webhook's
+// address, which can be its secret.
 func ValidateDestination(d Destination) error {
 	present := map[DestinationKind]bool{
 		DestinationKindMqtt:     d.Mqtt != nil,

@@ -62,17 +62,33 @@ func TestWhatASchemaCannotSayAboutSending(t *testing.T) {
 	} {
 		// Each change is made to settings of its own, not to ok's.
 		c := with(func(c *EgressConfig) { c.Destinations[0] = web("d1", "https://a.example.com"); change(c) })
-		if err := ValidateEgress(c, "plant-1"); err == nil || !strings.Contains(err.Error(), want) {
+		err := ValidateEgress(c, "plant-1")
+		if err == nil {
+			err = ValidateDestination(c.Destinations[0])
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want an error with %q, got %v", want, err)
 		}
 	}
 }
 
+// A browser accepts this address and Go does not. Refusing the document for it
+// would stop every other route from being changed or turned off.
+func TestADestinationThatCannotBeUsedDoesNotRefuseTheRest(t *testing.T) {
+	bad := Destination{Key: "d1", Kind: DestinationKindWebhook, Webhook: &WebhookDestination{Url: "https://a.example.com/100%/x"}}
+	c := EgressConfig{Destinations: []Destination{bad}, Routes: []Route{{Key: "r1", Destination: "d1", Filter: "plant-1/#"}}}
+	if err := ValidateEgress(c, "plant-1"); err != nil {
+		t.Errorf("the whole document is refused: %v", err)
+	}
+	if ValidateDestination(bad) == nil {
+		t.Error("and the destination itself is not")
+	}
+}
+
 // The address of a webhook can be its secret, and this error is published.
 func TestARefusalDoesNotRepeatAWebhooksAddress(t *testing.T) {
-	c := EgressConfig{Destinations: []Destination{{Key: "d1", Kind: DestinationKindWebhook,
-		Webhook: &WebhookDestination{Url: "http://hooks.example.com/T0/secret?key=abc"}}}}
-	err := ValidateEgress(c, "plant-1")
+	err := ValidateDestination(Destination{Key: "d1", Kind: DestinationKindWebhook,
+		Webhook: &WebhookDestination{Url: "http://hooks.example.com/T0/secret?key=abc"}})
 	if err == nil || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "abc") {
 		t.Errorf("got %v", err)
 	}

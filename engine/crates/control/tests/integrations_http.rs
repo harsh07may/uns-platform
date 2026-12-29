@@ -173,8 +173,13 @@ async fn the_address_of_a_webhook_is_shown_to_who_may_change_it() {
         json!({"name": "Hook", "kind": "webhook", "settings": settings}),
     )
     .await;
-    let refused = json!({"name": "", "kind": "webhook", "settings": settings});
-    assert_eq!(rig.call("POST", "/v1/destinations", refused).await.0, 422);
+    let broker = json!({"broker": "mqtts://uns:s3cret@broker.example.com"});
+    for refused in [
+        json!({"name": "", "kind": "webhook", "settings": settings}),
+        json!({"name": "B", "kind": "mqtt", "settings": broker}),
+    ] {
+        assert_eq!(rig.call("POST", "/v1/destinations", refused).await.0, 422);
+    }
 
     for (role, whole) in [(Role::Editor, true), (Role::Viewer, false)] {
         let (_, cookie) = as_user(&rig.t, role).await;

@@ -16,8 +16,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{
-    destination_problems, password_goes_elsewhere, route_problems, status, store, Destination,
-    Document, Route, EGRESS,
+    destination_problems, password_goes_elsewhere, route_problems, status, store, tidy,
+    Destination, Document, Route, EGRESS,
 };
 use crate::connections::http::{seal_typed, Confirm};
 use crate::connections::Retained;
@@ -132,7 +132,7 @@ fn unsaved(name: &str, kind: String, settings: Value, by: &Principal) -> Destina
         id: 0,
         name: name.trim().to_string(),
         kind,
-        settings,
+        settings: tidy(settings),
         sealed_password: None,
         version: 1,
         created_at: now,
@@ -205,7 +205,7 @@ pub async fn update_destination(
     }
     let mut after = before.clone();
     after.name = b.name.map_or(after.name, |n| n.trim().to_string());
-    after.settings = b.settings.unwrap_or(after.settings);
+    after.settings = b.settings.map_or(after.settings, tidy);
     let mut found = password_problem(&before, &after.settings, b.password.as_deref());
     after.sealed_password = try_or!(seal_typed(&s, after.sealed_password, b.password));
     found.extend(destination_problems(&after));

@@ -22,6 +22,21 @@ pub const EGRESS: &str = "egress";
 
 pub const KINDS: [&str; 3] = ["mqtt", "webhook", "postgres"];
 
+/// Every setting a destination can have, of any kind.
+const SETTINGS: [&str; 11] = [
+    "allow_unencrypted",
+    "broker",
+    "ca_certificate",
+    "database",
+    "host",
+    "port",
+    "sign_in",
+    "table",
+    "topic_prefix",
+    "url",
+    "username",
+];
+
 /// How much longer than its interval the oldest value may wait before a route
 /// is said to be behind.
 const BEHIND_S: i64 = 30;
@@ -80,23 +95,38 @@ impl Destination {
     }
 
     /// The settings without the part of a webhook's address that is often a
-    /// secret: everything after its host.
+    /// secret: everything after its host. A refusal is written down too, so
+    /// this also leaves out what should not have been sent: a password in an
+    /// address, and settings there are none of.
     pub fn settings_without_secrets(&self) -> Value {
-        let mut settings = self.settings.clone();
-        if let Some(address) = settings.get_mut("url") {
-            *address = json!(address
-                .as_str()
-                .and_then(|a| Url::parse(a).ok())
-                .and_then(|a| Some(format!("{}://{}", a.scheme(), host(&a)?)))
-                .unwrap_or_default());
-        }
-        if let Some(settings) = settings.as_object_mut() {
-            // Refused there, and a refusal is written down too.
-            settings.remove("password");
-            settings.remove("password_sealed");
-        }
+        let Some(settings) = self.settings.as_object() else {
+            return Value::Null;
+        };
+        let bare = |address: &Value| {
+            let address = Url::parse(address.as_str()?).ok()?;
+            Some(format!("{}://{}", address.scheme(), host(&address)?))
+        };
         settings
+            .iter()
+            .filter(|(key, _)| SETTINGS.contains(&key.as_str()))
+            .map(|(key, value)| {
+                let value = match key.as_str() {
+                    "url" | "broker" => json!(bare(value).unwrap_or_default()),
+                    "host" if !is_host(value) => json!(""),
+                    _ => value.clone(),
+                };
+                (key.clone(), value)
+            })
+            .collect::<Map<_, _>>()
+            .into()
     }
+}
+
+/// A name or a number by itself, with nothing before or after it.
+fn is_host(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|h| !h.contains(['/', '@']) && !h.contains(char::is_whitespace))
 }
 
 fn host(address: &Url) -> Option<String> {
@@ -105,6 +135,22 @@ fn host(address: &Url) -> Option<String> {
         Some(port) => format!("{host}:{port}"),
         None => host.to_string(),
     })
+}
+
+/// Settings as somebody sent them, made to be stored.
+/// The kind of an address may be typed in capitals; the schema and `egress`
+/// know it in small letters.
+pub fn tidy(mut settings: Value) -> Value {
+    for key in ["url", "broker"] {
+        let Some(address) = settings.get_mut(key) else {
+            continue;
+        };
+        let typed = address.as_str().unwrap_or("").trim();
+        if let Some((scheme, rest)) = typed.split_once("://") {
+            *address = json!(format!("{}://{rest}", scheme.to_ascii_lowercase()));
+        }
+    }
+    settings
 }
 
 /// The document `egress` runs. A destination no route uses is not in it.
@@ -203,12 +249,23 @@ pub fn destination_problems(d: &Destination) -> Vec<String> {
                     out.push(format!("PostgreSQL needs {what}"));
                 }
             }
+            if settings.get("host").is_some_and(|h| !is_host(h)) {
+                out.push("the host is a name or an IP address by itself".to_string());
+            }
         }
     }
     if out.is_empty() {
-        // Last, because its messages repeat what they are about, and an
-        // address may be a secret. The rules above have seen to that one.
-        let doc = json!({ "revision": 1, "destinations": [d.document()], "routes": [] });
+        // Its messages repeat what they are about, and an address may be a
+        // secret. The rules above have seen to all of it, so this one is
+        // shown the part that is none.
+        let mut document = d.document();
+        let shown = d.settings_without_secrets();
+        for key in ["url", "broker"] {
+            if let Some(address) = shown.get(key) {
+                document[d.kind.as_str()][key] = address.clone();
+            }
+        }
+        let doc = json!({ "revision": 1, "destinations": [document], "routes": [] });
         out.extend(
             contracts::shape::validate_egress(&doc)
                 .err()
@@ -225,10 +282,23 @@ fn address_problem(
     open: &str,
 ) -> Option<String> {
     let wrong = || Some(format!("the address must look like {encrypted}://host"));
-    let address = settings.get(key).and_then(Value::as_str).unwrap_or("");
-    let Ok(address) = Url::parse(address) else {
+    let typed = settings.get(key).and_then(Value::as_str).unwrap_or("");
+    let Ok(address) = Url::parse(typed) else {
         return wrong();
     };
+    // The parser is kinder than the program that will use the address.
+    if !typed.starts_with(&format!("{}://", address.scheme()))
+        || typed.contains(|c: char| c.is_whitespace() || c.is_control())
+    {
+        return wrong();
+    }
+    let hex = |c: Option<&u8>| c.is_some_and(u8::is_ascii_hexdigit);
+    let bytes = typed.as_bytes();
+    if (0..bytes.len())
+        .any(|i| bytes[i] == b'%' && !(hex(bytes.get(i + 1)) && hex(bytes.get(i + 2))))
+    {
+        return Some("a % in the address must be written as %25".to_string());
+    }
     if ![encrypted, open].contains(&address.scheme()) || host(&address).is_none() {
         return wrong();
     }
@@ -400,6 +470,57 @@ mod tests {
             updated_at: at,
             updated_by: String::new(),
         }
+    }
+
+    /// A refusal is written down with its reasons, so neither may hold what
+    /// somebody typed where a secret can be.
+    #[test]
+    fn a_refusal_does_not_repeat_a_secret() {
+        for (kind, settings) in [
+            (
+                "webhook",
+                json!({"url": "HTTPS://hooks.example.com/T0/s3cret", "nonsense": 1}),
+            ),
+            (
+                "webhook",
+                json!({"url": " https://hooks.example.com/s3cret/100%/x"}),
+            ),
+            (
+                "webhook",
+                json!({"url": "https://hooks.example.com/s3cret", "token": "s3cret"}),
+            ),
+            ("webhook", json!("https://hooks.example.com/s3cret")),
+            (
+                "mqtt",
+                json!({"broker": "mqtts://uns:s3cret@broker.example.com"}),
+            ),
+            (
+                "postgres",
+                json!({"host": "postgres://uns:s3cret@db/x", "database": "d", "username": "u"}),
+            ),
+            (
+                "postgres",
+                json!({"host": "uns:s3cret@db", "database": "d", "username": "u"}),
+            ),
+        ] {
+            let d = destination(kind, tidy(settings.clone()), false);
+            let problems = destination_problems(&d).join("; ");
+            assert!(!problems.is_empty(), "accepted: {settings}");
+            assert!(!problems.contains("s3cret"), "{problems}");
+            let kept = d.settings_without_secrets().to_string();
+            assert!(!kept.contains("s3cret"), "{kept}");
+        }
+    }
+
+    #[test]
+    fn capitals_at_the_start_of_an_address_are_no_problem() {
+        let d = destination(
+            "webhook",
+            tidy(json!({"url": "Https://Hooks.example.com/T0/Key"})),
+            false,
+        );
+        assert_eq!(destination_problems(&d), Vec::<String>::new());
+        assert_eq!(d.settings["url"], "https://Hooks.example.com/T0/Key");
     }
 
     #[test]
