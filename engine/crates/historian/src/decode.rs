@@ -89,6 +89,10 @@ pub fn classify(topic: &str) -> TopicKind {
     if topic.starts_with("discover/") {
         return TopicKind::Ignore;
     }
+    // Who has to be told of an alarm. The alarms service stores alarms itself.
+    if topic.starts_with("_alarm/") {
+        return TopicKind::Ignore;
+    }
     if let Some(rest) = topic.strip_prefix("_meta/") {
         // _meta/<service>/health and _meta/<service>/metrics.
         return match rest.split_once('/') {

@@ -22,7 +22,7 @@ CARGO_TYPIFY_VERSION := 0.4.3
 
 .PHONY: tools gen gen-go gen-rust gen-ts gen-topic-vectors \
 	test test-go test-rust test-web test-init test-install fmt \
-	certs testserver-image gateway-image historian-image modelling-image control-image web-image \
+	certs testserver-image gateway-image historian-image modelling-image control-image alarms-image web-image \
 	up down images \
 	stack-up stack-down \
 	e2e e2e-stack e2e-modelling \
@@ -175,6 +175,10 @@ control-image:
 	cd engine && cargo build --release -p control
 	$(COMPOSE) build control
 
+alarms-image:
+	cd engine && cargo build --release -p alarms
+	$(COMPOSE) build alarms
+
 # The console is built in a copy of web/, never in web/ itself. npm ci deletes
 # and reinstalls node_modules, and its esbuild and rollup binaries are native:
 # run in web/ from WSL, it replaced the node_modules a Windows `npm run dev`
@@ -200,7 +204,7 @@ web-image:
 # exit statuses are checked by themselves.
 ONE_SHOT := init rig-config
 
-stack-up: certs testserver-image gateway-image historian-image modelling-image control-image web-image
+stack-up: certs testserver-image gateway-image historian-image modelling-image control-image alarms-image web-image
 	$(COMPOSE) up -d
 	$(COMPOSE) up -d --wait $$($(COMPOSE) config --services | grep -vx $(addprefix -e ,$(ONE_SHOT)))
 	@for s in $(ONE_SHOT); do \

@@ -84,7 +84,8 @@ Events are not sent.
 A value can arrive twice after an interruption. None goes missing until 1 GB is
 waiting for one route; then the oldest make way, and the page counts them. `topic`, `ts` and `seq` together tell a repeat from a new value.
 PostgreSQL does that by itself; a webhook or a broker gets `seq` when the route
-sends **the platform's own message**, under Advanced.
+sends **the platform's own message**, under Advanced. That message also has
+`gw_ts`, when the platform read the value; `ts` is the device's own time.
 
 ## Layout
 
@@ -94,6 +95,7 @@ sends **the platform's own message**, under Advanced.
 | `gateway/` | Go. Two programs: `gateway` reads devices, buffers to disk and publishes to MQTT; `egress` sends part of the tree to other systems. |
 | `engine/crates/historian/` | Rust. Subscribes to the tree, writes to TimescaleDB. |
 | `engine/crates/modelling/` | Rust. The modelling engine: raw tags in, the ISA-95 tree of states and events out. It can also compute KPIs over shift windows; no shipped fixture configures any, and `CLAUDE.md` says why. |
+| `engine/crates/alarms/` | Rust. Follows the tree and every service's health, and stores what is wrong by the rules people made. |
 | `engine/crates/control/` | Rust. The API the console calls. Reads the plant, and writes lines and connections behind a sign-in or a token, with every write recorded in `control_audit`. **Admin → API** in the console lists what it offers. Has its own README. |
 | `engine/crates/opcua-testserver/` | Rust. A scripted OPC UA server, so a drill reproduces. |
 | `e2e/` | The drills. A separate Go module, behind the `e2e` build tag. |

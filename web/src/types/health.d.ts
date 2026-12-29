@@ -49,6 +49,10 @@ export interface SourceHealth {
    */
   since: string;
   /**
+   * When it last sent a new value, by the clock of this service. Absent when it has sent none since this service started. A source sends a value when it changes, so a quiet one can be well.
+   */
+  last_value?: string;
+  /**
    * Why the source is not connected, as the device or the network said it on the last attempt. Never holds a password. Absent while it is connected, and before the first attempt has ended.
    */
   error?: string;

@@ -13,15 +13,15 @@ contents() { (cd "$STATE" && find . -type f ! -name acl -exec sha256sum {} + | s
 
 all_files=(
     broker/{ca.crt,server.crt,server.key,broker.crt,broker.key,acl}
-    {edge,egress,historian,modelling,control}/{ca.crt,tls.crt,tls.key}
-    {db,historian,modelling,control,grafana}/db-password
+    {edge,egress,historian,modelling,control,alarms}/{ca.crt,tls.crt,tls.key}
+    {db,historian,modelling,control,alarms,grafana}/db-password
     control/bootstrap-token grafana/admin-password
 )
 
 # Every certificate is signed by the CA beside it and matches its own key.
 certificates_work() {
     local crt key
-    for crt in "$STATE"/{edge,egress,historian,modelling,control}/tls.crt "$STATE"/broker/{server,broker}.crt; do
+    for crt in "$STATE"/{edge,egress,historian,modelling,control,alarms}/tls.crt "$STATE"/broker/{server,broker}.crt; do
         key=${crt%.crt}.key
         openssl verify -CAfile "${crt%/*}/ca.crt" "$crt" >/dev/null 2>&1 || { echo "$crt is not signed by its CA"; return 1; }
         [[ "$(openssl x509 -in "$crt" -noout -pubkey)" == "$(openssl pkey -in "$key" -pubout)" ]] ||
@@ -91,6 +91,23 @@ egress_reads_the_site_and_writes_nothing_in_it() {
     init SITE=a >/dev/null || fail "init failed"
     local rules; rules=$(sed -n '/^user egress$/,/^user /{/^topic/p}' "$STATE/broker/acl")
     [[ "$rules" == "topic read a/#" ]] || fail "egress may: $rules"
+}
+
+alarms_joins_an_install_without_it() {
+    init SITE=plant-1 CLIENTS="edge egress historian modelling control broker" >/dev/null || fail "first run"
+    [[ ! -e "$STATE/alarms" ]] || fail "the first run made alarms already, so this tests nothing"
+    init SITE=plant-1 >/dev/null || fail "second run"
+    local added; added=$(cd "$STATE" && ls alarms | tr '\n' ' ')
+    [[ "$added" == "ca.crt db-password tls.crt tls.key " ]] || fail "alarms has $added"
+    cmp -s "$STATE/alarms/db-password" "$STATE/db/db-password" || fail "alarms has another password"
+}
+
+# It says what is wrong with the plant. It must not be able to say what the
+# plant is doing.
+alarms_writes_notices_and_nothing_else() {
+    init SITE=a >/dev/null || fail "init failed"
+    local writes; writes=$(sed -n '/^user alarms$/,/^user /{/^topic write/p}' "$STATE/broker/acl" | tr '\n' ' ')
+    [[ "$writes" == "topic write _alarm/notice topic write _meta/alarms/# " ]] || fail "alarms may: $writes"
 }
 
 a_new_ca_reissues_every_certificate() {
@@ -163,7 +180,8 @@ the_password_key_is_shared_with_runtimes_only() {
     [[ "$(cat "$STATE/edge/password-key")" == "$key" ]] || fail "edge has another key"
 }
 
-tests=(egress_joins_an_install_without_it egress_reads_the_site_and_writes_nothing_in_it
+tests=(alarms_joins_an_install_without_it alarms_writes_notices_and_nothing_else
+    egress_joins_an_install_without_it egress_reads_the_site_and_writes_nothing_in_it
     the_password_key_is_shared_with_runtimes_only creates_every_file second_run_changes_nothing completes_a_half_finished_run
     a_new_ca_reissues_every_certificate refuses_a_bad_site acl_follows_site
     says_why_openssl_failed given_secrets_are_used ca_key_stays_private)

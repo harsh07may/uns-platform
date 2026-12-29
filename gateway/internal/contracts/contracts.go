@@ -2337,6 +2337,11 @@ type SourceHealth struct {
 	// the first attempt has ended.
 	Error *string `json:"error,omitempty"`
 
+	// When it last sent a new value, by the clock of this service. Absent when it has
+	// sent none since this service started. A source sends a value when it changes,
+	// so a quiet one can be well.
+	LastValue *time.Time `json:"last_value,omitempty"`
+
 	// When the source last entered this state.
 	Since time.Time `json:"since"`
 }

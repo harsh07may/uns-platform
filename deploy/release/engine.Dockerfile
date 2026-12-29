@@ -1,4 +1,4 @@
-# The three Rust services, compiled in the container: an install needs Docker
+# The four Rust services, compiled in the container: an install needs Docker
 # and nothing else. deploy/*.Dockerfile package a binary the host built, for a
 # sandbox whose containers cannot reach crates.io; the test stack uses those.
 #
@@ -14,9 +14,9 @@ WORKDIR /src/engine
 # part of the image, so the binaries are copied out of it here.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,id=uns-engine-target,target=/src/engine/target,sharing=locked \
-    cargo build --release --locked -p historian -p modelling -p control \
+    cargo build --release --locked -p historian -p modelling -p control -p alarms \
     && mkdir -p /out \
-    && cp target/release/historian target/release/modelling target/release/control /out/
+    && cp target/release/historian target/release/modelling target/release/control target/release/alarms /out/
 
 # Nothing is installed: the binaries carry their own TLS and name the broker's
 # CA explicitly. bash, which the healthchecks use, is already there.
@@ -34,3 +34,7 @@ ENTRYPOINT ["with-secrets", "modelling"]
 FROM runtime AS control
 COPY --from=build /out/control /usr/local/bin/control
 ENTRYPOINT ["with-secrets", "control"]
+
+FROM runtime AS alarms
+COPY --from=build /out/alarms /usr/local/bin/alarms
+ENTRYPOINT ["with-secrets", "alarms"]

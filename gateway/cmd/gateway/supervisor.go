@@ -200,13 +200,26 @@ func (s *sourceStates) set(sourceID string, connected bool, reason string, at ti
 	// long a source has been in its current state rather than when it was last
 	// looked at.
 	if !known || now.Connected != connected {
-		s.by[sourceID] = health.SourceState{Connected: connected, Since: at.UTC(), Error: reason}
+		s.by[sourceID] = health.SourceState{
+			Connected: connected, Since: at.UTC(), Error: reason, LastValue: now.LastValue,
+		}
 		return
 	}
 	// The last attempt says most about what is wrong now. One that says
 	// nothing does not take away what is known.
 	if reason != "" {
 		now.Error = reason
+		s.by[sourceID] = now
+	}
+}
+
+// saw notes that a source sent something.
+func (s *sourceStates) saw(sourceID string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// One that was removed may still have samples on their way.
+	if now, known := s.by[sourceID]; known {
+		now.LastValue = at.UTC()
 		s.by[sourceID] = now
 	}
 }

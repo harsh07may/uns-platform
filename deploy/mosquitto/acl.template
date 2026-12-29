@@ -52,6 +52,15 @@ topic write _meta/modelling/#
 user egress
 topic read @SITE@/#
 
+# Alarms. It reads the modelled tree and every service's health, and says who
+# has to be told of what. Nothing else may write there, so nobody can send
+# somebody's telephone an alarm that never was.
+user alarms
+topic read @SITE@/#
+topic read _meta/+/health
+topic write _alarm/notice
+topic write _meta/alarms/#
+
 # The control API. It reads the retained gateway configuration and every
 # service's health, and writes only the two things marked below.
 user control

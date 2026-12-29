@@ -24,6 +24,7 @@ fn classify_sorts_topics_by_namespace() {
     // history.
     assert_eq!(classify("discover/gw1/request"), TopicKind::Ignore);
     assert_eq!(classify("discover/gw1/response"), TopicKind::Ignore);
+    assert_eq!(classify("_alarm/notice"), TopicKind::Ignore);
     assert_eq!(classify("demo/lab/press1/temperature"), TopicKind::Uns);
 }
 

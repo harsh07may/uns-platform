@@ -13,7 +13,7 @@ services:
     environment:
       # The seeded models' root, as for control and egress below.
       SITE: demo
-      CLIENTS: gw1 gw_lab_1 egress historian modelling control broker tester
+      CLIENTS: gw1 gw_lab_1 egress historian modelling control alarms broker tester
       DB_PASSWORD: uns
       CONTROL_TOKEN: local-development-token
       EXTRA_ACL: /acl.test
@@ -38,6 +38,13 @@ services:
       dockerfile: deploy/historian.Dockerfile
     ports:
       - "9102:9102"
+
+  alarms:
+    build: !override
+      context: ..
+      dockerfile: deploy/alarms.Dockerfile
+    environment:
+      SITE: demo
 
   control:
     build: !override
