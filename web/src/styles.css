@@ -394,6 +394,42 @@ button { color: inherit; }
 .tabs__tab:focus-visible { outline-offset: -2px; }
 .tabs__tab[aria-current="page"] { border-bottom-color: var(--brand); color: var(--brand); font-weight: 600; }
 
+/* --- onboarding: one step under the other -------------------------------- */
+
+.onboard { gap: 0; }
+.onboard__step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 14px 14px;
+  padding-bottom: 32px;
+}
+/* What joins a step to the next. */
+.onboard__step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 34px;
+  bottom: 6px;
+  left: 13px;
+  width: 2px;
+  background: var(--border);
+}
+.onboard__number {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--border-strong);
+  border-radius: 50%;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--muted);
+}
+.is-now > .onboard__number { border-color: var(--brand); background: var(--brand); color: var(--brand-fg); }
+.is-done > .onboard__number { border-color: transparent; color: var(--ok); }
+.onboard__what h2 { font-family: var(--display); font-size: 17px; font-weight: 600; line-height: 28px; color: var(--heading); }
+.onboard__body { grid-column: 2; min-width: 0; }
+
 /* --- cards and tables --------------------------------------------------- */
 
 .card {
@@ -1019,7 +1055,7 @@ button { color: inherit; }
 .table--links tbody tr:hover { background: var(--surface-2); }
 
 .nothing { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 24px; text-align: center; }
-.nothing h2 { font-family: var(--display); font-size: 18px; font-weight: 600; color: var(--heading); }
+.nothing h3 { font-family: var(--display); font-size: 18px; font-weight: 600; color: var(--heading); }
 .nothing p { max-width: 48ch; color: var(--muted); }
 
 .wizard { width: 100%; max-width: 760px; margin: 0 auto; }
@@ -1225,6 +1261,9 @@ button { color: inherit; }
 
 /* A row of a wide table becomes a block, each value beside its heading. */
 @media (max-width: 640px) {
+  .onboard__step { grid-template-columns: 28px minmax(0, 1fr); gap: 12px; }
+  .onboard__step:not(:last-child)::before { display: none; }
+  .onboard__body { grid-column: 1 / -1; }
   .table, .table tbody { display: block; }
   .table thead { display: none; }
   .table tr { display: block; padding: 8px 16px 12px; border-bottom: 1px solid var(--border); }

@@ -29,9 +29,9 @@ The first start builds the images, which takes several minutes. Then open
 install first becomes its administrator**, so do that before anyone else can
 reach the machine. The platform starts empty, and healthy.
 
-- **Collecting from a device.** Under **Devices**, choose **Add a device** and
+- **Collecting from a device.** Under **Onboarding**, choose **Add a device** and
   say what kind it is, where it is and what to collect. Then turn its signals
-  into a line under **Lines**. Values arrive within seconds; nothing is
+  into a line on the same page, and look at them in the **Data Catalog**. Values arrive within seconds; nothing is
   restarted.
 - **An OPC UA server or MQTT broker without encryption** is refused, and many
   older ones offer none, until somebody chooses **Not encrypted** for that device. The
@@ -120,8 +120,8 @@ an install) is still accepted as a bearer token with administrator rights, for s
 break-glass; the audit trail names it `token:bootstrap`. Integrations get their
 own tokens, with a role each, under **Admin → API tokens**.
 
-This is where a device is onboarded
-(**Gateways**) and a line's model is edited (**Lines**).
+Devices are added and lines edited under **Onboarding** (`/onboarding`); the values
+are in the **Data Catalog** (`/monitor`).
 
 nginx serves the built bundle and proxies `/v1` to the control API on the same
 origin, so the console calls its API exactly as it does under `npm run dev`.

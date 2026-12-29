@@ -33,7 +33,7 @@ export function Lines({
   devices,
   onRead,
   site,
-  onTree,
+  onCatalog,
   canWrite,
 }: {
   view: View | null;
@@ -43,12 +43,12 @@ export function Lines({
   onRead: ModelFormProps["onRead"];
   /** The first level of the tree, which every line here starts with. */
   site: string;
-  onTree: () => void;
+  onCatalog: () => void;
   /** Holds `line:write`. Without it nothing here offers to change anything. */
   canWrite: boolean;
 }) {
   return (
-    <main className="page">
+    <div className="stack">
       <div className="page__bar">
         <div className="facts">
           {view ? (
@@ -177,17 +177,17 @@ export function Lines({
 
       {canWrite && editor.draft !== null ? (
         <section className="card">
-          <h2 className="card__title">
+          <h3 className="card__title">
             {editor.base === null ? "A new line" : editor.base.root}
-          </h2>
+          </h3>
           <ModelForm
             editor={editor}
             devices={devices}
             onRead={onRead}
-            onTree={onTree}
+            onCatalog={onCatalog}
           />
         </section>
       ) : null}
-    </main>
+    </div>
   );
 }
