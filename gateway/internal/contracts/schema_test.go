@@ -165,11 +165,19 @@ func TestEachSchemaExcludedFromTheRoundTripExistsAndIsCoveredElsewhere(t *testin
 // integral tag values above 2^53 survive the trip; see value.go.
 func decoders() map[string]func([]byte) (any, error) {
 	return map[string]func([]byte) (any, error){
-		"raw-envelope":    func(b []byte) (any, error) { return DecodeRawEnvelope(b) },
-		"uns-envelope":    func(b []byte) (any, error) { return DecodeUnsEnvelope(b) },
-		"health":          func(b []byte) (any, error) { v := &Health{}; return v, json.Unmarshal(b, v) },
-		"metrics":         func(b []byte) (any, error) { v := &Metrics{}; return v, json.Unmarshal(b, v) },
-		"gateway-config":  func(b []byte) (any, error) { v := &GatewayConfig{}; return v, json.Unmarshal(b, v) },
+		"raw-envelope":   func(b []byte) (any, error) { return DecodeRawEnvelope(b) },
+		"uns-envelope":   func(b []byte) (any, error) { return DecodeUnsEnvelope(b) },
+		"health":         func(b []byte) (any, error) { v := &Health{}; return v, json.Unmarshal(b, v) },
+		"metrics":        func(b []byte) (any, error) { v := &Metrics{}; return v, json.Unmarshal(b, v) },
+		"gateway-config": func(b []byte) (any, error) { v := &GatewayConfig{}; return v, json.Unmarshal(b, v) },
+		"destination-test-request": func(b []byte) (any, error) {
+			v := &DestinationTestRequest{}
+			return v, json.Unmarshal(b, v)
+		},
+		"destination-test-response": func(b []byte) (any, error) {
+			v := &DestinationTestResponse{}
+			return v, json.Unmarshal(b, v)
+		},
 		"egress-config":   func(b []byte) (any, error) { v := &EgressConfig{}; return v, json.Unmarshal(b, v) },
 		"config-reported": func(b []byte) (any, error) { v := &ConfigReported{}; return v, json.Unmarshal(b, v) },
 		"discovery-request": func(b []byte) (any, error) {

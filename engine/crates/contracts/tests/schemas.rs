@@ -149,6 +149,12 @@ fn round_trip(name: &str, raw: &str) -> Result<String, String> {
         "health" => rt::<contracts::health::Health>(raw),
         "metrics" => rt::<contracts::metrics::Metrics>(raw),
         "gateway-config" => rt::<contracts::gateway_config::GatewayConfig>(raw),
+        "destination-test-request" => {
+            rt::<contracts::destination_test_request::DestinationTestRequest>(raw)
+        }
+        "destination-test-response" => {
+            rt::<contracts::destination_test_response::DestinationTestResponse>(raw)
+        }
         "egress-config" => rt::<contracts::egress_config::EgressConfig>(raw),
         "config-reported" => rt::<contracts::config_reported::ConfigReported>(raw),
         "discovery-request" => rt::<contracts::discovery_request::DiscoveryRequest>(raw),

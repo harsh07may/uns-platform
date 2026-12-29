@@ -136,6 +136,117 @@ func (j *DestinationKind) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Asks the sending service whether a destination could be sent to, before or after
+// it is saved. Published once to discover/egress/request, not retained: a retained
+// one would be tried again on every reconnect.
+type DestinationTestRequest struct {
+	// Copied into the answer.
+	CorrelationId string `json:"correlation_id"`
+
+	// One entry of egress-config's `destinations`, and held to that schema by whoever
+	// reads this one. A $ref to another file cannot be generated from, and a second
+	// copy of three kinds of settings would drift from the first.
+	Destination map[string]interface{} `json:"destination"`
+
+	// Who is asked.
+	GatewayId string `json:"gateway_id"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DestinationTestRequest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["correlation_id"]; raw != nil && !ok {
+		return fmt.Errorf("field correlation_id in DestinationTestRequest: required")
+	}
+	if _, ok := raw["destination"]; raw != nil && !ok {
+		return fmt.Errorf("field destination in DestinationTestRequest: required")
+	}
+	if _, ok := raw["gateway_id"]; raw != nil && !ok {
+		return fmt.Errorf("field gateway_id in DestinationTestRequest: required")
+	}
+	type Plain DestinationTestRequest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]+$`, string(plain.CorrelationId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "CorrelationId", `^[A-Za-z0-9_-]+$`)
+	}
+	if len(plain.CorrelationId) < 8 {
+		return fmt.Errorf("field %s length: must be >= %d", "correlation_id", 8)
+	}
+	if len(plain.CorrelationId) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "correlation_id", 64)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.GatewayId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "GatewayId", `^[a-z0-9_]+$`)
+	}
+	*j = DestinationTestRequest(plain)
+	return nil
+}
+
+// The answer to a destination-test-request, published once to
+// discover/egress/response, not retained.
+type DestinationTestResponse struct {
+	// CorrelationId corresponds to the JSON schema field "correlation_id".
+	CorrelationId string `json:"correlation_id"`
+
+	// Why not, as the destination or the network said it. Never holds a password or a
+	// webhook's address. Absent when ok.
+	Error *string `json:"error,omitempty"`
+
+	// GatewayId corresponds to the JSON schema field "gateway_id".
+	GatewayId string `json:"gateway_id"`
+
+	// Ok corresponds to the JSON schema field "ok".
+	Ok bool `json:"ok"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DestinationTestResponse) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["correlation_id"]; raw != nil && !ok {
+		return fmt.Errorf("field correlation_id in DestinationTestResponse: required")
+	}
+	if _, ok := raw["gateway_id"]; raw != nil && !ok {
+		return fmt.Errorf("field gateway_id in DestinationTestResponse: required")
+	}
+	if _, ok := raw["ok"]; raw != nil && !ok {
+		return fmt.Errorf("field ok in DestinationTestResponse: required")
+	}
+	type Plain DestinationTestResponse
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]+$`, string(plain.CorrelationId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "CorrelationId", `^[A-Za-z0-9_-]+$`)
+	}
+	if len(plain.CorrelationId) < 8 {
+		return fmt.Errorf("field %s length: must be >= %d", "correlation_id", 8)
+	}
+	if len(plain.CorrelationId) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "correlation_id", 64)
+	}
+	if plain.Error != nil && len(*plain.Error) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "error", 1)
+	}
+	if plain.Error != nil && len(*plain.Error) > 300 {
+		return fmt.Errorf("field %s length: must be <= %d", "error", 300)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.GatewayId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "GatewayId", `^[a-z0-9_]+$`)
+	}
+	*j = DestinationTestResponse(plain)
+	return nil
+}
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *Destination) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}

@@ -17,7 +17,10 @@ import (
 
 	"uns/gateway/internal/bootstrap"
 	"uns/gateway/internal/config"
+	"uns/gateway/internal/contracts"
+	"uns/gateway/internal/discover"
 	"uns/gateway/internal/egress"
+	"uns/gateway/internal/egress/dest"
 	"uns/gateway/internal/health"
 	"uns/gateway/mqtt"
 )
@@ -49,7 +52,10 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	service := &egress.Service{}
+	service := egress.New(settings.DataDir, func(d contracts.Destination, f contracts.RouteFormat) (egress.Destination, error) {
+		return dest.Open(d, f, settings.PasswordKey)
+	})
+	defer service.Close()
 	document := egress.Document(settings.DataDir, site)
 	running, err := document.Load()
 	if err != nil {
@@ -68,21 +74,27 @@ func run() error {
 	// Handed over rather than handled where they arrive: the first can come
 	// before Connect has returned the client that answers it.
 	desired := make(chan []byte, 16)
+	trials := make(chan []byte, 16)
+	requests := discover.RequestTopic(settings.GatewayID)
 	willTopic, will := health.Will(settings.GatewayID)
-	client, err := mqtt.Connect(ctx, mqtt.Options{
+	// The connections outlive ctx, so that the service can still say it is
+	// going offline, and deal with what it has already taken in.
+	connected := context.WithoutCancel(ctx)
+	client, err := mqtt.Connect(connected, mqtt.Options{
 		URL:           settings.MQTTURL,
 		ClientID:      settings.GatewayID,
 		CAFile:        settings.CAFile,
 		CertFile:      settings.CertFile,
 		KeyFile:       settings.KeyFile,
 		Will:          &mqtt.Will{Topic: willTopic, Payload: will},
-		Subscriptions: []string{config.DesiredTopic(settings.GatewayID)},
+		Subscriptions: []string{config.DesiredTopic(settings.GatewayID), requests},
 		OnMessage: func(topic string, payload []byte) {
-			if topic != config.DesiredTopic(settings.GatewayID) {
-				return
+			to := desired
+			if topic == requests {
+				to = trials
 			}
 			select {
-			case desired <- payload:
+			case to <- payload:
 			case <-ctx.Done():
 			}
 		},
@@ -90,8 +102,26 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// The tree has a connection of its own, because the broker keeps what that
+	// one has not acknowledged. A configuration or a test must not come again.
+	tree, err := mqtt.Connect(connected, mqtt.Options{
+		URL:      settings.MQTTURL,
+		ClientID: settings.GatewayID + "-tree",
+		CAFile:   settings.CAFile,
+		CertFile: settings.CertFile,
+		KeyFile:  settings.KeyFile,
+		Session:  service.Session(),
+	})
+	if err != nil {
+		return err
+	}
+	treeDone := make(chan struct{})
+	go func() {
+		defer close(treeDone)
+		service.Run(ctx, egress.Tree{Client: tree, Site: site})
+	}()
 
-	server := &http.Server{Addr: settings.MetricsAddr, Handler: endpoints(), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: settings.MetricsAddr, Handler: endpoints(service), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("metrics endpoint", "addr", settings.MetricsAddr, "error", err)
@@ -114,26 +144,39 @@ func run() error {
 			slog.Info("desired configuration handled", "revision", report.Revision, "status", report.Status)
 			if b, err := json.Marshal(report); err != nil {
 				slog.Error("encoding the configuration report", "error", err)
-			} else if err := publish(ctx, client, config.ReportedTopic(settings.GatewayID), b); err != nil {
+			} else if err := publish(ctx, client, config.ReportedTopic(settings.GatewayID), b, true); err != nil {
 				slog.Error("publishing the configuration report", "error", err)
 			}
+		case request := <-trials:
+			go func() {
+				answer := egress.Try(ctx, settings.GatewayID, request, func(ctx context.Context, d contracts.Destination) error {
+					return dest.Check(ctx, d, settings.PasswordKey)
+				})
+				if answer == nil {
+					return
+				}
+				if err := publish(ctx, client, discover.ResponseTopic(settings.GatewayID), answer, false); err != nil {
+					slog.Error("publishing the answer to a tried destination", "error", err)
+				}
+			}()
 		case <-ctx.Done():
 			slog.Info("stopping")
 			<-healthDone
-			return goodbye(client, server, settings.GatewayID)
+			<-treeDone
+			return goodbye(client, tree, server, settings.GatewayID)
 		}
 	}
 }
 
-func publish(ctx context.Context, client *mqtt.Client, topic string, payload []byte) error {
+func publish(ctx context.Context, client *mqtt.Client, topic string, payload []byte, retain bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return client.Publish(ctx, topic, payload, true)
+	return client.Publish(ctx, topic, payload, retain)
 }
 
 // goodbye says offline itself, because after a clean disconnect the broker
 // does not publish the will.
-func goodbye(client *mqtt.Client, server *http.Server, id string) error {
+func goodbye(client, tree *mqtt.Client, server *http.Server, id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if payload, err := health.OfflinePayload(); err == nil {
@@ -142,14 +185,15 @@ func goodbye(client *mqtt.Client, server *http.Server, id string) error {
 		}
 	}
 	_ = server.Shutdown(ctx)
-	if err := client.Disconnect(ctx); err != nil {
+	if err := errors.Join(client.Disconnect(ctx), tree.Disconnect(ctx)); err != nil {
 		slog.Warn("disconnecting from the broker", "error", err)
 	}
 	return nil
 }
 
-func endpoints() http.Handler {
+func endpoints(service *egress.Service) http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("/metrics", service.Metrics())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
 	})

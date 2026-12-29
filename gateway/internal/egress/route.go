@@ -63,8 +63,11 @@ type Route struct {
 	queue    *buffer.Buffer
 	to       Destination
 
+	// created is set when the queue was not there before.
+	created bool
+
 	wake   chan struct{}
-	cancel context.CancelFunc
+	cancel context.CancelFunc // nil while no worker runs
 	done   chan struct{}
 	close  sync.Once
 
@@ -86,30 +89,49 @@ func OpenRoute(path string, settings contracts.Route, to Destination) (*Route, e
 	}
 	return &Route{
 		settings: settings, queue: queue, to: to,
-		wake: make(chan struct{}, 1), done: make(chan struct{}),
+		wake:      make(chan struct{}, 1),
 		firstWait: firstWait, longestWait: longestWait,
 	}, nil
 }
 
 // Start begins to deliver, unless the route is off.
 func (r *Route) Start() {
+	if !r.settings.Enabled {
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r.cancel = cancel
+	done := make(chan struct{})
+	r.cancel, r.done = cancel, done
 	go func() {
-		defer close(r.done)
-		if r.settings.Enabled {
-			r.work(ctx)
-		}
+		defer close(done)
+		r.work(ctx)
 	}()
+}
+
+func (r *Route) stop() {
+	if r.cancel != nil {
+		r.cancel()
+		<-r.done
+		r.cancel = nil
+	}
+}
+
+// Use goes on with other settings and another destination. What waits is sent
+// there.
+func (r *Route) Use(settings contracts.Route, to Destination) {
+	r.stop()
+	r.to.Close()
+	r.settings, r.to = settings, to
+	r.mu.Lock()
+	r.failingSince, r.reason = time.Time{}, ""
+	r.mu.Unlock()
+	r.Start()
 }
 
 // Close stops the worker. What still waits stays on disk.
 func (r *Route) Close() {
 	r.close.Do(func() {
-		if r.cancel != nil {
-			r.cancel()
-			<-r.done
-		}
+		r.stop()
 		r.to.Close()
 		if err := r.queue.Close(); err != nil {
 			slog.Error("closing a route's queue", "route", r.settings.Key, "error", err)

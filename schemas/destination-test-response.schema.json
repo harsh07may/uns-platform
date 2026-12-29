@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "destination-test-response.schema.json",
+  "title": "DestinationTestResponse",
+  "description": "The answer to a destination-test-request, published once to discover/egress/response, not retained.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["gateway_id", "correlation_id", "ok"],
+  "properties": {
+    "gateway_id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "ok": { "type": "boolean" },
+    "error": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "description": "Why not, as the destination or the network said it. Never holds a password or a webhook's address. Absent when ok."
+    }
+  }
+}

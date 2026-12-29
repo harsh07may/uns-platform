@@ -178,10 +178,10 @@ CREATE TABLE IF NOT EXISTS uns_values (
 
 **Produces:** `Service.Apply(cfg) error` and `Service.Take(msg)`. Messages are written in groups of up to 500 or 100 ms, one write per route and group.
 
-- [ ] Failing tests against a real mosquitto: `a message is acknowledged only once it is on disk`; `messages that arrive before the configuration go to the routes of the last one` (Review Focus 1: the last good configuration is kept on disk and loaded first); `a new route gets current values and the others do not get them again`; `a lost session gives every route the current values`; `two overlapping routes each get one copy`; `a deleted route's queue is removed, an off one's is kept`; `a configuration that is not valid changes nothing`; `a full disk stops acknowledging`
-- [ ] Implement. egress answers Test on `discover/egress/request` and `/response`, with its own two schemas, `destination-test-request` and `destination-test-response {gateway_id, correlation_id, ok, error}`, so that control's existing `Pending` matches the answers
-- [ ] Mutations: acknowledge first; skip loading the last configuration
-- [ ] Commit
+- [x] Failing tests against a real mosquitto: `a message is acknowledged only once it is on disk`; `messages that arrive before the configuration go to the routes of the last one` (Review Focus 1: the last good configuration is kept on disk and loaded first); `a new route gets current values and the others do not get them again`; `a lost session gives every route the current values`; `two overlapping routes each get one copy`; `a deleted route's queue is removed, an off one's is kept`; `a configuration that is not valid changes nothing`; `a full disk stops acknowledging`
+- [x] Implement. egress answers Test on `discover/egress/request` and `/response`, with its own two schemas, `destination-test-request` and `destination-test-response {gateway_id, correlation_id, ok, error}`, so that control's existing `Pending` matches the answers
+- [x] Mutations: acknowledge first; skip loading the last configuration
+- [x] Commit
 
 ### Task B5: control
 
