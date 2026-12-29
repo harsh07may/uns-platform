@@ -60,6 +60,19 @@ type Refused struct{ Err error }
 func (r Refused) Error() string { return r.Err.Error() }
 func (r Refused) Unwrap() error { return r.Err }
 
+// Later says when to ask a destination again, because it said so.
+type Later struct {
+	Err   error
+	After time.Duration
+}
+
+func (l Later) Error() string { return l.Err.Error() }
+func (l Later) Unwrap() error { return l.Err }
+
+// longestLater is how long a destination can make a route wait. An alarm that
+// is told of tomorrow is no use.
+const longestLater = 5 * time.Minute
+
 // Route delivers what one route matches: its queue on disk, and the one worker
 // that empties it.
 type Route struct {
@@ -185,7 +198,12 @@ func (r *Route) work(ctx context.Context) {
 			wait = r.firstWait
 			continue
 		}
-		r.sleep(ctx, wait, nil)
+		asked := time.Duration(0)
+		var later Later
+		if errors.As(err, &later) {
+			asked = min(later.After, longestLater)
+		}
+		r.sleep(ctx, max(wait, asked), nil)
 		wait = min(2*wait, r.longestWait)
 	}
 }

@@ -66,13 +66,17 @@ async fn who_was_told_that_it_began_is_told_that_it_ended() {
     ];
     store::apply(&mut db, &changes).await.unwrap();
 
-    let notices = store::notices(&db, 10).await.unwrap();
+    let notices = store::notices(&db, "plant-1", 10).await.unwrap();
     let said: Vec<_> = notices
         .iter()
         .map(|(_, n)| (n["state"].as_str().unwrap(), n["message"].as_str().unwrap()))
         .collect();
     let message = "oven temperature is above 80";
     assert_eq!(said, [("began", message), ("ended", message)]);
+    for (_, n) in &notices {
+        let n: contracts::alarm_notice::AlarmNotice = serde_json::from_value(n.clone()).unwrap();
+        assert_eq!(n.site, "plant-1");
+    }
     let (last, notice) = &notices[1];
     assert_eq!(notice["value"], json!(90.5));
     assert_eq!(notice.get("unit"), None, "{notice}");
@@ -81,7 +85,7 @@ async fn who_was_told_that_it_began_is_told_that_it_ended() {
 
     // The first is with the broker and the second is not.
     store::published(&db, last - 1).await.unwrap();
-    assert_eq!(store::notices(&db, 10).await.unwrap().len(), 1);
+    assert_eq!(store::notices(&db, "plant-1", 10).await.unwrap().len(), 1);
 }
 
 #[tokio::test]

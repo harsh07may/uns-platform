@@ -196,7 +196,7 @@ func (s *Service) add(r contracts.Route, d contracts.Destination) (*member, erro
 	if _, err := os.Stat(s.queue(r.Key)); errors.Is(err, fs.ErrNotExist) {
 		created = true
 		// Before the queue: one without the other must mean "not yet begun".
-		if err := os.WriteFile(s.mark(r.Key), nil, 0o600); err != nil {
+		if err := s.begin(r); err != nil {
 			return nil, err
 		}
 	}
@@ -209,10 +209,24 @@ func (s *Service) add(r contracts.Route, d contracts.Destination) (*member, erro
 	}
 	route.created = created
 	m := &member{Route: route, route: r, dest: d}
+	if ofAlarms(r) {
+		return m, nil
+	}
 	if _, err := os.Stat(s.mark(r.Key)); err == nil {
 		m.awaits = nextOnes
 	}
 	return m, nil
+}
+
+// ofAlarms: a route that takes notices has no current values to begin with.
+// What is wrong already was said to those who were to be told then.
+func ofAlarms(r contracts.Route) bool { return r.Carries == contracts.RouteCarriesAlarms }
+
+func (s *Service) begin(r contracts.Route) error {
+	if ofAlarms(r) {
+		return nil
+	}
+	return os.WriteFile(s.mark(r.Key), nil, 0o600)
 }
 
 func (s *Service) forget(key string) {
@@ -224,6 +238,9 @@ func (s *Service) forget(key string) {
 }
 
 func (s *Service) startOver(m *member) {
+	if ofAlarms(m.route) {
+		return
+	}
 	m.awaits = nextOnes
 	if err := os.WriteFile(s.mark(m.route.Key), nil, 0o600); err != nil {
 		slog.Error("a restart before the current values have come will not ask for them again",
@@ -258,16 +275,16 @@ type Tree struct {
 	Site   string
 }
 
-// One filter for everything: two that overlap can bring a message twice, and a
-// changed route would mean changing subscriptions while data flows.
-func (t Tree) filter() string { return t.Site + "/#" }
+// The same for every route: filters that overlap can bring a message twice, and
+// a changed route would mean changing subscriptions while data flows.
+func (t Tree) filters() []string { return []string{t.Site + "/#", AlarmTopic} }
 
 func (t Tree) Subscribe(ctx context.Context, id int, current bool) error {
-	return t.Client.SubscribeAs(ctx, t.filter(), id, current)
+	return t.Client.SubscribeAs(ctx, t.filters(), id, current)
 }
 
 func (t Tree) Unsubscribe(ctx context.Context) error {
-	return t.Client.Unsubscribe(ctx, t.filter())
+	return t.Client.Unsubscribe(ctx, t.filters()...)
 }
 
 // Connected is called on every connection to our broker. When it did not keep
@@ -370,7 +387,7 @@ func (s *Service) write(deliveries []mqtt.Delivery, done map[*member]bool) error
 			} else if d.Subscription != m.awaits {
 				continue
 			}
-			if message := (Message{Topic: d.Topic, Payload: d.Payload}); carries(m.route.Filter, m.dest.Kind, message) {
+			if message := (Message{Topic: d.Topic, Payload: d.Payload}); takes(m.route, m.dest.Kind, message) {
 				messages = append(messages, message)
 			}
 		}

@@ -164,6 +164,50 @@ async fn what_is_saved_reaches_the_program_that_sends() {
 
 #[tokio::test]
 #[ignore = "needs the compose database"]
+async fn alarms_are_mailed() {
+    let rig = rig().await;
+    let mail = json!({"name": "Shift", "kind": "email", "password": "hunter2", "settings": {
+        "host": "mail", "from": "uns@example.com", "to": ["ann@example.com"], "username": "uns"}});
+    let d = rig.made("/v1/destinations", mail).await;
+    let route = json!({"name": "To the shift", "destination_id": d["id"], "carries": "alarms",
+                       "least_severity": "critical", "began_only": true});
+    let r = rig.made("/v1/routes", route).await;
+    let doc = rig.document().await;
+    assert_eq!(
+        doc["destinations"][0]["email"]["to"],
+        json!(["ann@example.com"])
+    );
+    let sent = &doc["routes"][0];
+    assert_eq!(
+        (
+            &sent["filter"],
+            &sent["carries"],
+            &sent["least_severity"],
+            &sent["began_only"]
+        ),
+        (
+            &json!("_alarm/notice"),
+            &json!("alarms"),
+            &json!("critical"),
+            &json!(true)
+        )
+    );
+
+    let uri = format!("/v1/routes/{}", r["id"]);
+    let values = json!({"version": 1, "carries": "values", "filter": "plant-1/#"});
+    assert_eq!(rig.call("PUT", &uri, values).await.0, 422);
+    let off = json!({"version": 1, "enabled": false});
+    let (status, v) = rig.call("PUT", &uri, off).await;
+    assert_eq!(
+        (status, &v["least_severity"]),
+        (200, &json!("critical")),
+        "{v}"
+    );
+    rig.t.drop_schema().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the compose database"]
 async fn the_address_of_a_webhook_is_shown_to_who_may_change_it() {
     let rig = rig().await;
     let secret = "https://hooks.example.com/T0/s3cret?k=v";

@@ -54,7 +54,21 @@ func TestWhatASchemaCannotSayAboutSending(t *testing.T) {
 			c.Destinations[0] = Destination{Key: "d1", Kind: DestinationKindMqtt, Mqtt: &MqttDestination{Broker: "mqtt://broker.example.com", Username: &name}}
 		},
 		"password belong in their own fields": func(c *EgressConfig) { c.Destinations[0].Webhook.Url = "https://u:p@a.example.com" },
-		"has no host":                         func(c *EgressConfig) { c.Destinations[0].Webhook.Url = "https:///x" },
+		"cannot be sent by email": func(c *EgressConfig) {
+			c.Destinations[0] = Destination{Key: "d1", Kind: DestinationKindEmail, Email: &EmailDestination{Host: "m"}}
+		},
+		"alarms cannot be sent to a database": func(c *EgressConfig) {
+			c.Destinations[0] = Destination{Key: "d1", Kind: DestinationKindPostgres, Postgres: &PostgresDestination{Host: "h"}}
+			c.Routes[0].Carries, c.Routes[0].Filter = RouteCarriesAlarms, AlarmTopic
+		},
+		"alarms are on _alarm/notice": func(c *EgressConfig) { c.Routes[0].Carries = RouteCarriesAlarms },
+		"is a format for alarms":      func(c *EgressConfig) { c.Routes[0].Format = RouteFormatSlack },
+		"mail server needs an encrypted connection": func(c *EgressConfig) {
+			c.Routes = nil
+			c.Destinations[0] = Destination{Key: "d1", Kind: DestinationKindEmail,
+				Email: &EmailDestination{Host: "m", Username: &name, PasswordSealed: &sealed, AllowUnencrypted: true}}
+		},
+		"has no host": func(c *EgressConfig) { c.Destinations[0].Webhook.Url = "https:///x" },
 		"cannot hold + or #": func(c *EgressConfig) {
 			prefix := "a/#"
 			c.Destinations[0] = Destination{Key: "d1", Kind: DestinationKindMqtt, Mqtt: &MqttDestination{Broker: "mqtts://b", TopicPrefix: &prefix}}

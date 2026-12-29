@@ -34,12 +34,19 @@ CREATE TABLE IF NOT EXISTS routes (
   batch_size     INTEGER NOT NULL,
   interval_ms    INTEGER NOT NULL,
   enabled        BOOLEAN NOT NULL DEFAULT true,
+  carries        TEXT NOT NULL DEFAULT 'values',
+  least_severity TEXT NOT NULL DEFAULT 'info',
+  began_only     BOOLEAN NOT NULL DEFAULT false,
   version        BIGINT NOT NULL DEFAULT 1,
   created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_by     TEXT NOT NULL,
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_by     TEXT NOT NULL
 );
+-- Routes from before there were alarms.
+ALTER TABLE routes ADD COLUMN IF NOT EXISTS carries TEXT NOT NULL DEFAULT 'values';
+ALTER TABLE routes ADD COLUMN IF NOT EXISTS least_severity TEXT NOT NULL DEFAULT 'info';
+ALTER TABLE routes ADD COLUMN IF NOT EXISTS began_only BOOLEAN NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS integrations_document (
   singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
   wanted    BIGINT NOT NULL DEFAULT 0,
@@ -191,11 +198,11 @@ pub async fn create_route(db: &Client, r: &Route, by: &str) -> Result<Route, Err
     let saved = change(
         db,
         "INSERT INTO routes (name, destination_id, filter, format, batch_size, interval_ms, enabled,
-                             created_by, updated_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)",
+                             created_by, updated_by, carries, least_severity, began_only)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $10, $11)",
         &[
             &r.name, &r.destination_id, &r.filter, &r.format, &r.batch_size, &r.interval_ms,
-            &r.enabled, &by,
+            &r.enabled, &by, &r.carries, &r.least_severity, &r.began_only,
         ],
     )
     .await?;
@@ -206,11 +213,12 @@ pub async fn update_route(db: &Client, r: &Route, by: &str) -> Result<Option<Rou
     change(
         db,
         "UPDATE routes SET name = $3, destination_id = $4, filter = $5, format = $6, batch_size = $7,
-                interval_ms = $8, enabled = $9, version = version + 1, updated_at = now(), updated_by = $10
+                interval_ms = $8, enabled = $9, version = version + 1, updated_at = now(), updated_by = $10,
+                carries = $11, least_severity = $12, began_only = $13
           WHERE id = $1 AND version = $2",
         &[
             &r.id, &r.version, &r.name, &r.destination_id, &r.filter, &r.format, &r.batch_size,
-            &r.interval_ms, &r.enabled, &by,
+            &r.interval_ms, &r.enabled, &by, &r.carries, &r.least_severity, &r.began_only,
         ],
     )
     .await

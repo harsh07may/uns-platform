@@ -8,6 +8,189 @@ import "reflect"
 import "regexp"
 import "time"
 
+// That an alarm began, or that it is over. Published by the alarms service on
+// _alarm/notice, not retained, and sent on as it is to webhooks and brokers. It
+// can come twice: id and state together tell a repeat.
+type AlarmNotice struct {
+	// About corresponds to the JSON schema field "about".
+	About AlarmNoticeAbout `json:"about"`
+
+	// By the clock of the device, for an alarm about a tag.
+	BeganAt time.Time `json:"began_at"`
+
+	// Why it ended, when it is not simply over: the rule was deleted, for example.
+	EndReason *string `json:"end_reason,omitempty"`
+
+	// Absent while it is on.
+	EndedAt *time.Time `json:"ended_at,omitempty"`
+
+	// The alarm. Its beginning and its end have the same.
+	Id int `json:"id"`
+
+	// It began while nobody could be told, and is told of now because it is still on.
+	Late bool `json:"late"`
+
+	// What is wrong, in words.
+	Message string `json:"message"`
+
+	// Severity corresponds to the JSON schema field "severity".
+	Severity AlarmNoticeSeverity `json:"severity"`
+
+	// The first level of the tree the alarm is from.
+	Site string `json:"site"`
+
+	// State corresponds to the JSON schema field "state".
+	State AlarmNoticeState `json:"state"`
+
+	// The tag's topic, the device's name or the service.
+	Subject string `json:"subject"`
+
+	// Unit corresponds to the JSON schema field "unit".
+	Unit *string `json:"unit,omitempty"`
+
+	// What the tag was when it began. Absent for a device or a service.
+	Value interface{} `json:"value,omitempty"`
+}
+
+type AlarmNoticeAbout string
+
+const AlarmNoticeAboutDevice AlarmNoticeAbout = "device"
+const AlarmNoticeAboutService AlarmNoticeAbout = "service"
+const AlarmNoticeAboutTag AlarmNoticeAbout = "tag"
+
+var enumValues_AlarmNoticeAbout = []interface{}{
+	"tag",
+	"device",
+	"service",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AlarmNoticeAbout) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_AlarmNoticeAbout {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_AlarmNoticeAbout, v)
+	}
+	*j = AlarmNoticeAbout(v)
+	return nil
+}
+
+type AlarmNoticeSeverity string
+
+const AlarmNoticeSeverityCritical AlarmNoticeSeverity = "critical"
+const AlarmNoticeSeverityInfo AlarmNoticeSeverity = "info"
+const AlarmNoticeSeverityWarning AlarmNoticeSeverity = "warning"
+
+var enumValues_AlarmNoticeSeverity = []interface{}{
+	"info",
+	"warning",
+	"critical",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AlarmNoticeSeverity) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_AlarmNoticeSeverity {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_AlarmNoticeSeverity, v)
+	}
+	*j = AlarmNoticeSeverity(v)
+	return nil
+}
+
+type AlarmNoticeState string
+
+const AlarmNoticeStateBegan AlarmNoticeState = "began"
+const AlarmNoticeStateEnded AlarmNoticeState = "ended"
+
+var enumValues_AlarmNoticeState = []interface{}{
+	"began",
+	"ended",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AlarmNoticeState) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_AlarmNoticeState {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_AlarmNoticeState, v)
+	}
+	*j = AlarmNoticeState(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AlarmNotice) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["about"]; raw != nil && !ok {
+		return fmt.Errorf("field about in AlarmNotice: required")
+	}
+	if _, ok := raw["began_at"]; raw != nil && !ok {
+		return fmt.Errorf("field began_at in AlarmNotice: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in AlarmNotice: required")
+	}
+	if _, ok := raw["late"]; raw != nil && !ok {
+		return fmt.Errorf("field late in AlarmNotice: required")
+	}
+	if _, ok := raw["message"]; raw != nil && !ok {
+		return fmt.Errorf("field message in AlarmNotice: required")
+	}
+	if _, ok := raw["severity"]; raw != nil && !ok {
+		return fmt.Errorf("field severity in AlarmNotice: required")
+	}
+	if _, ok := raw["site"]; raw != nil && !ok {
+		return fmt.Errorf("field site in AlarmNotice: required")
+	}
+	if _, ok := raw["state"]; raw != nil && !ok {
+		return fmt.Errorf("field state in AlarmNotice: required")
+	}
+	if _, ok := raw["subject"]; raw != nil && !ok {
+		return fmt.Errorf("field subject in AlarmNotice: required")
+	}
+	type Plain AlarmNotice
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 1 > plain.Id {
+		return fmt.Errorf("field %s: must be >= %v", "id", 1)
+	}
+	*j = AlarmNotice(plain)
+	return nil
+}
+
 // A gateway's answer to a desired configuration, published retained to
 // config/<gateway-id>/reported.
 type ConfigReported struct {
@@ -88,6 +271,9 @@ func (j *ConfigReported) UnmarshalJSON(value []byte) error {
 // Somewhere data can be sent. `kind` names the settings object that must be there,
 // and the only one.
 type Destination struct {
+	// Email corresponds to the JSON schema field "email".
+	Email *EmailDestination `json:"email,omitempty"`
+
 	// Key corresponds to the JSON schema field "key".
 	Key string `json:"key"`
 
@@ -106,6 +292,7 @@ type Destination struct {
 
 type DestinationKind string
 
+const DestinationKindEmail DestinationKind = "email"
 const DestinationKindMqtt DestinationKind = "mqtt"
 const DestinationKindPostgres DestinationKind = "postgres"
 const DestinationKindWebhook DestinationKind = "webhook"
@@ -114,6 +301,7 @@ var enumValues_DestinationKind = []interface{}{
 	"mqtt",
 	"webhook",
 	"postgres",
+	"email",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -803,6 +991,124 @@ func (j *EgressConfig) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s: must be >= %v", "revision", 1)
 	}
 	*j = EgressConfig(plain)
+	return nil
+}
+
+// People, by way of a mail server. It takes alarms and no values.
+type EmailDestination struct {
+	// Somebody accepted that this is sent without encryption, whatever security says.
+	// There is no signing in then.
+	AllowUnencrypted bool `json:"allow_unencrypted,omitempty"`
+
+	// PEM of the authority that signed its certificate, when that is a private one.
+	CaCertificate *string `json:"ca_certificate,omitempty"`
+
+	// The address it comes from.
+	From string `json:"from"`
+
+	// The mail server.
+	Host string `json:"host"`
+
+	// The password, encrypted with a key only the control API and this service hold.
+	PasswordSealed *string `json:"password_sealed,omitempty"`
+
+	// Port corresponds to the JSON schema field "port".
+	Port int `json:"port,omitempty"`
+
+	// starttls begins in the open and is encrypted before anything is said, or ends.
+	// tls is encrypted from the start, usually on port 465.
+	Security EmailDestinationSecurity `json:"security,omitempty"`
+
+	// Who gets it. Each gets a mail of their own.
+	To []string `json:"to"`
+
+	// Username corresponds to the JSON schema field "username".
+	Username *string `json:"username,omitempty"`
+}
+
+type EmailDestinationSecurity string
+
+const EmailDestinationSecurityStarttls EmailDestinationSecurity = "starttls"
+const EmailDestinationSecurityTls EmailDestinationSecurity = "tls"
+
+var enumValues_EmailDestinationSecurity = []interface{}{
+	"starttls",
+	"tls",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EmailDestinationSecurity) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_EmailDestinationSecurity {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_EmailDestinationSecurity, v)
+	}
+	*j = EmailDestinationSecurity(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EmailDestination) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["from"]; raw != nil && !ok {
+		return fmt.Errorf("field from in EmailDestination: required")
+	}
+	if _, ok := raw["host"]; raw != nil && !ok {
+		return fmt.Errorf("field host in EmailDestination: required")
+	}
+	if _, ok := raw["to"]; raw != nil && !ok {
+		return fmt.Errorf("field to in EmailDestination: required")
+	}
+	type Plain EmailDestination
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["allow_unencrypted"]; !ok || v == nil {
+		plain.AllowUnencrypted = false
+	}
+	if len(plain.From) < 3 {
+		return fmt.Errorf("field %s length: must be >= %d", "from", 3)
+	}
+	if len(plain.Host) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "host", 1)
+	}
+	if plain.PasswordSealed != nil {
+		if matched, _ := regexp.MatchString(`^v1\.[A-Za-z0-9+/]+=*$`, string(*plain.PasswordSealed)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "PasswordSealed", `^v1\.[A-Za-z0-9+/]+=*$`)
+		}
+	}
+	if v, ok := raw["port"]; !ok || v == nil {
+		plain.Port = 587.0
+	}
+	if 65535 < plain.Port {
+		return fmt.Errorf("field %s: must be <= %v", "port", 65535)
+	}
+	if 1 > plain.Port {
+		return fmt.Errorf("field %s: must be >= %v", "port", 1)
+	}
+	if v, ok := raw["security"]; !ok || v == nil {
+		plain.Security = "starttls"
+	}
+	if plain.To != nil && len(plain.To) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "to", 1)
+	}
+	if len(plain.To) > 50 {
+		return fmt.Errorf("field %s length: must be <= %d", "to", 50)
+	}
+	*j = EmailDestination(plain)
 	return nil
 }
 
@@ -2132,10 +2438,18 @@ func (j *RawEnvelope) UnmarshalJSON(value []byte) error {
 
 // Which part of the tree goes to which destination, and how. Everything is
 // required: an optional `enabled` that is false, or an interval of 0, is left out
-// when Go writes the document and would be read back as the default.
+// when Go writes the document and would be read back as the default. The three
+// about alarms came later and may be absent: their defaults are what Go leaves
+// out.
 type Route struct {
 	// Send as soon as this many values wait.
 	BatchSize int `json:"batch_size"`
+
+	// Of alarms: not when they are over.
+	BeganOnly bool `json:"began_only,omitempty"`
+
+	// What it takes: part of the tree, or notices of alarms.
+	Carries RouteCarries `json:"carries,omitempty"`
 
 	// The key of the destination it sends to.
 	Destination string `json:"destination"`
@@ -2143,11 +2457,13 @@ type Route struct {
 	// Off, it takes nothing new and keeps what already waits.
 	Enabled bool `json:"enabled"`
 
-	// An MQTT topic filter below the site.
+	// An MQTT topic filter below the site. For a route that carries alarms it is
+	// _alarm/notice.
 	Filter string `json:"filter"`
 
 	// envelope is this platform's own message. flat is path, value, ts and quality. A
-	// PostgreSQL destination has columns and ignores it.
+	// PostgreSQL destination has columns and ignores it. slack and teams are for
+	// alarms to a webhook, in words.
 	Format RouteFormat `json:"format"`
 
 	// Send as soon as the oldest value has waited this long.
@@ -2155,16 +2471,53 @@ type Route struct {
 
 	// Names the route's queue on disk, so a key is never used for a second route.
 	Key string `json:"key"`
+
+	// Of alarms: those that are at least this serious.
+	LeastSeverity RouteLeastSeverity `json:"least_severity,omitempty"`
+}
+
+type RouteCarries string
+
+const RouteCarriesAlarms RouteCarries = "alarms"
+const RouteCarriesValues RouteCarries = "values"
+
+var enumValues_RouteCarries = []interface{}{
+	"values",
+	"alarms",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RouteCarries) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_RouteCarries {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_RouteCarries, v)
+	}
+	*j = RouteCarries(v)
+	return nil
 }
 
 type RouteFormat string
 
 const RouteFormatEnvelope RouteFormat = "envelope"
 const RouteFormatFlat RouteFormat = "flat"
+const RouteFormatSlack RouteFormat = "slack"
+const RouteFormatTeams RouteFormat = "teams"
 
 var enumValues_RouteFormat = []interface{}{
 	"envelope",
 	"flat",
+	"slack",
+	"teams",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -2248,6 +2601,38 @@ func (j *RouteHealth) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type RouteLeastSeverity string
+
+const RouteLeastSeverityCritical RouteLeastSeverity = "critical"
+const RouteLeastSeverityInfo RouteLeastSeverity = "info"
+const RouteLeastSeverityWarning RouteLeastSeverity = "warning"
+
+var enumValues_RouteLeastSeverity = []interface{}{
+	"info",
+	"warning",
+	"critical",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RouteLeastSeverity) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_RouteLeastSeverity {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_RouteLeastSeverity, v)
+	}
+	*j = RouteLeastSeverity(v)
+	return nil
+}
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *Route) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -2286,6 +2671,12 @@ func (j *Route) UnmarshalJSON(value []byte) error {
 	if 1 > plain.BatchSize {
 		return fmt.Errorf("field %s: must be >= %v", "batch_size", 1)
 	}
+	if v, ok := raw["began_only"]; !ok || v == nil {
+		plain.BeganOnly = false
+	}
+	if v, ok := raw["carries"]; !ok || v == nil {
+		plain.Carries = "values"
+	}
 	if len(plain.Filter) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "filter", 1)
 	}
@@ -2297,6 +2688,9 @@ func (j *Route) UnmarshalJSON(value []byte) error {
 	}
 	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.Key)); !matched {
 		return fmt.Errorf("field %s pattern match: must match %s", "Key", `^[a-z0-9_]+$`)
+	}
+	if v, ok := raw["least_severity"]; !ok || v == nil {
+		plain.LeastSeverity = "info"
 	}
 	*j = Route(plain)
 	return nil

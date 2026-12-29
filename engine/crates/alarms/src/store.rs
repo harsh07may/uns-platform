@@ -285,7 +285,8 @@ async fn execute(
     tx.execute(sql, params).await.map(|_| ())
 }
 
-/// The notice of an alarm `a`, as `alarm-notice.schema.json` has it.
+/// The notice of an alarm `a`, as `alarm-notice.schema.json` has it but for the
+/// site, which [`notices`] adds.
 fn notice(state: &str) -> String {
     format!(
         "INSERT INTO alarm_notices (notice)
@@ -298,11 +299,12 @@ fn notice(state: &str) -> String {
 }
 
 /// The oldest notices that still have to be published.
-pub async fn notices(db: &Client, limit: i64) -> Result<Vec<(i64, Value)>, Error> {
+pub async fn notices(db: &Client, site: &str, limit: i64) -> Result<Vec<(i64, Value)>, Error> {
     let rows = db
         .query(
-            "SELECT id, notice FROM alarm_notices ORDER BY id LIMIT $1",
-            &[&limit],
+            "SELECT id, notice || jsonb_build_object('site', $2::text)
+               FROM alarm_notices ORDER BY id LIMIT $1",
+            &[&limit, &site],
         )
         .await?;
     Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())

@@ -29,10 +29,11 @@
       "required": ["key", "kind"],
       "properties": {
         "key": { "type": "string", "pattern": "^[a-z0-9_]+$" },
-        "kind": { "enum": ["mqtt", "webhook", "postgres"] },
+        "kind": { "enum": ["mqtt", "webhook", "postgres", "email"] },
         "mqtt": { "$ref": "#/$defs/mqtt_destination" },
         "webhook": { "$ref": "#/$defs/webhook_destination" },
-        "postgres": { "$ref": "#/$defs/postgres_destination" }
+        "postgres": { "$ref": "#/$defs/postgres_destination" },
+        "email": { "$ref": "#/$defs/email_destination" }
       }
     },
     "mqtt_destination": {
@@ -132,8 +133,46 @@
         }
       }
     },
+    "email_destination": {
+      "description": "People, by way of a mail server. It takes alarms and no values.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "from", "to"],
+      "properties": {
+        "host": { "type": "string", "minLength": 1, "description": "The mail server." },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 587 },
+        "security": {
+          "enum": ["starttls", "tls"],
+          "default": "starttls",
+          "description": "starttls begins in the open and is encrypted before anything is said, or ends. tls is encrypted from the start, usually on port 465."
+        },
+        "from": { "type": "string", "minLength": 3, "description": "The address it comes from." },
+        "to": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 3 },
+          "description": "Who gets it. Each gets a mail of their own."
+        },
+        "username": { "type": "string" },
+        "password_sealed": {
+          "type": "string",
+          "pattern": "^v1\\.[A-Za-z0-9+/]+=*$",
+          "description": "The password, encrypted with a key only the control API and this service hold."
+        },
+        "ca_certificate": {
+          "type": "string",
+          "description": "PEM of the authority that signed its certificate, when that is a private one."
+        },
+        "allow_unencrypted": {
+          "type": "boolean",
+          "default": false,
+          "description": "Somebody accepted that this is sent without encryption, whatever security says. There is no signing in then."
+        }
+      }
+    },
     "route": {
-      "description": "Which part of the tree goes to which destination, and how. Everything is required: an optional `enabled` that is false, or an interval of 0, is left out when Go writes the document and would be read back as the default.",
+      "description": "Which part of the tree goes to which destination, and how. Everything is required: an optional `enabled` that is false, or an interval of 0, is left out when Go writes the document and would be read back as the default. The three about alarms came later and may be absent: their defaults are what Go leaves out.",
       "type": "object",
       "additionalProperties": false,
       "required": ["key", "destination", "filter", "format", "batch_size", "interval_ms", "enabled"],
@@ -150,11 +189,11 @@
         "filter": {
           "type": "string",
           "minLength": 1,
-          "description": "An MQTT topic filter below the site."
+          "description": "An MQTT topic filter below the site. For a route that carries alarms it is _alarm/notice."
         },
         "format": {
-          "enum": ["envelope", "flat"],
-          "description": "envelope is this platform's own message. flat is path, value, ts and quality. A PostgreSQL destination has columns and ignores it."
+          "enum": ["envelope", "flat", "slack", "teams"],
+          "description": "envelope is this platform's own message. flat is path, value, ts and quality. A PostgreSQL destination has columns and ignores it. slack and teams are for alarms to a webhook, in words."
         },
         "batch_size": {
           "type": "integer",
@@ -171,6 +210,21 @@
         "enabled": {
           "type": "boolean",
           "description": "Off, it takes nothing new and keeps what already waits."
+        },
+        "carries": {
+          "enum": ["values", "alarms"],
+          "default": "values",
+          "description": "What it takes: part of the tree, or notices of alarms."
+        },
+        "least_severity": {
+          "enum": ["info", "warning", "critical"],
+          "default": "info",
+          "description": "Of alarms: those that are at least this serious."
+        },
+        "began_only": {
+          "type": "boolean",
+          "default": false,
+          "description": "Of alarms: not when they are over."
         }
       }
     }

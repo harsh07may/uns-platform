@@ -178,6 +178,7 @@ func decoders() map[string]func([]byte) (any, error) {
 			v := &DestinationTestResponse{}
 			return v, json.Unmarshal(b, v)
 		},
+		"alarm-notice":    func(b []byte) (any, error) { v := &AlarmNotice{}; return v, json.Unmarshal(b, v) },
 		"egress-config":   func(b []byte) (any, error) { v := &EgressConfig{}; return v, json.Unmarshal(b, v) },
 		"config-reported": func(b []byte) (any, error) { v := &ConfigReported{}; return v, json.Unmarshal(b, v) },
 		"discovery-request": func(b []byte) (any, error) {

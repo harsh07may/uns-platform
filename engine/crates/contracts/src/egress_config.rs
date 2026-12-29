@@ -46,6 +46,9 @@ pub mod error {
 #[doc = "    \"kind\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"email\": {"]
+#[doc = "      \"$ref\": \"#/$defs/email_destination\""]
+#[doc = "    },"]
 #[doc = "    \"key\": {"]
 #[doc = "      \"type\": \"string\","]
 #[doc = "      \"pattern\": \"^[a-z0-9_]+$\""]
@@ -54,7 +57,8 @@ pub mod error {
 #[doc = "      \"enum\": ["]
 #[doc = "        \"mqtt\","]
 #[doc = "        \"webhook\","]
-#[doc = "        \"postgres\""]
+#[doc = "        \"postgres\","]
+#[doc = "        \"email\""]
 #[doc = "      ]"]
 #[doc = "    },"]
 #[doc = "    \"mqtt\": {"]
@@ -74,6 +78,8 @@ pub mod error {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Destination {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub email: ::std::option::Option<EmailDestination>,
     pub key: DestinationKey,
     pub kind: DestinationKind,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -172,7 +178,8 @@ impl<'de> ::serde::Deserialize<'de> for DestinationKey {
 #[doc = "  \"enum\": ["]
 #[doc = "    \"mqtt\","]
 #[doc = "    \"webhook\","]
-#[doc = "    \"postgres\""]
+#[doc = "    \"postgres\","]
+#[doc = "    \"email\""]
 #[doc = "  ]"]
 #[doc = "}"]
 #[doc = r" ```"]
@@ -196,6 +203,8 @@ pub enum DestinationKind {
     Webhook,
     #[serde(rename = "postgres")]
     Postgres,
+    #[serde(rename = "email")]
+    Email,
 }
 impl ::std::convert::From<&Self> for DestinationKind {
     fn from(value: &DestinationKind) -> Self {
@@ -208,6 +217,7 @@ impl ::std::fmt::Display for DestinationKind {
             Self::Mqtt => f.write_str("mqtt"),
             Self::Webhook => f.write_str("webhook"),
             Self::Postgres => f.write_str("postgres"),
+            Self::Email => f.write_str("email"),
         }
     }
 }
@@ -218,6 +228,7 @@ impl ::std::str::FromStr for DestinationKind {
             "mqtt" => Ok(Self::Mqtt),
             "webhook" => Ok(Self::Webhook),
             "postgres" => Ok(Self::Postgres),
+            "email" => Ok(Self::Email),
             _ => Err("invalid value".into()),
         }
     }
@@ -293,6 +304,489 @@ pub struct EgressConfig {
 impl ::std::convert::From<&EgressConfig> for EgressConfig {
     fn from(value: &EgressConfig) -> Self {
         value.clone()
+    }
+}
+#[doc = "People, by way of a mail server. It takes alarms and no values."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"People, by way of a mail server. It takes alarms and no values.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"from\","]
+#[doc = "    \"host\","]
+#[doc = "    \"to\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"allow_unencrypted\": {"]
+#[doc = "      \"description\": \"Somebody accepted that this is sent without encryption, whatever security says. There is no signing in then.\","]
+#[doc = "      \"default\": false,"]
+#[doc = "      \"type\": \"boolean\""]
+#[doc = "    },"]
+#[doc = "    \"ca_certificate\": {"]
+#[doc = "      \"description\": \"PEM of the authority that signed its certificate, when that is a private one.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"from\": {"]
+#[doc = "      \"description\": \"The address it comes from.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"minLength\": 3"]
+#[doc = "    },"]
+#[doc = "    \"host\": {"]
+#[doc = "      \"description\": \"The mail server.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"minLength\": 1"]
+#[doc = "    },"]
+#[doc = "    \"password_sealed\": {"]
+#[doc = "      \"description\": \"The password, encrypted with a key only the control API and this service hold.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"pattern\": \"^v1\\\\.[A-Za-z0-9+/]+=*$\""]
+#[doc = "    },"]
+#[doc = "    \"port\": {"]
+#[doc = "      \"default\": 587,"]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"maximum\": 65535.0,"]
+#[doc = "      \"minimum\": 1.0"]
+#[doc = "    },"]
+#[doc = "    \"security\": {"]
+#[doc = "      \"description\": \"starttls begins in the open and is encrypted before anything is said, or ends. tls is encrypted from the start, usually on port 465.\","]
+#[doc = "      \"default\": \"starttls\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"starttls\","]
+#[doc = "        \"tls\""]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"to\": {"]
+#[doc = "      \"description\": \"Who gets it. Each gets a mail of their own.\","]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"type\": \"string\","]
+#[doc = "        \"minLength\": 3"]
+#[doc = "      },"]
+#[doc = "      \"maxItems\": 50,"]
+#[doc = "      \"minItems\": 1"]
+#[doc = "    },"]
+#[doc = "    \"username\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct EmailDestination {
+    #[doc = "Somebody accepted that this is sent without encryption, whatever security says. There is no signing in then."]
+    #[serde(default)]
+    pub allow_unencrypted: bool,
+    #[doc = "PEM of the authority that signed its certificate, when that is a private one."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub ca_certificate: ::std::option::Option<::std::string::String>,
+    #[doc = "The address it comes from."]
+    pub from: EmailDestinationFrom,
+    #[doc = "The mail server."]
+    pub host: EmailDestinationHost,
+    #[doc = "The password, encrypted with a key only the control API and this service hold."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub password_sealed: ::std::option::Option<EmailDestinationPasswordSealed>,
+    #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 587>")]
+    pub port: ::std::num::NonZeroU64,
+    #[doc = "starttls begins in the open and is encrypted before anything is said, or ends. tls is encrypted from the start, usually on port 465."]
+    #[serde(default = "defaults::email_destination_security")]
+    pub security: EmailDestinationSecurity,
+    #[doc = "Who gets it. Each gets a mail of their own."]
+    pub to: ::std::vec::Vec<EmailDestinationToItem>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub username: ::std::option::Option<::std::string::String>,
+}
+impl ::std::convert::From<&EmailDestination> for EmailDestination {
+    fn from(value: &EmailDestination) -> Self {
+        value.clone()
+    }
+}
+#[doc = "The address it comes from."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"The address it comes from.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"minLength\": 3"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct EmailDestinationFrom(::std::string::String);
+impl ::std::ops::Deref for EmailDestinationFrom {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<EmailDestinationFrom> for ::std::string::String {
+    fn from(value: EmailDestinationFrom) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&EmailDestinationFrom> for EmailDestinationFrom {
+    fn from(value: &EmailDestinationFrom) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for EmailDestinationFrom {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 3usize {
+            return Err("shorter than 3 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for EmailDestinationFrom {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for EmailDestinationFrom {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for EmailDestinationFrom {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for EmailDestinationFrom {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "The mail server."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"The mail server.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"minLength\": 1"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct EmailDestinationHost(::std::string::String);
+impl ::std::ops::Deref for EmailDestinationHost {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<EmailDestinationHost> for ::std::string::String {
+    fn from(value: EmailDestinationHost) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&EmailDestinationHost> for EmailDestinationHost {
+    fn from(value: &EmailDestinationHost) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for EmailDestinationHost {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for EmailDestinationHost {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for EmailDestinationHost {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for EmailDestinationHost {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for EmailDestinationHost {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "The password, encrypted with a key only the control API and this service hold."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"The password, encrypted with a key only the control API and this service hold.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"pattern\": \"^v1\\\\.[A-Za-z0-9+/]+=*$\""]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct EmailDestinationPasswordSealed(::std::string::String);
+impl ::std::ops::Deref for EmailDestinationPasswordSealed {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<EmailDestinationPasswordSealed> for ::std::string::String {
+    fn from(value: EmailDestinationPasswordSealed) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&EmailDestinationPasswordSealed> for EmailDestinationPasswordSealed {
+    fn from(value: &EmailDestinationPasswordSealed) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for EmailDestinationPasswordSealed {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::new("^v1\\.[A-Za-z0-9+/]+=*$").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^v1\\.[A-Za-z0-9+/]+=*$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for EmailDestinationPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for EmailDestinationPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for EmailDestinationPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for EmailDestinationPasswordSealed {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "starttls begins in the open and is encrypted before anything is said, or ends. tls is encrypted from the start, usually on port 465."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"starttls begins in the open and is encrypted before anything is said, or ends. tls is encrypted from the start, usually on port 465.\","]
+#[doc = "  \"default\": \"starttls\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"starttls\","]
+#[doc = "    \"tls\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum EmailDestinationSecurity {
+    #[serde(rename = "starttls")]
+    Starttls,
+    #[serde(rename = "tls")]
+    Tls,
+}
+impl ::std::convert::From<&Self> for EmailDestinationSecurity {
+    fn from(value: &EmailDestinationSecurity) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for EmailDestinationSecurity {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Starttls => f.write_str("starttls"),
+            Self::Tls => f.write_str("tls"),
+        }
+    }
+}
+impl ::std::str::FromStr for EmailDestinationSecurity {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "starttls" => Ok(Self::Starttls),
+            "tls" => Ok(Self::Tls),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for EmailDestinationSecurity {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for EmailDestinationSecurity {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for EmailDestinationSecurity {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::default::Default for EmailDestinationSecurity {
+    fn default() -> Self {
+        EmailDestinationSecurity::Starttls
+    }
+}
+#[doc = "`EmailDestinationToItem`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"minLength\": 3"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct EmailDestinationToItem(::std::string::String);
+impl ::std::ops::Deref for EmailDestinationToItem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<EmailDestinationToItem> for ::std::string::String {
+    fn from(value: EmailDestinationToItem) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&EmailDestinationToItem> for EmailDestinationToItem {
+    fn from(value: &EmailDestinationToItem) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for EmailDestinationToItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 3usize {
+            return Err("shorter than 3 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for EmailDestinationToItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for EmailDestinationToItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for EmailDestinationToItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for EmailDestinationToItem {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
     }
 }
 #[doc = "Another MQTT broker. Each value is published there retained, at QoS 1."]
@@ -986,13 +1480,13 @@ impl<'de> ::serde::Deserialize<'de> for PostgresDestinationUsername {
             })
     }
 }
-#[doc = "Which part of the tree goes to which destination, and how. Everything is required: an optional `enabled` that is false, or an interval of 0, is left out when Go writes the document and would be read back as the default."]
+#[doc = "Which part of the tree goes to which destination, and how. Everything is required: an optional `enabled` that is false, or an interval of 0, is left out when Go writes the document and would be read back as the default. The three about alarms came later and may be absent: their defaults are what Go leaves out."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
 #[doc = r" ```json"]
 #[doc = "{"]
-#[doc = "  \"description\": \"Which part of the tree goes to which destination, and how. Everything is required: an optional `enabled` that is false, or an interval of 0, is left out when Go writes the document and would be read back as the default.\","]
+#[doc = "  \"description\": \"Which part of the tree goes to which destination, and how. Everything is required: an optional `enabled` that is false, or an interval of 0, is left out when Go writes the document and would be read back as the default. The three about alarms came later and may be absent: their defaults are what Go leaves out.\","]
 #[doc = "  \"type\": \"object\","]
 #[doc = "  \"required\": ["]
 #[doc = "    \"batch_size\","]
@@ -1010,6 +1504,19 @@ impl<'de> ::serde::Deserialize<'de> for PostgresDestinationUsername {
 #[doc = "      \"maximum\": 1000.0,"]
 #[doc = "      \"minimum\": 1.0"]
 #[doc = "    },"]
+#[doc = "    \"began_only\": {"]
+#[doc = "      \"description\": \"Of alarms: not when they are over.\","]
+#[doc = "      \"default\": false,"]
+#[doc = "      \"type\": \"boolean\""]
+#[doc = "    },"]
+#[doc = "    \"carries\": {"]
+#[doc = "      \"description\": \"What it takes: part of the tree, or notices of alarms.\","]
+#[doc = "      \"default\": \"values\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"values\","]
+#[doc = "        \"alarms\""]
+#[doc = "      ]"]
+#[doc = "    },"]
 #[doc = "    \"destination\": {"]
 #[doc = "      \"description\": \"The key of the destination it sends to.\","]
 #[doc = "      \"type\": \"string\""]
@@ -1019,15 +1526,17 @@ impl<'de> ::serde::Deserialize<'de> for PostgresDestinationUsername {
 #[doc = "      \"type\": \"boolean\""]
 #[doc = "    },"]
 #[doc = "    \"filter\": {"]
-#[doc = "      \"description\": \"An MQTT topic filter below the site.\","]
+#[doc = "      \"description\": \"An MQTT topic filter below the site. For a route that carries alarms it is _alarm/notice.\","]
 #[doc = "      \"type\": \"string\","]
 #[doc = "      \"minLength\": 1"]
 #[doc = "    },"]
 #[doc = "    \"format\": {"]
-#[doc = "      \"description\": \"envelope is this platform's own message. flat is path, value, ts and quality. A PostgreSQL destination has columns and ignores it.\","]
+#[doc = "      \"description\": \"envelope is this platform's own message. flat is path, value, ts and quality. A PostgreSQL destination has columns and ignores it. slack and teams are for alarms to a webhook, in words.\","]
 #[doc = "      \"enum\": ["]
 #[doc = "        \"envelope\","]
-#[doc = "        \"flat\""]
+#[doc = "        \"flat\","]
+#[doc = "        \"slack\","]
+#[doc = "        \"teams\""]
 #[doc = "      ]"]
 #[doc = "    },"]
 #[doc = "    \"interval_ms\": {"]
@@ -1040,6 +1549,15 @@ impl<'de> ::serde::Deserialize<'de> for PostgresDestinationUsername {
 #[doc = "      \"description\": \"Names the route's queue on disk, so a key is never used for a second route.\","]
 #[doc = "      \"type\": \"string\","]
 #[doc = "      \"pattern\": \"^[a-z0-9_]+$\""]
+#[doc = "    },"]
+#[doc = "    \"least_severity\": {"]
+#[doc = "      \"description\": \"Of alarms: those that are at least this serious.\","]
+#[doc = "      \"default\": \"info\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"info\","]
+#[doc = "        \"warning\","]
+#[doc = "        \"critical\""]
+#[doc = "      ]"]
 #[doc = "    }"]
 #[doc = "  },"]
 #[doc = "  \"additionalProperties\": false"]
@@ -1051,31 +1569,123 @@ impl<'de> ::serde::Deserialize<'de> for PostgresDestinationUsername {
 pub struct Route {
     #[doc = "Send as soon as this many values wait."]
     pub batch_size: ::std::num::NonZeroU64,
+    #[doc = "Of alarms: not when they are over."]
+    #[serde(default)]
+    pub began_only: bool,
+    #[doc = "What it takes: part of the tree, or notices of alarms."]
+    #[serde(default = "defaults::route_carries")]
+    pub carries: RouteCarries,
     #[doc = "The key of the destination it sends to."]
     pub destination: ::std::string::String,
     #[doc = "Off, it takes nothing new and keeps what already waits."]
     pub enabled: bool,
-    #[doc = "An MQTT topic filter below the site."]
+    #[doc = "An MQTT topic filter below the site. For a route that carries alarms it is _alarm/notice."]
     pub filter: RouteFilter,
-    #[doc = "envelope is this platform's own message. flat is path, value, ts and quality. A PostgreSQL destination has columns and ignores it."]
+    #[doc = "envelope is this platform's own message. flat is path, value, ts and quality. A PostgreSQL destination has columns and ignores it. slack and teams are for alarms to a webhook, in words."]
     pub format: RouteFormat,
     #[doc = "Send as soon as the oldest value has waited this long."]
     pub interval_ms: i64,
     #[doc = "Names the route's queue on disk, so a key is never used for a second route."]
     pub key: RouteKey,
+    #[doc = "Of alarms: those that are at least this serious."]
+    #[serde(default = "defaults::route_least_severity")]
+    pub least_severity: RouteLeastSeverity,
 }
 impl ::std::convert::From<&Route> for Route {
     fn from(value: &Route) -> Self {
         value.clone()
     }
 }
-#[doc = "An MQTT topic filter below the site."]
+#[doc = "What it takes: part of the tree, or notices of alarms."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
 #[doc = r" ```json"]
 #[doc = "{"]
-#[doc = "  \"description\": \"An MQTT topic filter below the site.\","]
+#[doc = "  \"description\": \"What it takes: part of the tree, or notices of alarms.\","]
+#[doc = "  \"default\": \"values\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"values\","]
+#[doc = "    \"alarms\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum RouteCarries {
+    #[serde(rename = "values")]
+    Values,
+    #[serde(rename = "alarms")]
+    Alarms,
+}
+impl ::std::convert::From<&Self> for RouteCarries {
+    fn from(value: &RouteCarries) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for RouteCarries {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Values => f.write_str("values"),
+            Self::Alarms => f.write_str("alarms"),
+        }
+    }
+}
+impl ::std::str::FromStr for RouteCarries {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "values" => Ok(Self::Values),
+            "alarms" => Ok(Self::Alarms),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for RouteCarries {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for RouteCarries {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RouteCarries {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::default::Default for RouteCarries {
+    fn default() -> Self {
+        RouteCarries::Values
+    }
+}
+#[doc = "An MQTT topic filter below the site. For a route that carries alarms it is _alarm/notice."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"An MQTT topic filter below the site. For a route that carries alarms it is _alarm/notice.\","]
 #[doc = "  \"type\": \"string\","]
 #[doc = "  \"minLength\": 1"]
 #[doc = "}"]
@@ -1143,16 +1753,18 @@ impl<'de> ::serde::Deserialize<'de> for RouteFilter {
             })
     }
 }
-#[doc = "envelope is this platform's own message. flat is path, value, ts and quality. A PostgreSQL destination has columns and ignores it."]
+#[doc = "envelope is this platform's own message. flat is path, value, ts and quality. A PostgreSQL destination has columns and ignores it. slack and teams are for alarms to a webhook, in words."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
 #[doc = r" ```json"]
 #[doc = "{"]
-#[doc = "  \"description\": \"envelope is this platform's own message. flat is path, value, ts and quality. A PostgreSQL destination has columns and ignores it.\","]
+#[doc = "  \"description\": \"envelope is this platform's own message. flat is path, value, ts and quality. A PostgreSQL destination has columns and ignores it. slack and teams are for alarms to a webhook, in words.\","]
 #[doc = "  \"enum\": ["]
 #[doc = "    \"envelope\","]
-#[doc = "    \"flat\""]
+#[doc = "    \"flat\","]
+#[doc = "    \"slack\","]
+#[doc = "    \"teams\""]
 #[doc = "  ]"]
 #[doc = "}"]
 #[doc = r" ```"]
@@ -1174,6 +1786,10 @@ pub enum RouteFormat {
     Envelope,
     #[serde(rename = "flat")]
     Flat,
+    #[serde(rename = "slack")]
+    Slack,
+    #[serde(rename = "teams")]
+    Teams,
 }
 impl ::std::convert::From<&Self> for RouteFormat {
     fn from(value: &RouteFormat) -> Self {
@@ -1185,6 +1801,8 @@ impl ::std::fmt::Display for RouteFormat {
         match *self {
             Self::Envelope => f.write_str("envelope"),
             Self::Flat => f.write_str("flat"),
+            Self::Slack => f.write_str("slack"),
+            Self::Teams => f.write_str("teams"),
         }
     }
 }
@@ -1194,6 +1812,8 @@ impl ::std::str::FromStr for RouteFormat {
         match value {
             "envelope" => Ok(Self::Envelope),
             "flat" => Ok(Self::Flat),
+            "slack" => Ok(Self::Slack),
+            "teams" => Ok(Self::Teams),
             _ => Err("invalid value".into()),
         }
     }
@@ -1294,6 +1914,94 @@ impl<'de> ::serde::Deserialize<'de> for RouteKey {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+#[doc = "Of alarms: those that are at least this serious."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Of alarms: those that are at least this serious.\","]
+#[doc = "  \"default\": \"info\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"info\","]
+#[doc = "    \"warning\","]
+#[doc = "    \"critical\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum RouteLeastSeverity {
+    #[serde(rename = "info")]
+    Info,
+    #[serde(rename = "warning")]
+    Warning,
+    #[serde(rename = "critical")]
+    Critical,
+}
+impl ::std::convert::From<&Self> for RouteLeastSeverity {
+    fn from(value: &RouteLeastSeverity) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for RouteLeastSeverity {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Info => f.write_str("info"),
+            Self::Warning => f.write_str("warning"),
+            Self::Critical => f.write_str("critical"),
+        }
+    }
+}
+impl ::std::str::FromStr for RouteLeastSeverity {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "info" => Ok(Self::Info),
+            "warning" => Ok(Self::Warning),
+            "critical" => Ok(Self::Critical),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for RouteLeastSeverity {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for RouteLeastSeverity {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RouteLeastSeverity {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::default::Default for RouteLeastSeverity {
+    fn default() -> Self {
+        RouteLeastSeverity::Info
     }
 }
 #[doc = "An HTTP address that takes a POST of a JSON list."]
@@ -1620,8 +2328,17 @@ pub mod defaults {
     {
         T::try_from(::std::num::NonZeroU64::try_from(V).unwrap()).unwrap()
     }
+    pub(super) fn email_destination_security() -> super::EmailDestinationSecurity {
+        super::EmailDestinationSecurity::Starttls
+    }
     pub(super) fn postgres_destination_table() -> super::PostgresDestinationTable {
         super::PostgresDestinationTable("uns_values".to_string())
+    }
+    pub(super) fn route_carries() -> super::RouteCarries {
+        super::RouteCarries::Values
+    }
+    pub(super) fn route_least_severity() -> super::RouteLeastSeverity {
+        super::RouteLeastSeverity::Info
     }
     pub(super) fn webhook_destination_sign_in() -> super::WebhookDestinationSignIn {
         super::WebhookDestinationSignIn::None

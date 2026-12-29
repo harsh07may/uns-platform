@@ -1,0 +1,1 @@
+{ "revision": 9, "destinations": [{ "key": "d1", "kind": "email", "email": { "host": "mail.example.com", "from": "uns@example.com", "to": [] } }], "routes": [] }

@@ -64,6 +64,14 @@ func Flat(m Message) ([]byte, error) {
 	}{m.Topic, r.Value, r.Ts, r.Quality})
 }
 
+// takes says whether a route wants a message.
+func takes(r contracts.Route, kind contracts.DestinationKind, m Message) bool {
+	if ofAlarms(r) {
+		return notifies(r, m)
+	}
+	return carries(r.Filter, kind, m)
+}
+
 // carries says whether a route with this filter, to this kind of destination,
 // takes the message.
 //

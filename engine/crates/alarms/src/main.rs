@@ -102,6 +102,7 @@ async fn main() -> Result<()> {
     let (tx, incoming) = mpsc::unbounded_channel();
     let publisher = tokio::spawn(publish_notices(
         args.database_url.clone(),
+        args.site.clone(),
         client.clone(),
         figures.clone(),
     ));
@@ -419,7 +420,7 @@ fn reading(payload: &[u8]) -> Option<Reading> {
 
 /// Hands stored notices to the broker, in order. One is removed when the
 /// broker has it, so a stop in between sends it again.
-async fn publish_notices(url: String, client: AsyncClient, figures: Arc<Figures>) {
+async fn publish_notices(url: String, site: String, client: AsyncClient, figures: Arc<Figures>) {
     let mut db: Option<Client> = None;
     loop {
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -431,7 +432,7 @@ async fn publish_notices(url: String, client: AsyncClient, figures: Arc<Figures>
                 Some(c) => c,
                 None => connect_database(&url).await?,
             };
-            let notices = store::notices(&client_db, 100).await?;
+            let notices = store::notices(&client_db, &site, 100).await?;
             if let Some((last, _)) = notices.last() {
                 for (_, notice) in &notices {
                     publish(&client, &figures, broker::NOTICES, false, notice).await?;
