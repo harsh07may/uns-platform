@@ -8,4 +8,5 @@ pub mod batch;
 pub mod broker;
 pub mod decode;
 pub mod metrics;
+pub mod schema;
 pub mod store;

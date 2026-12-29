@@ -21,12 +21,10 @@ function show(value: Reading["value"]): string {
 export function Schedule({
   readings,
   root,
-  selected,
   onSelect,
 }: {
   readings: Reading[];
   root: string;
-  selected: string | null;
   onSelect: (path: string) => void;
 }) {
   // Re-render on a timer so the ages count up rather than freezing at whatever
@@ -57,7 +55,7 @@ export function Schedule({
   if (readings.length === 0 && root === "") {
     return (
       <p className="empty">
-        There is nothing in the tree yet. Add a device under <b>Devices</b>, then turn its signals
+        There is no data yet. Add a device under <b>Devices</b>, then turn its signals
         into a line under <b>Lines</b>.
       </p>
     );
@@ -96,23 +94,16 @@ export function Schedule({
           const seconds = r.age_s;
           const asset = relative.split("/state/")[0];
           const name = relative.split("/state/")[1] ?? relative;
-          const classes = [
-            changed.has(r.path) ? "changed" : "",
-            r.path === selected ? "picked" : "",
-          ]
-            .filter(Boolean)
-            .join(" ");
           return (
             <tr
               key={r.path}
-              className={classes || undefined}
+              className={changed.has(r.path) ? "changed" : undefined}
               // The whole row is the target. A tag's history is the obvious
               // thing to want from a row showing its newest value, and
               // hunting for a small control to open it is a tax on the one
               // action this table exists to lead to.
               onClick={() => onSelect(r.path)}
               tabIndex={0}
-              aria-selected={r.path === selected}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();

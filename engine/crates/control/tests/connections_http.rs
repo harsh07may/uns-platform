@@ -946,6 +946,8 @@ async fn every_example_in_the_description_is_accepted() {
     // Setting up comes first: it makes the person who signs in.
     let mut paths: Vec<_> = doc["paths"].as_object().unwrap().iter().collect();
     paths.sort_by_key(|(path, _)| *path != "/v1/setup");
+    // The one thing here that is not in the test's own schema.
+    let kept = control::storage::read(&rig.t.db).await.unwrap().keep_days;
     let mut tried = 0;
     for (path, methods) in paths {
         for (method, op) in methods.as_object().unwrap() {
@@ -981,6 +983,9 @@ async fn every_example_in_the_description_is_accepted() {
             }
         }
     }
-    assert_eq!(tried, 11);
+    assert_eq!(tried, 12);
+    let back = serde_json::json!({ "keep_days": kept });
+    rig.call("PUT", "/v1/storage?confirm=true", Some(back))
+        .await;
     rig.t.drop_schema().await;
 }

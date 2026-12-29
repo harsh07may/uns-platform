@@ -120,6 +120,7 @@ export function ConnectionPage({
     <main className="page connection">
       <div className="page__bar">
         <div className="connection__is">
+          <button type="button" className="link" onClick={onGone}>All devices</button>
           <h2>{stored.name}</h2>
           <Pill tone={tone}>{word}</Pill>
           <span className="facts">

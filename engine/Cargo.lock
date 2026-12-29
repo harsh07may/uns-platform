@@ -662,6 +662,7 @@ dependencies = [
  "clap",
  "contracts",
  "getrandom 0.4.3",
+ "historian",
  "modelling",
  "ring",
  "rumqttc",

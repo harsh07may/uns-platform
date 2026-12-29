@@ -15,6 +15,7 @@ use historian::batch::{Batcher, Pending};
 use historian::broker;
 use historian::decode::decode;
 use historian::metrics::Metrics;
+use historian::schema;
 use historian::store::{flush, TopicCache};
 use rumqttc::v5::mqttbytes::v5::{Packet, Publish};
 use rumqttc::v5::mqttbytes::QoS;
@@ -76,6 +77,10 @@ async fn main() -> Result<()> {
     };
 
     let db = connect_database(&args.database_url).await?;
+    schema::ensure_units(&db)
+        .await
+        .context("prepare the storage schema")?;
+    tokio::spawn(summarise(args.database_url.clone()));
     let (client, mut eventloop) = connect_broker(&args)?;
 
     tokio::spawn(serve_metrics(args.metrics_addr.clone(), metrics.clone()));
@@ -310,6 +315,28 @@ async fn connect_database(url: &str) -> Result<Client> {
         }
     });
     Ok(client)
+}
+
+/// summarise sees to the hourly summaries, apart from the storing: the first
+/// run goes over the whole history, and what arrives meanwhile cannot wait.
+async fn summarise(database_url: String) {
+    loop {
+        let done = async {
+            let db = connect_database(&database_url).await?;
+            schema::ensure_summaries(&db).await?;
+            anyhow::Ok(())
+        };
+        match done.await {
+            Ok(()) => {
+                tracing::info!("hourly summaries are kept");
+                return;
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "the hourly summaries could not be set up; trying again in a minute");
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        }
+    }
 }
 
 /// redact keeps a password out of the log when a connection string is reported.

@@ -156,7 +156,7 @@ async fn metrics_scrape(State(s): State<Arc<AppState>>) -> Response {
         .into_response()
 }
 
-fn db_error(e: tokio_postgres::Error) -> Response {
+pub(crate) fn db_error(e: tokio_postgres::Error) -> Response {
     // The message can name tables, columns and the connection. It goes to the
     // log, where an operator can read it; the caller gets that something
     // failed, because an error page is not a place to publish schema.
@@ -221,6 +221,9 @@ pub const MAX_POINTS: i64 = 5_000;
 /// How far back a history request reaches when it does not say.
 pub const DEFAULT_WINDOW: Duration = Duration::hours(1);
 
+/// The same for hours, of which a week is a readable number.
+pub const DEFAULT_HOURLY_WINDOW: Duration = Duration::days(7);
+
 /// Resolves the window and row limit, clamping both.
 ///
 /// Returned separately from the handler so the clamping is testable: an
@@ -228,6 +231,7 @@ pub const DEFAULT_WINDOW: Duration = Duration::hours(1);
 pub fn resolve_window(
     q: &HistoryQuery,
     now: DateTime<Utc>,
+    window: Duration,
 ) -> Result<(DateTime<Utc>, DateTime<Utc>, i64), String> {
     let parse = |s: &str| {
         DateTime::parse_from_rfc3339(s)
@@ -241,7 +245,7 @@ pub fn resolve_window(
     };
     let from = match &q.from {
         Some(s) => parse(s)?,
-        None => to - DEFAULT_WINDOW,
+        None => to - window,
     };
     if from > to {
         return Err("from is after to".into());
@@ -252,27 +256,46 @@ pub fn resolve_window(
 }
 
 pub async fn history(State(s): State<Arc<AppState>>, Query(q): Query<HistoryQuery>) -> Response {
-    let (from, to, limit) = match resolve_window(&q, Utc::now()) {
-        Ok(v) => v,
-        Err(e) => {
-            return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response();
-        }
-    };
-
+    let (from, to, limit) =
+        try_or!(resolve_window(&q, Utc::now(), DEFAULT_WINDOW).map_err(bad_request));
     match store::history(&s.db, &q.topic, from, to, limit).await {
-        Ok(points) => (
-            [(header::CACHE_CONTROL, "no-store")],
-            Json(json!({
-                "topic": q.topic,
-                "from": from.to_rfc3339(),
-                "to": to.to_rfc3339(),
-                "truncated": points.len() as i64 == limit,
-                "points": points,
-            })),
-        )
-            .into_response(),
+        Ok(points) => series(&q.topic, from, to, limit, "points", points),
         Err(e) => db_error(e),
     }
+}
+
+pub async fn hourly(State(s): State<Arc<AppState>>, Query(q): Query<HistoryQuery>) -> Response {
+    let (from, to, limit) =
+        try_or!(resolve_window(&q, Utc::now(), DEFAULT_HOURLY_WINDOW).map_err(bad_request));
+    match store::hourly(&s.db, &q.topic, from, to, limit).await {
+        Ok(hours) => series(&q.topic, from, to, limit, "hours", hours),
+        Err(e) => db_error(e),
+    }
+}
+
+pub(crate) fn bad_request(e: String) -> Response {
+    (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response()
+}
+
+fn series<T: serde::Serialize>(
+    topic: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    limit: i64,
+    name: &str,
+    rows: Vec<T>,
+) -> Response {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({
+            "topic": topic,
+            "from": from.to_rfc3339(),
+            "to": to.to_rfc3339(),
+            "truncated": rows.len() as i64 == limit,
+            name: rows,
+        })),
+    )
+        .into_response()
 }
 
 /// Unused outside tests, but kept beside the handlers it describes: the
@@ -300,24 +323,26 @@ mod tests {
     fn the_row_limit_is_clamped_at_both_ends() {
         let now = Utc::now();
         for asked in [MAX_POINTS + 1, 100_000_000, i64::MAX] {
-            let (_, _, limit) = resolve_window(&q(Some(asked), None, None), now).unwrap();
+            let (_, _, limit) =
+                resolve_window(&q(Some(asked), None, None), now, DEFAULT_WINDOW).unwrap();
             assert_eq!(
                 limit, MAX_POINTS,
                 "a request for {asked} rows was not clamped"
             );
         }
         for asked in [0, -1, i64::MIN] {
-            let (_, _, limit) = resolve_window(&q(Some(asked), None, None), now).unwrap();
+            let (_, _, limit) =
+                resolve_window(&q(Some(asked), None, None), now, DEFAULT_WINDOW).unwrap();
             assert_eq!(limit, 1, "a request for {asked} rows did not clamp to 1");
         }
-        let (_, _, limit) = resolve_window(&q(Some(10), None, None), now).unwrap();
+        let (_, _, limit) = resolve_window(&q(Some(10), None, None), now, DEFAULT_WINDOW).unwrap();
         assert_eq!(limit, 10, "a reasonable limit was not honoured");
     }
 
     #[test]
     fn an_absent_window_is_the_last_hour_ending_now() {
         let now = Utc::now();
-        let (from, to, _) = resolve_window(&q(None, None, None), now).unwrap();
+        let (from, to, _) = resolve_window(&q(None, None, None), now, DEFAULT_WINDOW).unwrap();
         assert_eq!(to, now);
         assert_eq!(to - from, DEFAULT_WINDOW);
     }
@@ -331,10 +356,11 @@ mod tests {
                 Some("2026-12-09T10:00:00Z"),
                 Some("2026-12-09T09:00:00Z")
             ),
-            now
+            now,
+            DEFAULT_WINDOW
         )
         .is_err());
-        assert!(resolve_window(&q(None, Some("yesterday"), None), now).is_err());
-        assert!(resolve_window(&q(None, None, Some("")), now).is_err());
+        assert!(resolve_window(&q(None, Some("yesterday"), None), now, DEFAULT_WINDOW).is_err());
+        assert!(resolve_window(&q(None, None, Some("")), now, DEFAULT_WINDOW).is_err());
     }
 }

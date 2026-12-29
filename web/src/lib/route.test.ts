@@ -4,12 +4,15 @@ import { pathOf, routeOf, type Route } from "./route.ts";
 
 test("every place has an address that leads back to it", () => {
   const places: Route[] = [
-    { page: "tree" },
+    { page: "monitor", path: "" },
+    { page: "monitor", path: "plant-1/hall/50% mix/temp °C?" },
+    { page: "live" },
     { page: "lines" },
-    { page: "connections", at: "list" },
-    { page: "connections", at: "new" },
-    { page: "connections", at: 12 },
+    { page: "devices", at: "list" },
+    { page: "devices", at: "new" },
+    { page: "devices", at: 12 },
     { page: "admin", section: "people" },
+    { page: "admin", section: "storage" },
     { page: "admin", section: "audit" },
     { page: "admin", section: "api" },
   ];
@@ -18,12 +21,21 @@ test("every place has an address that leads back to it", () => {
 });
 
 test("an address that means nothing still shows something", () => {
-  assert.deepEqual(routeOf("/nowhere"), { page: "tree" });
-  assert.deepEqual(routeOf("/connections/abc"), { page: "connections", at: "list" });
+  assert.deepEqual(routeOf("/nowhere"), { page: "monitor", path: "" });
+  assert.deepEqual(routeOf("/onboarding/devices/abc"), { page: "devices", at: "list" });
   assert.deepEqual(routeOf("/admin/secrets"), { page: "admin", section: "people" });
-  assert.deepEqual(routeOf("/lines/"), { page: "lines" });
+  assert.deepEqual(routeOf("/onboarding/lines/"), { page: "lines" });
+  assert.deepEqual(routeOf("/monitor/plant/50%"), { page: "monitor", path: "plant/50%" });
 });
 
-test("the list has the plain address", () => {
-  assert.equal(pathOf({ page: "connections", at: "list" }), "/connections");
+test("each page has a plain address", () => {
+  assert.equal(pathOf({ page: "devices", at: "list" }), "/onboarding/devices");
+  assert.equal(pathOf({ page: "lines" }), "/onboarding/lines");
+  assert.equal(pathOf({ page: "monitor", path: "" }), "/monitor");
+  assert.equal(pathOf({ page: "monitor", path: "plant/is it 5%?" }), "/monitor/plant/is%20it%205%25%3F");
+  assert.equal(pathOf({ page: "admin", section: "people" }), "/admin");
+});
+
+test("onboarding starts with the devices", () => {
+  assert.deepEqual(routeOf("/onboarding"), { page: "devices", at: "list" });
 });

@@ -10,6 +10,8 @@ use modelling::schema::{self, Activated, Audit};
 use tokio::sync::Mutex;
 use tokio_postgres::Client;
 
+use crate::storage;
+
 pub struct Transactions(Mutex<Client>);
 
 impl Transactions {
@@ -39,5 +41,9 @@ impl Transactions {
 
     pub async fn delete_draft(&self, rev: &str, by: Option<&Audit<'_>>) -> Result<(), ModelError> {
         schema::delete_draft(&*self.0.lock().await, rev, by).await
+    }
+
+    pub async fn keep_readings(&self, days: Option<i32>, by: &Audit<'_>) -> Result<(), ModelError> {
+        storage::keep(&*self.0.lock().await, days, by).await
     }
 }

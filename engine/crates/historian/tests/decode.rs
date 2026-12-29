@@ -269,3 +269,14 @@ fn uns_fractional_literal_is_only_a_number() {
     assert_eq!(rows[0].num, Some(21.5));
     assert_eq!(rows[0].num_i64, None);
 }
+
+#[test]
+fn a_modelled_value_keeps_its_unit_and_nothing_else_has_one() {
+    let with = r#"{"value":21.5,"quality":"good","ts":"2026-12-29T08:00:00Z","source":"raw/a/b/c","model":"r1","unit":"°C"}"#;
+    let rows = decode("plant/press/temperature", with.as_bytes()).expect("decode");
+    assert_eq!(rows[0].unit.as_deref(), Some("°C"));
+
+    let without = with.replace(r#","unit":"°C""#, "");
+    let rows = decode("plant/press/temperature", without.as_bytes()).expect("decode");
+    assert_eq!(rows[0].unit, None);
+}

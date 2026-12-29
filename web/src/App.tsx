@@ -3,19 +3,22 @@ import { useConnections } from "./data/useConnections";
 import { deviceOf } from "./data/useDevice";
 import { useLines } from "./data/useLines";
 import { useModelEditor } from "./data/useModelEditor";
-import { useOverview } from "./data/useOverview";
+import { useOverview, type Snapshot } from "./data/useOverview";
 import { useRoute } from "./data/useRoute";
 import { can } from "./data/session";
+import { LiveData } from "./components/live/LiveData";
 import { Admin } from "./components/admin/Admin";
 import { useSession, type Session } from "./data/useSession";
 import { causes, sourcesOf } from "./lib/cause";
 import { statusWord } from "./lib/connection";
+import { brought, opened, type View } from "./lib/live";
 import { pathOf, type Page, type Route } from "./lib/route";
 import { when } from "./lib/when";
 import { branchToShow, buildTree, leavesUnder, nodeAt } from "./lib/tree";
 import { ConnectionList } from "./components/connections/ConnectionList";
 import { ConnectionPage } from "./components/connections/ConnectionPage";
 import { NewConnection } from "./components/connections/NewConnection";
+import { Crumbs } from "./components/Crumbs";
 import { Header } from "./components/Header";
 import { Lines } from "./components/Lines";
 import { Namespace } from "./components/Namespace";
@@ -27,12 +30,11 @@ import { Sidebar, type Destination } from "./components/Sidebar";
 import { SignIn } from "./components/SignIn";
 import { Setup } from "./components/Setup";
 
-/** Labelled "Namespace tree" rather than "Namespace", which is the mark
- *  above it in the sidebar: one word meaning two things on one screen. */
 const TITLES: Record<Page, string> = {
-  tree: "Namespace tree",
+  devices: "Devices",
   lines: "Lines",
-  connections: "Devices",
+  monitor: "Data Catalog",
+  live: "Live Data",
   admin: "Admin",
 };
 
@@ -41,10 +43,18 @@ export default function App() {
   if (session.state === "loading") return <p className="lines__empty">Reading…</p>;
   if (session.state === "setup") return <Setup onSetup={session.setup} />;
   if (session.state === "signed-out") return <SignIn onSignIn={session.signIn} />;
-  return <Console session={session} />;
+  return <SignedIn session={session} />;
 }
 
-function Console({ session }: { session: Session }) {
+/** Waits for the first answer. Until it is there, nothing on the page would be
+ *  about this plant. */
+function SignedIn({ session }: { session: Session }) {
+  const snapshot = useOverview(session.lost);
+  if (snapshot === null) return <p className="lines__empty">Reading…</p>;
+  return <Console session={session} snapshot={snapshot} />;
+}
+
+function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }) {
   // One place holds the session, and every data hook is handed its `lost`.
   // A hook that decided for itself what a 401 means would be a second place
   // to get it wrong.
@@ -52,21 +62,23 @@ function Console({ session }: { session: Session }) {
   const [route, go] = useRoute();
   const tab = route.page;
   const [changing, setChanging] = useState(false);
-  const snapshot = useOverview(lost);
   const lines = useLines(lost);
   const models = useModelEditor(lost, (lines.view?.rows ?? []).flatMap((r) => r.revisions.map((v) => v.revision)));
   const connections = useConnections(lost);
   const devices = connections.list ?? [];
   const device = useMemo(() => deviceOf(lost), [lost]);
+  // In the order a plant is set up: a line is made from the signals of a
+  // device, and its values are there to look at after that.
   const places: Route[] = [
-    { page: "tree" },
+    { page: "devices", at: "list" },
     { page: "lines" },
-    { page: "connections", at: "list" },
+    { page: "monitor", path: "" },
+    { page: "live" },
     ...(can(session.me, "user:admin") ? ([{ page: "admin", section: "people" }] as const) : []),
   ];
   const attention: Partial<Record<Page, number>> = {
     lines: lines.view?.attention,
-    connections: devices.filter((c) => statusWord(c.status.state)[0] === "bad").length,
+    devices: devices.filter((c) => statusWord(c.status.state)[0] === "bad").length,
   };
   const destinations: Destination<Page>[] = places.map((place) => ({
     id: place.page,
@@ -77,17 +89,19 @@ function Console({ session }: { session: Session }) {
   }));
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
-  const [picked, setPicked] = useState<string | null>(null);
-  const selected = branchToShow(picked, snapshot.lines);
+  // What the address names, a folder or a tag: one choice, shown beside the
+  // tree. Going back in the browser goes back through them.
+  const browse = (path: string) => go({ page: "monitor", path });
+  const selected = branchToShow(route.page === "monitor" && route.path !== "" ? route.path : null, snapshot.lines);
 
-  // Which tag's history is open. Held as a path rather than as the reading
-  // itself, so the panel follows the live value on every poll instead of
-  // freezing on whatever the row said when it was clicked.
-  const [openTag, setOpenTag] = useState<string | null>(null);
-  const open = snapshot.readings.find((r) => r.path === openTag) ?? null;
+  // Up here so that it is still there after a look at another page.
+  const roots = snapshot.lines.map((l) => l.root);
+  const [shown, setShown] = useState<View | null>(null);
+  const view = shown ?? opened(roots, snapshot.readings);
 
   const node = nodeAt(tree, selected);
   const readings = useMemo(() => leavesUnder(tree, selected), [tree, selected]);
+  const tag = node?.reading ?? null;
   const model = snapshot.lines.find((m) => selected.startsWith(m.root));
   const down = causes(readings, devices);
 
@@ -102,7 +116,7 @@ function Console({ session }: { session: Session }) {
         site={snapshot.site}
         destinations={destinations}
         current={tab}
-        onGo={(page) => go(places.find((p) => p.page === page) ?? { page: "tree" })}
+        onGo={(page) => go(places.find((p) => p.page === page) ?? places[0])}
         me={session.me}
         onChangePassword={() => setChanging(true)}
         onSignOut={() => void session.signOut()}
@@ -138,35 +152,35 @@ function Console({ session }: { session: Session }) {
           devices={devices}
           onRead={(id) => connections.get(id).then((r) => (r.ok ? r.data : null))}
           site={snapshot.site}
-          onTree={() => go({ page: "tree" })}
+          onCatalog={() => browse("")}
           canWrite={can(session.me, "line:write")}
         />
       ) : null}
 
-      {route.page === "connections" && route.at === "list" ? (
+      {route.page === "devices" && route.at === "list" ? (
         <ConnectionList
           connections={connections}
           canWrite={can(session.me, "connection:write")}
-          onAdd={() => go({ page: "connections", at: "new" })}
-          onOpen={(id) => go({ page: "connections", at: id })}
+          onAdd={() => go({ page: "devices", at: "new" })}
+          onOpen={(id) => go({ page: "devices", at: id })}
         />
       ) : null}
-      {route.page === "connections" && route.at === "new" ? (
+      {route.page === "devices" && route.at === "new" ? (
         <NewConnection
           device={device}
           create={connections.create}
-          onDone={(id) => go({ page: "connections", at: id })}
-          onCancel={() => go({ page: "connections", at: "list" })}
+          onDone={(id) => go({ page: "devices", at: id })}
+          onCancel={() => go({ page: "devices", at: "list" })}
         />
       ) : null}
-      {route.page === "connections" && typeof route.at === "number" ? (
+      {route.page === "devices" && typeof route.at === "number" ? (
         <ConnectionPage
           key={route.at}
           id={route.at}
           connections={connections}
           canWrite={can(session.me, "connection:write")}
           onUnauthorised={lost}
-          onGone={() => go({ page: "connections", at: "list" })}
+          onGone={() => go({ page: "devices", at: "list" })}
         />
       ) : null}
 
@@ -179,18 +193,29 @@ function Console({ session }: { session: Session }) {
         />
       ) : null}
 
+      {route.page === "live" ? (
+        <LiveData
+          lines={roots}
+          readings={snapshot.readings}
+          view={view}
+          onView={setShown}
+          onOpen={browse}
+          onUnauthorised={lost}
+        />
+      ) : null}
+
       {/* Rendered conditionally rather than hidden: `.shell` sets `display`,
           which beats the `hidden` attribute, so a hidden shell was drawn
           underneath the lines table. The tab's state lives up here, so
           unmounting it loses nothing. */}
-      {tab === "tree" ? (
+      {tab === "monitor" ? (
         <div className="shell">
-          <Namespace nodes={tree} selected={selected} onSelect={setPicked} />
+          <Namespace nodes={tree} selected={selected} onSelect={browse} />
 
           <main className="main">
             <div className="head">
-              <h2 className="head__path">{selected || "—"}</h2>
-              <div className="facts">
+              <Crumbs path={selected} onOpen={browse} />
+              {tag ? null : <div className="facts">
                 <span className="fact">
                   <b>{readings.length}</b> tags
                 </span>
@@ -217,7 +242,7 @@ function Console({ session }: { session: Session }) {
                     <b>{model.rule_count}</b> rules producing {model.events.join(", ")}
                   </span>
                 ) : null}
-              </div>
+              </div>}
             </div>
 
             {down.map(({ connection: c, tags }) => (
@@ -227,25 +252,28 @@ function Console({ session }: { session: Session }) {
                   <b>{c.name}</b> is {statusWord(c.status.state)[1].toLowerCase()}
                   {c.status.since ? <> since {when(c.status.since)}</> : null}, and{" "}
                   {tags === 1 ? "one tag here comes" : `${tags} tags here come`} from it.{" "}
-                  <button type="button" className="link" onClick={() => go({ page: "connections", at: c.id })}>
+                  <button type="button" className="link" onClick={() => go({ page: "devices", at: c.id })}>
                     Look at it
                   </button>
                 </span>
               </p>
             ))}
 
-            <Schedule
-              readings={readings}
-              root={node?.path ?? selected}
-              selected={openTag}
-              onSelect={(path) => setOpenTag((cur) => (cur === path ? null : path))}
-            />
+            {tag ? (
+              <TagDetail
+                key={tag.path}
+                reading={tag}
+                onLive={() => {
+                  setShown(brought(view, roots, tag.path));
+                  go({ page: "live" });
+                }}
+                onUnauthorised={lost}
+              />
+            ) : (
+              <Schedule readings={readings} root={selected} onSelect={browse} />
+            )}
 
-            {open ? (
-              <TagDetail reading={open} onClose={() => setOpenTag(null)} onUnauthorised={lost} />
-            ) : null}
-
-            <Sources sources={sourcesOf(readings, devices)} onOpen={(id) => go({ page: "connections", at: id })} />
+            <Sources single={tag !== null} sources={sourcesOf(readings, devices)} onOpen={(id) => go({ page: "devices", at: id })} />
           </main>
         </div>
       ) : null}

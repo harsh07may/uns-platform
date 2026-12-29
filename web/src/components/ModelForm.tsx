@@ -376,10 +376,10 @@ export interface ModelFormProps {
   /** One of them in full: the list does not carry signals. */
   onRead: (id: number) => Promise<Connection | null>;
   /** To where the values appear. */
-  onTree: () => void;
+  onCatalog: () => void;
 }
 
-export function ModelForm({ editor, devices, onRead, onTree }: ModelFormProps) {
+export function ModelForm({ editor, devices, onRead, onCatalog }: ModelFormProps) {
   const draft = editor.draft;
   const [tried, setTried] = useState(false);
   const [from, setFrom] = useState("");
@@ -394,11 +394,11 @@ export function ModelForm({ editor, devices, onRead, onTree }: ModelFormProps) {
     return (
       <div className="step">
         <p>
-          <b>{draft.root} is starting</b> as version <code>{editor.activated}</code>. Its values are in the tree
+          <b>{draft.root} is starting</b> as version <code>{editor.activated}</code>. Its values are in the Data Catalog
           within a few seconds.
         </p>
         <div className="form__actions">
-          <button type="button" className="form__publish" onClick={onTree}>See it in the tree</button>
+          <button type="button" className="form__publish" onClick={onCatalog}>See it in the Data Catalog</button>
           <button type="button" className="form__cancel" onClick={editor.close}>Close</button>
         </div>
       </div>

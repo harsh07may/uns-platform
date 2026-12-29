@@ -50,6 +50,7 @@ export function invent(
         value: i === 0 ? current.value : rounded,
         quality: "good",
         seq: null,
+        unit: current.unit,
       });
     }
     return points;
@@ -71,6 +72,7 @@ export function invent(
       value: i === 0 ? current.value : state,
       quality: "good",
       seq: null,
+      unit: current.unit,
     });
   }
   return points;

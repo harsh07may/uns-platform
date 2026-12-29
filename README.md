@@ -31,8 +31,8 @@ reach the machine. The platform starts empty, and healthy.
 
 - **Collecting from a device.** Under **Devices**, choose **Add a device** and
   say what kind it is, where it is and what to collect. Then turn its signals
-  into a line under **Lines**. Values arrive within seconds; nothing is
-  restarted.
+  into a line under **Lines**. Values arrive in the **Data Catalog** within
+  seconds; nothing is restarted.
 - **An OPC UA server or MQTT broker without encryption** is refused, and many
   older ones offer none, until somebody chooses **Not encrypted** for that device. The
   audit trail keeps who did. Modbus TCP has no encryption to ask for, so it is
@@ -120,8 +120,10 @@ an install) is still accepted as a bearer token with administrator rights, for s
 break-glass; the audit trail names it `token:bootstrap`. Integrations get their
 own tokens, with a role each, under **Admin → API tokens**.
 
-This is where a device is onboarded
-(**Gateways**) and a line's model is edited (**Lines**).
+Devices are added under **Devices**, lines edited under **Lines**, and the values
+are in the **Data Catalog**. **Live Data** draws up to eight tags of a line over
+time, from `/v1/history/chart`: at most a few hundred points however long the
+time is, each with the lowest and highest reading behind it.
 
 nginx serves the built bundle and proxies `/v1` to the control API on the same
 origin, so the console calls its API exactly as it does under `npm run dev`.
@@ -314,9 +316,17 @@ what the control API will do. Two things are easy to miss:
   the test stack. A model rooted elsewhere is silent: its publishes are refused.
 - **The engine reads models at boot.** Restart it after changing the tables.
 
+**What is stored.** Every reading is a row in `samples`, a modelled one with the
+unit its line gave it at the time. `samples_hourly` summarises the good readings
+of every numeric topic by the hour (how many, lowest, highest, average, first,
+last) and is not deleted with them. Three things to know when reading it: the
+average counts each reading once, however long it held; a corrected value counts
+beside the one it corrects; and a reading that arrives more than six days late
+is stored but not summarised.
+
 **How far back history reaches.** `samples` is compressed after 7 days and
-dropped after 90. Re-running a corrected model over past data therefore reaches
-**90 days back and no further**: older raw data no longer exists, the windows it
+dropped after 90, or after what **Admin → Storage** says. Re-running a corrected
+model over past data therefore reaches **that far back and no further**: older raw data no longer exists, the windows it
 would have filled stay as they were published, and reading chunks older than 7
 days means decompressing them. The replay path that would do the re-run exists,
 and every restart exercises it. **What does not exist yet is the way to ask for

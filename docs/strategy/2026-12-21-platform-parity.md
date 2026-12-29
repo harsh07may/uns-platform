@@ -216,11 +216,29 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
 - Done when: a user routes `demo/lab/#` to a webhook and to Postgres from the
   UI, kills the webhook, restores it, and loses nothing.
 
-### Phase 4 — Operability (≈ 2 weeks)
+### Phase 4 — Operability and alarms (≈ 2 weeks before alarms on tags were added)
 
 - Connection health history and a status page.
-- Alerts on freshness, delivered through integration connections (webhook,
-  Slack and Teams via webhook).
+- Alerts and alarms, in this order, delivered through Phase 3's integration
+  connections (webhook, Slack and Teams via webhook):
+  1. **Device disconnected** and **data stopped**. About the platform, and kept
+     apart from what the plant's own signals say.
+  2. **Alarms on tags.** A rule on a tag: a number past a limit, or a bit or
+     code that is on. Each has a severity, a message, a deadband and a delay.
+     An alarm is active, cleared or acknowledged, with who and when, and its
+     history is kept by event time: readings that arrive late after an outage
+     enter the history and notify nobody.
+  3. **Codes to text.** A table that says what an alarm word's 417 means.
+  4. **OPC UA Alarms & Conditions**, through the driver we have.
+- Only if a customer asks: alarms native to S7 and Logix controllers, and
+  anomaly detection, which would be one rule, "far from its recent average",
+  raising an ordinary alarm. No machine learning.
+- From the documentation of both on 29 December 2026, neither product tried:
+  MaestroHub has limits on numbers, acknowledging, shelving and escalation, and
+  documents no OPC UA alarm events; Litmus receives those events and leaves
+  alarms to be built from flow blocks. Neither documents reading S7 or Logix
+  alarms, or a table from codes to text. Some of Litmus's pages did not open,
+  so for it "not documented" is "not found".
 - Export / import: connections, models and routes as one bundle, credentials
   optional — MaestroHub's "Dependencies" export.
 - Backup and restore of the control database from the Admin page.

@@ -64,6 +64,17 @@ export function buildTree(readings: Reading[]): TreeNode[] {
   return roots;
 }
 
+/** Every folder, which is what "Expand all" opens. */
+export function foldersOf(nodes: TreeNode[]): string[] {
+  return nodes.flatMap((n) => (n.children.length > 0 ? [n.path, ...foldersOf(n.children)] : []));
+}
+
+/** The folders to open so that `path` can be seen. */
+export function foldersAbove(path: string): string[] {
+  const segments = path.split("/");
+  return segments.slice(1).map((_, i) => segments.slice(0, i + 1).join("/"));
+}
+
 /** Every leaf at or beneath `path`, in tree order. */
 export function leavesUnder(nodes: TreeNode[], path: string): Reading[] {
   const out: Reading[] = [];

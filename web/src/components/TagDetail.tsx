@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useHistory, WINDOWS } from "../data/useHistory";
 import type { Reading } from "../types/api";
-import { Icon } from "./Icon";
-import { Lamp } from "./Lamp";
+import { qualityTone } from "../lib/tone";
+import { Pill } from "./Pill";
 import { Trend } from "./Trend";
+import { label } from "./trend-shape";
 
 /**
  * One tag, with what the historian actually holds for it.
@@ -15,36 +16,31 @@ import { Trend } from "./Trend";
  */
 export function TagDetail({
   reading,
-  onClose,
+  onLive,
   onUnauthorised,
 }: {
   reading: Reading;
-  onClose: () => void;
+  /** Puts it on the Live Data page, beside others. */
+  onLive: () => void;
   /** Called when the API says the session is gone. */
   onUnauthorised: () => void;
 }) {
   const [seconds, setSeconds] = useState(WINDOWS[1].seconds);
   const history = useHistory(reading.path, reading, seconds, onUnauthorised);
 
-  const relative = reading.path.split("/").slice(-3).join("/");
-
   return (
     <section className="card detail" aria-label={`History for ${reading.path}`}>
       <div className="detail__head">
         <div>
-          <div className="detail__path" title={reading.path}>
-            <Lamp quality={reading.quality} title={reading.quality} /> {relative}
+          <div className="detail__now">
+            <span className="detail__value">{label(reading.value)}</span>
+            {reading.unit ? <span className="detail__unit">{reading.unit}</span> : null}
+            <Pill tone={qualityTone(reading.quality)}>{reading.quality}</Pill>
           </div>
           <div className="detail__lineage">
             {/* Lineage, on the screen that invites the most doubt about a
                 number: this is the exact address the value came from. */}
             from <code>{reading.source}</code> · model <b>{reading.model}</b>
-            {reading.unit ? (
-              <>
-                {" "}
-                · unit <b>{reading.unit}</b>
-              </>
-            ) : null}
           </div>
         </div>
 
@@ -63,8 +59,8 @@ export function TagDetail({
               </button>
             ))}
           </div>
-          <button type="button" className="detail__close" onClick={onClose} aria-label="Close">
-            <Icon name="close" />
+          <button type="button" className="trend__toggle" onClick={onLive}>
+            Open in Live Data
           </button>
         </div>
       </div>
@@ -81,7 +77,6 @@ export function TagDetail({
           ) : null}
           <Trend
             points={history.points}
-            unit={reading.unit}
             invented={history.origin === "fixture"}
           />
         </>

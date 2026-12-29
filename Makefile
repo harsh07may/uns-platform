@@ -275,7 +275,7 @@ test-integration:
 	@status=0; \
 	(cd gateway && go test -p 1 -tags integration -count=1 -timeout 20m ./...) || status=1; \
 	$(COMPOSE) start historian; \
-	(cd engine && cargo test --no-fail-fast -p historian --test store -- --ignored) || status=1; \
+	(cd engine && cargo test --no-fail-fast -p historian -- --ignored) || status=1; \
 	(cd engine && cargo test --no-fail-fast -p modelling -- --ignored --test-threads=1) || status=1; \
 	(cd engine && cargo test --no-fail-fast -p control -- --ignored --test-threads=1) || status=1; \
 	if [ $$status -ne 0 ]; then echo "test-integration: at least one suite failed"; fi; \

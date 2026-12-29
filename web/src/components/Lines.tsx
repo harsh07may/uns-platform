@@ -33,7 +33,7 @@ export function Lines({
   devices,
   onRead,
   site,
-  onTree,
+  onCatalog,
   canWrite,
 }: {
   view: View | null;
@@ -43,7 +43,7 @@ export function Lines({
   onRead: ModelFormProps["onRead"];
   /** The first level of the tree, which every line here starts with. */
   site: string;
-  onTree: () => void;
+  onCatalog: () => void;
   /** Holds `line:write`. Without it nothing here offers to change anything. */
   canWrite: boolean;
 }) {
@@ -184,7 +184,7 @@ export function Lines({
             editor={editor}
             devices={devices}
             onRead={onRead}
-            onTree={onTree}
+            onCatalog={onCatalog}
           />
         </section>
       ) : null}

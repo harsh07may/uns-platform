@@ -327,7 +327,7 @@ pub async fn seed_from_json(client: &Client, path: &Path) -> Result<Seed, ModelE
 /// operation to return a *logical* error after a successful statement would
 /// otherwise commit that statement, which is a hard failure to see and a
 /// one-word fix to prevent.
-async fn transact<T, Fut>(client: &Client, body: impl FnOnce() -> Fut) -> Result<T, ModelError>
+pub async fn transact<T, Fut>(client: &Client, body: impl FnOnce() -> Fut) -> Result<T, ModelError>
 where
     Fut: std::future::Future<Output = Result<T, ModelError>>,
 {
@@ -827,6 +827,8 @@ pub enum Action {
     ConnectionCreate,
     ConnectionUpdate,
     ConnectionDelete,
+    /// How long readings are kept.
+    StorageUpdate,
 }
 
 impl Action {
@@ -846,6 +848,7 @@ impl Action {
             Action::ConnectionCreate => "connection_create",
             Action::ConnectionUpdate => "connection_update",
             Action::ConnectionDelete => "connection_delete",
+            Action::StorageUpdate => "storage_update",
         }
     }
 }

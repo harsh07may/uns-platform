@@ -1,41 +1,57 @@
 /** Where in the console somebody is. Each place has an address, so reloading,
  *  going back and sending a link to a colleague all work. */
-export type AdminSection = "people" | "tokens" | "runtimes" | "audit" | "api";
+export type AdminSection = "people" | "tokens" | "runtimes" | "storage" | "audit" | "api";
 
 export type Route =
-  | { page: "tree" }
+  | { page: "devices"; at: "list" | "new" | number }
   | { page: "lines" }
-  | { page: "connections"; at: "list" | "new" | number }
+  /** A folder or a tag of the catalog; "" is wherever it opens. */
+  | { page: "monitor"; path: string }
+  | { page: "live" }
   | { page: "admin"; section: AdminSection };
 
 export type Page = Route["page"];
 
-const SECTIONS: readonly string[] = ["people", "tokens", "runtimes", "audit", "api"];
+const SECTIONS: readonly string[] = ["people", "tokens", "runtimes", "storage", "audit", "api"];
 
-/** What an address means. One that means nothing is the tree, the page
- *  somebody most often wants. */
+/** A segment as it was typed, if somebody typed half an escape. */
+function decoded(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+/** What an address means. One that means nothing is the data, which is
+ *  what somebody most often wants. */
 export function routeOf(pathname: string): Route {
-  const [page, rest] = pathname.split("/").filter((s) => s.length > 0);
-  if (page === "lines") return { page };
-  if (page === "connections") {
-    if (rest === "new") return { page, at: "new" };
-    return { page, at: /^\d+$/.test(rest ?? "") ? Number(rest) : "list" };
+  const segments = pathname.split("/").filter((s) => s.length > 0);
+  const [page, rest, which = ""] = segments;
+  if (page === "onboarding") {
+    if (rest === "lines") return { page: "lines" };
+    if (which === "new") return { page: "devices", at: "new" };
+    return { page: "devices", at: /^\d+$/.test(which) ? Number(which) : "list" };
   }
   if (page === "admin") {
     return { page, section: SECTIONS.includes(rest ?? "") ? (rest as AdminSection) : "people" };
   }
-  return { page: "tree" };
+  if (page === "live-data") return { page: "live" };
+  if (page === "monitor") return { page, path: segments.slice(1).map(decoded).join("/") };
+  return { page: "monitor", path: "" };
 }
 
 export function pathOf(route: Route): string {
   switch (route.page) {
-    case "tree":
-      return "/";
+    case "devices":
+      return route.at === "list" ? "/onboarding/devices" : `/onboarding/devices/${route.at}`;
     case "lines":
-      return "/lines";
-    case "connections":
-      return route.at === "list" ? "/connections" : `/connections/${route.at}`;
+      return "/onboarding/lines";
+    case "monitor":
+      return ["/monitor", ...route.path.split("/").filter((s) => s.length > 0).map(encodeURIComponent)].join("/");
+    case "live":
+      return "/live-data";
     case "admin":
-      return `/admin/${route.section}`;
+      return route.section === "people" ? "/admin" : `/admin/${route.section}`;
   }
 }

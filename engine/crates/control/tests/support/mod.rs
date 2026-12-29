@@ -11,14 +11,62 @@ use tokio_postgres::{Client, NoTls};
 const DATABASE_URL: &str = "postgres://uns:uns@localhost:5432/uns";
 
 pub async fn connect() -> Client {
+    connect_to(None).await
+}
+
+async fn connect_to(database: Option<&str>) -> Client {
     let url = std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| DATABASE_URL.to_string());
-    let (client, connection) = tokio_postgres::connect(&url, NoTls)
+    let mut config: tokio_postgres::Config = url.parse().expect("the database address");
+    if let Some(name) = database {
+        config.dbname(name);
+    }
+    let (client, connection) = config
+        .connect(NoTls)
         .await
         .unwrap_or_else(|e| panic!("connect to {url} (run `make stack-up`): {e}"));
     tokio::spawn(async move {
         let _ = connection.await;
     });
     client
+}
+
+/// A whole database of the test's own, as an install has it, for what deletes
+/// history or changes how long it is kept. End with [`remove_database`].
+pub async fn own_database(name: &str) -> Isolated {
+    let admin = connect().await;
+    for sql in [
+        format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"),
+        format!("CREATE DATABASE {name}"),
+    ] {
+        admin.batch_execute(&sql).await.expect("a database");
+    }
+    let db = connect_to(Some(name)).await;
+    db.batch_execute(include_str!("../../../../../deploy/timescale/init.sql"))
+        .await
+        .expect("init.sql");
+    historian::schema::ensure_units(&db).await.expect("units");
+    historian::schema::ensure_summaries(&db)
+        .await
+        .expect("summaries");
+    modelling::schema::ensure_schema(&db)
+        .await
+        .expect("model schema");
+    control::identity::store::ensure_schema(&db)
+        .await
+        .expect("identity schema");
+    Isolated {
+        db: Arc::new(db),
+        second: std::sync::Mutex::new(Some(connect_to(Some(name)).await)),
+        schema: "public".to_string(),
+    }
+}
+
+pub async fn remove_database(name: &str) {
+    connect()
+        .await
+        .batch_execute(&format!("DROP DATABASE {name} WITH (FORCE)"))
+        .await
+        .expect("remove the test database");
 }
 
 pub struct Isolated {

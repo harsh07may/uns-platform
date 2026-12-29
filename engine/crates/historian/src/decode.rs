@@ -48,6 +48,9 @@ pub struct Row {
     pub txt: Option<String>,
     pub quality: i16,
     pub seq: i64,
+    /// What the line said the value was measured in at the time. A raw value
+    /// has none: a device does not say.
+    pub unit: Option<String>,
 }
 
 #[derive(Debug, Error)]
@@ -146,6 +149,7 @@ fn decode_raw(topic: &str, payload: &[u8]) -> Result<Vec<Row>, DecodeError> {
                 field: "seq",
                 want: "integer",
             })?,
+        unit: None,
     }])
 }
 
@@ -165,6 +169,7 @@ fn decode_uns(topic: &str, payload: &[u8]) -> Result<Vec<Row>, DecodeError> {
         quality: quality(&doc)?,
         // Optional on the envelope: Plan 1 publishers never set it.
         seq: doc.get("seq").and_then(Value::as_i64).unwrap_or(NO_SEQ),
+        unit: doc.get("unit").and_then(Value::as_str).map(str::to_string),
     }])
 }
 
@@ -191,6 +196,7 @@ fn decode_health(topic: &str, payload: &[u8]) -> Result<Vec<Row>, DecodeError> {
         // is always stored as good.
         quality: QUALITY_GOOD,
         seq: NO_SEQ,
+        unit: None,
     }])
 }
 
@@ -221,6 +227,7 @@ fn decode_metrics(topic: &str, payload: &[u8]) -> Result<Vec<Row>, DecodeError> 
             txt,
             quality: QUALITY_GOOD,
             seq: NO_SEQ,
+            unit: None,
         });
     }
     Ok(rows)
