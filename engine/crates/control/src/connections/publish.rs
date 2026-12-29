@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{compile, from_configuration, store, Connection, Runtime};
-use crate::gateways::{desired_topic, Floor};
 use crate::http::AppState;
+use crate::runtimes::{desired_topic, Floor};
 
 const EVERY: Duration = Duration::from_secs(1);
 

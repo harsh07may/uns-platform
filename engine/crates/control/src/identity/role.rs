@@ -39,7 +39,7 @@ impl Role {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Permission {
     DataRead,
-    ModelWrite,
+    LineWrite,
     ConnectionWrite,
     UserAdmin,
     TokenAdmin,
@@ -49,7 +49,7 @@ pub enum Permission {
 impl Permission {
     pub const ALL: [Permission; 6] = [
         Permission::DataRead,
-        Permission::ModelWrite,
+        Permission::LineWrite,
         Permission::ConnectionWrite,
         Permission::UserAdmin,
         Permission::TokenAdmin,
@@ -59,7 +59,7 @@ impl Permission {
     pub fn as_str(self) -> &'static str {
         match self {
             Permission::DataRead => "data:read",
-            Permission::ModelWrite => "model:write",
+            Permission::LineWrite => "line:write",
             Permission::ConnectionWrite => "connection:write",
             Permission::UserAdmin => "user:admin",
             Permission::TokenAdmin => "token:admin",
@@ -75,12 +75,12 @@ pub fn grants(role: Role, p: Permission) -> bool {
     match (role, p) {
         (
             Role::Admin,
-            DataRead | ModelWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead,
+            DataRead | LineWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead,
         ) => true,
-        (Role::Editor, DataRead | ModelWrite | ConnectionWrite) => true,
+        (Role::Editor, DataRead | LineWrite | ConnectionWrite) => true,
         (Role::Editor, UserAdmin | TokenAdmin | AuditRead) => false,
         (Role::Viewer, DataRead) => true,
-        (Role::Viewer, ModelWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead) => false,
+        (Role::Viewer, LineWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead) => false,
     }
 }
 
@@ -101,7 +101,7 @@ mod tests {
         use Permission::*;
         let all = [
             DataRead,
-            ModelWrite,
+            LineWrite,
             ConnectionWrite,
             UserAdmin,
             TokenAdmin,
@@ -110,7 +110,7 @@ mod tests {
         let want = |r: Role| -> Vec<Permission> {
             match r {
                 Role::Admin => all.to_vec(),
-                Role::Editor => vec![DataRead, ModelWrite, ConnectionWrite],
+                Role::Editor => vec![DataRead, LineWrite, ConnectionWrite],
                 Role::Viewer => vec![DataRead],
             }
         };
@@ -137,7 +137,7 @@ mod tests {
         use Permission::*;
         let got: Vec<&str> = [
             DataRead,
-            ModelWrite,
+            LineWrite,
             ConnectionWrite,
             UserAdmin,
             TokenAdmin,
@@ -150,7 +150,7 @@ mod tests {
             got,
             [
                 "data:read",
-                "model:write",
+                "line:write",
                 "connection:write",
                 "user:admin",
                 "token:admin",

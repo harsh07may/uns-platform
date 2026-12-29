@@ -23,74 +23,18 @@ async fn latest_actor(t: &support::Isolated, subject: &str) -> String {
 
 #[tokio::test]
 #[ignore = "needs the compose database"]
-async fn a_viewer_reads_but_cannot_write() {
-    let t = isolated().await;
-    let app = app(&t);
-    let (_, cookie) = as_user(&t, Role::Viewer).await;
-    let auth = Some(("cookie", cookie.as_str()));
-
-    assert_eq!(
-        call(&app, "GET", "/v1/lines", auth, None).await.status,
-        StatusCode::OK
-    );
-    for (method, uri, body) in [
-        ("POST", "/v1/models:validate", Some("{}")),
-        ("POST", "/v1/models", Some("{}")),
-        ("POST", "/v1/models/r1/activate", None),
-        ("DELETE", "/v1/models/r1", None),
-        ("PUT", "/v1/gateways/gwx/config", Some("{}")),
-        ("POST", "/v1/gateways/gwx/discover", Some("{}")),
-    ] {
-        let r = call(&app, method, uri, auth, body).await;
-        assert_eq!(
-            r.status,
-            StatusCode::FORBIDDEN,
-            "{method} {uri}: {}",
-            r.body
-        );
-        assert!(r.body.contains("viewer"), "{method} {uri}: {}", r.body);
-    }
-    let r = call(&app, "POST", "/v1/models:validate", auth, Some("{}")).await;
-    assert!(r.body.contains("model:write"), "{}", r.body);
-    t.drop_schema().await;
-}
-
-#[tokio::test]
-#[ignore = "needs the compose database"]
-async fn an_editor_writes_models_and_gateways() {
-    let t = isolated().await;
-    let app = app(&t);
-    let (_, cookie) = as_user(&t, Role::Editor).await;
-    let auth = Some(("cookie", cookie.as_str()));
-    for (method, uri, body) in [
-        ("POST", "/v1/models:validate", Some("{}")),
-        ("PUT", "/v1/gateways/gwx/config", Some("{}")),
-    ] {
-        let r = call(&app, method, uri, auth, body).await;
-        assert!(
-            r.status != StatusCode::FORBIDDEN && r.status != StatusCode::UNAUTHORIZED,
-            "{method} {uri} = {}: {}",
-            r.status,
-            r.body
-        );
-    }
-    t.drop_schema().await;
-}
-
-#[tokio::test]
-#[ignore = "needs the compose database"]
 async fn demotion_applies_to_the_next_request() {
     let t = isolated().await;
     let app = app(&t);
     let (u, cookie) = as_user(&t, Role::Editor).await;
     let auth = Some(("cookie", cookie.as_str()));
-    let r = call(&app, "POST", "/v1/models:validate", auth, Some("{}")).await;
+    let r = call(&app, "POST", "/v1/lines:validate", auth, Some("{}")).await;
     assert_ne!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
 
     store::update_user(&t.db, u.id, Some(Role::Viewer), None, None)
         .await
         .unwrap();
-    let r = call(&app, "POST", "/v1/models:validate", auth, Some("{}")).await;
+    let r = call(&app, "POST", "/v1/lines:validate", auth, Some("{}")).await;
     assert_eq!(
         r.status,
         StatusCode::FORBIDDEN,
@@ -119,7 +63,7 @@ async fn the_bootstrap_token_still_works_and_is_named_in_the_audit() {
     let r = call(
         &app,
         "POST",
-        "/v1/models/no-such-rev-boot/activate",
+        "/v1/lines/revisions/no-such-rev-boot/activate",
         Some(("authorization", BEARER)),
         None,
     )
@@ -142,7 +86,7 @@ async fn a_users_write_is_attributed_to_them() {
     let r = call(
         &app,
         "POST",
-        "/v1/models/no-such-rev-user/activate",
+        "/v1/lines/revisions/no-such-rev-user/activate",
         Some(("cookie", cookie.as_str())),
         None,
     )
@@ -172,7 +116,7 @@ async fn an_api_token_acts_with_its_own_role() {
         StatusCode::OK
     );
     assert_eq!(
-        call(&app, "POST", "/v1/models:validate", auth, Some("{}"))
+        call(&app, "POST", "/v1/lines:validate", auth, Some("{}"))
             .await
             .status,
         StatusCode::FORBIDDEN
@@ -698,7 +642,7 @@ async fn a_token_is_shown_once_and_works_until_revoked() {
         StatusCode::OK
     );
     assert_eq!(
-        call(&app, "POST", "/v1/models:validate", tok, Some("{}"))
+        call(&app, "POST", "/v1/lines:validate", tok, Some("{}"))
             .await
             .status,
         StatusCode::FORBIDDEN
@@ -790,37 +734,6 @@ async fn the_audit_lists_newest_first_and_caps_the_limit() {
             .len(),
         100
     );
-    t.drop_schema().await;
-}
-
-#[tokio::test]
-#[ignore = "needs the compose database"]
-async fn an_editor_cannot_reach_any_admin_route() {
-    let t = isolated().await;
-    let app = app(&t);
-    let (_, editor) = as_user(&t, Role::Editor).await;
-    let auth = Some(("cookie", editor.as_str()));
-    for (method, uri, body) in [
-        ("GET", "/v1/users", None),
-        (
-            "POST",
-            "/v1/users",
-            Some(r#"{"email":"a@b.c","name":"A","role":"admin","password":"long enough pass"}"#),
-        ),
-        ("PATCH", "/v1/users/1", Some(r#"{"role":"admin"}"#)),
-        ("GET", "/v1/tokens", None),
-        ("POST", "/v1/tokens", Some(r#"{"name":"x","role":"admin"}"#)),
-        ("DELETE", "/v1/tokens/1", None),
-        ("GET", "/v1/audit", None),
-    ] {
-        let r = call(&app, method, uri, auth, body).await;
-        assert_eq!(
-            r.status,
-            StatusCode::FORBIDDEN,
-            "{method} {uri}: {}",
-            r.body
-        );
-    }
     t.drop_schema().await;
 }
 

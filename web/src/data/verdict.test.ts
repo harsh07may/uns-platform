@@ -6,7 +6,7 @@ import { isTaken, nextStep, findingsIn,
   verdictOf,
   verdictOfWrite, } from "./verdict.ts";
 
-// The bodies here are the control API's, spelled as `write.rs` spells them:
+// The bodies here are the control API's, spelled as `lines.rs` spells them:
 // `finding_json` for each finding, `refusals`/`warnings` for the two lists.
 const collision = {
   kind: "topic_collision",

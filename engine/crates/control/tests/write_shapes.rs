@@ -16,7 +16,7 @@ use std::path::Path;
 use axum::http::StatusCode;
 use serde_json::Value;
 
-use control::write::{
+use control::lines::{
     any_refusal, error_body, finding_json, kpi_restart_warning, outcome_for, status_for,
     subject_of, submitted,
 };
@@ -508,7 +508,6 @@ fn the_trails_vocabulary_is_fixed() {
         (Action::CreateDraft, "create_draft"),
         (Action::Activate, "activate"),
         (Action::DeleteDraft, "delete_draft"),
-        (Action::PublishConfig, "publish_config"),
     ];
     for (action, slug) in actions {
         assert_eq!(action.as_str(), slug, "{action:?} was renamed");

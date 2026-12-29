@@ -58,7 +58,7 @@ export function problemsIn(body: unknown): string[] {
   return raw.filter((p): p is string => typeof p === "string");
 }
 
-/** What `POST /v1/models:validate` answered. */
+/** What `POST /v1/lines:validate` answered. */
 export function verdictOf(body: unknown): Verdict {
   const d = body as Record<string, unknown> | null;
   return {
@@ -70,7 +70,7 @@ export function verdictOf(body: unknown): Verdict {
 }
 
 /**
- * What a 201 from `POST /v1/models` answered.
+ * What a 201 from `POST /v1/lines/revisions` answered.
  *
  * A write that happened is by definition of a document the API would load, so
  * `valid` is settled by the status rather than by a field the reply does not

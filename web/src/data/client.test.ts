@@ -39,24 +39,6 @@ test("the apis own words are what gets shown", () => {
   ]);
 });
 
-/** A 409 is the one refusal that answers itself. Dropping `next_revision`
- *  would leave somebody guessing at a number the reply already holds. */
-test("a revision conflict says which revision to use instead", () => {
-  const f = failure(
-    interpret(409, {
-      error: "revision 3 is at or below what gw1 is already running",
-      revision: 3,
-      running_revision: 4,
-      next_revision: 5,
-    }),
-  );
-  assert.equal(f.next_revision, 5);
-  assert.deepEqual(lines(f), [
-    "revision 3 is at or below what gw1 is already running",
-    "The next revision this gateway will accept is 5.",
-  ]);
-});
-
 test("a 401 is the one refusal that has to raise the gate", () => {
   assert.equal(failure(interpret(401, { error: "a bearer token is required" })).unauthorised, true);
   for (const status of [400, 403, 404, 409, 422, 500, 503]) {
@@ -120,23 +102,23 @@ test("the body goes out as the api expects it, with the cookie and no header", a
   const calls: { url: string; init: RequestInit }[] = [];
   const r = await send<{ ok: boolean }>({
     method: "PUT",
-    path: "/v1/gateways/gw1/config",
-    body: { gateway_id: "gw1", revision: 2 },
+    path: "/v1/connections/7",
+    body: { version: 2, name: "Press 1" },
     fetcher: async (url, init) => {
       calls.push({ url: String(url), init: init as RequestInit });
-      return new Response(JSON.stringify({ ok: true }), { status: 202 });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
     },
   });
   assert.equal(r.ok, true);
   assert.equal(calls.length, 1, "the call was sent more than once");
   const { url, init } = calls[0];
-  assert.equal(url, "/v1/gateways/gw1/config");
+  assert.equal(url, "/v1/connections/7");
   assert.equal(init.method, "PUT");
   const headers = init.headers as Record<string, string>;
   assert.equal(headers.authorization, undefined, "a bearer header was sent");
   assert.equal(init.credentials, "same-origin");
   assert.equal(headers["content-type"], "application/json");
-  assert.equal(init.body, '{"gateway_id":"gw1","revision":2}');
+  assert.equal(init.body, '{"version":2,"name":"Press 1"}');
 });
 
 test("a get carries no content type, because it carries no content", async () => {
@@ -171,7 +153,7 @@ test("a network error and a reply that is not json both read as unreachable", as
 test("an empty body on a success is a success", async () => {
   const r = await send({
     method: "DELETE",
-    path: "/v1/models/r1",
+    path: "/v1/lines/revisions/r1",
     fetcher: async () => new Response(null, { status: 204 }),
   });
   assert.equal(r.ok, true);

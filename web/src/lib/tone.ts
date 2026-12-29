@@ -1,5 +1,5 @@
 import type { Quality } from "../types/api";
-import type { Verdict as GatewayVerdict } from "./gateways";
+import type { Verdict as RuntimeVerdict } from "./runtimes";
 import type { Verdict as LineVerdict } from "./lines";
 
 /**
@@ -30,7 +30,7 @@ const QUALITY: Record<Quality | "off", Tone> = {
 
 export const qualityTone = (quality: Quality | "off"): Tone => QUALITY[quality];
 
-const VERDICT: Record<LineVerdict | GatewayVerdict, Tone> = {
+const VERDICT: Record<LineVerdict | RuntimeVerdict, Tone> = {
   running: "ok",
   retired: "neutral",
   "not started": "neutral",
@@ -46,7 +46,7 @@ const VERDICT: Record<LineVerdict | GatewayVerdict, Tone> = {
   unknown: "info",
 };
 
-export const verdictTone = (verdict: LineVerdict | GatewayVerdict): Tone => VERDICT[verdict];
+export const verdictTone = (verdict: LineVerdict | RuntimeVerdict): Tone => VERDICT[verdict];
 
 /**
  * How far behind the stored history is.

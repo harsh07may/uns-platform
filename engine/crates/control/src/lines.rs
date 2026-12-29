@@ -16,8 +16,9 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
+use axum::Extension;
 use serde_json::{json, Value};
 
 use modelling::model::{Model, ModelError};
@@ -26,6 +27,7 @@ use modelling::schema::{self, Action, Audit, Outcome};
 
 use crate::engine::Loaded;
 use crate::http::AppState;
+use crate::identity::Principal;
 use crate::metrics::{self, Id};
 
 /// The HTTP status a lifecycle refusal deserves.
@@ -288,10 +290,7 @@ pub(crate) async fn record_attempt(
 
 /// Who this request is from, for the trail: `user:<id>:<email>` for a person,
 /// `token:<name>` for an API token, `token:bootstrap` for `CONTROL_API_TOKEN`.
-pub(crate) fn actor<'a>(
-    p: &'a crate::identity::Principal,
-    document: Option<&'a Value>,
-) -> Audit<'a> {
+pub(crate) fn actor<'a>(p: &'a Principal, document: Option<&'a Value>) -> Audit<'a> {
     Audit {
         actor: p.actor(),
         document,
@@ -383,14 +382,7 @@ fn refusals(findings: &[Finding]) -> Vec<Value> {
 ///
 /// `running` and `in_step` are `null`, not empty, when the engine has not
 /// said; `engine.why` carries the reason. See `crate::engine`.
-pub async fn lines(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let _principal =
-        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::DataRead)
-            .await
-        {
-            Ok(p) => p,
-            Err(r) => return r,
-        };
+pub async fn list(State(s): State<Arc<AppState>>) -> Response {
     let lines = match schema::lines(&s.db).await {
         Ok(v) => v,
         Err(e) => return refused(&e),
@@ -430,18 +422,7 @@ pub async fn lines(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Respon
 
 /// The stored document, in the shape `model.schema.json` describes, so that
 /// what comes out of here can be edited and posted back.
-pub async fn get_model(
-    State(s): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(revision): Path<String>,
-) -> Response {
-    let _principal =
-        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::DataRead)
-            .await
-        {
-            Ok(p) => p,
-            Err(r) => return r,
-        };
+pub async fn get(State(s): State<Arc<AppState>>, Path(revision): Path<String>) -> Response {
     match s.transactions.load_model(&revision).await {
         Ok(Some(model)) => (
             [(header::CACHE_CONTROL, "no-store")],
@@ -462,18 +443,7 @@ pub async fn get_model(
 /// A document that will not even parse is an answer, not a failure, so this
 /// returns `200` with `valid: false` either way and reserves non-2xx for the
 /// request being wrong about something other than the model.
-pub async fn validate_model(
-    State(s): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    let _principal =
-        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::ModelWrite)
-            .await
-        {
-            Ok(p) => p,
-            Err(r) => return r,
-        };
+pub async fn validate(State(s): State<Arc<AppState>>, body: Bytes) -> Response {
     let model = match parse(&body) {
         Ok(m) => m,
         Err(problem) => {
@@ -511,18 +481,11 @@ pub async fn validate_model(
 /// a reasonable way to start fixing one. The refusals come back in the
 /// response so a console can show the activation that will be refused before
 /// anyone tries it.
-pub async fn post_model(
+pub async fn store_draft(
     State(s): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(principal): Extension<Principal>,
     body: Bytes,
 ) -> Response {
-    let principal =
-        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::ModelWrite)
-            .await
-        {
-            Ok(p) => p,
-            Err(r) => return r,
-        };
     let document = submitted(&body);
     let audit = actor(&principal, document.as_ref());
     let model = match parse(&body) {
@@ -578,18 +541,11 @@ pub async fn post_model(
 /// This is where a topic collision refuses rather than warns: from here on
 /// both models would publish, each with its own `seq`, and the historian's
 /// dedup would drop one of them silently.
-pub async fn activate_model(
+pub async fn activate(
     State(s): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(principal): Extension<Principal>,
     Path(revision): Path<String>,
 ) -> Response {
-    let principal =
-        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::ModelWrite)
-            .await
-        {
-            Ok(p) => p,
-            Err(r) => return r,
-        };
     let audit = actor(&principal, None);
     let model = match s.transactions.load_model(&revision).await {
         Ok(Some(m)) => m,
@@ -654,18 +610,11 @@ pub async fn activate_model(
     .into_response()
 }
 
-pub async fn delete_model(
+pub async fn delete(
     State(s): State<Arc<AppState>>,
-    headers: HeaderMap,
+    Extension(principal): Extension<Principal>,
     Path(revision): Path<String>,
 ) -> Response {
-    let principal =
-        match crate::identity::guard(&headers, &s, crate::identity::role::Permission::ModelWrite)
-            .await
-        {
-            Ok(p) => p,
-            Err(r) => return r,
-        };
     let audit = actor(&principal, None);
     match s.transactions.delete_draft(&revision, Some(&audit)).await {
         Ok(()) => {

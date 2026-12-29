@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { verdictOf, view, type Gateway } from "./gateways.ts";
+import { verdictOf, view, type Runtime } from "./runtimes.ts";
 
-const gateway = (over: Partial<Gateway>): Gateway => ({
-  gateway_id: "line_one",
+const runtime = (over: Partial<Runtime>): Runtime => ({
+  id: "line_one",
   desired_revision: 3,
   running_revision: 3,
-  next_revision: 4,
   reported: { revision: 3, status: "applied", ts: "2026-12-18T09:00:00Z", error: null },
   health: { status: "online", ts: "2026-12-18T09:00:10Z", current: true },
   in_step: true,
@@ -15,7 +14,7 @@ const gateway = (over: Partial<Gateway>): Gateway => ({
 });
 
 test("in step and answering is the quiet case", () => {
-  const row = verdictOf(gateway({}));
+  const row = verdictOf(runtime({}));
   assert.equal(row.verdict, "running");
   assert.equal(row.attention, false);
   assert.deepEqual(row.reason, []);
@@ -26,7 +25,7 @@ test("in step and answering is the quiet case", () => {
  *  else. A console comparing numbers would call this in step. */
 test("a rejected revision is not in step however the numbers read", () => {
   const row = verdictOf(
-    gateway({
+    runtime({
       reported: { revision: 3, status: "rejected", ts: "t", error: "source plc: no endpoint" },
       in_step: false,
       detail: ["Revision 3 was rejected: source plc: no endpoint"],
@@ -39,7 +38,7 @@ test("a rejected revision is not in step however the numbers read", () => {
 
 test("a rejection outranks being offline, because it is still the thing to fix", () => {
   const row = verdictOf(
-    gateway({
+    runtime({
       reported: { revision: 3, status: "rejected", ts: "t", error: null },
       health: { status: "online", ts: "old", current: false },
       in_step: false,
@@ -51,7 +50,7 @@ test("a rejection outranks being offline, because it is still the thing to fix",
 
 test("valid but not applied is its own verdict, not a rejection", () => {
   const row = verdictOf(
-    gateway({
+    runtime({
       reported: { revision: 3, status: "failed", ts: "t", error: "device unreachable" },
       in_step: false,
       detail: ["Revision 3 could not be applied: device unreachable"],
@@ -60,26 +59,25 @@ test("valid but not applied is its own verdict, not a rejection", () => {
   assert.equal(row.verdict, "failed");
 });
 
-test("a gateway that has never reported is silent, not behind", () => {
+test("a runtime that has never reported is silent, not behind", () => {
   const row = verdictOf(
-    gateway({
+    runtime({
       reported: null,
       health: null,
       in_step: false,
-      detail: ["The gateway has not reported back on any configuration."],
+      detail: ["The runtime has not reported back on any configuration."],
     }),
   );
   assert.equal(row.verdict, "silent");
   assert.equal(row.attention, true);
 });
 
-test("a gateway collecting on something not on the broker is unconfigured", () => {
+test("a runtime collecting on something not on the broker is unconfigured", () => {
   const row = verdictOf(
-    gateway({
+    runtime({
       desired_revision: null,
-      next_revision: 3,
-      in_step: false,
-      detail: ["The gateway is collecting on a configuration that is not on the broker."],
+          in_step: false,
+      detail: ["The runtime is collecting on a configuration that is not on the broker."],
     }),
   );
   assert.equal(row.verdict, "unconfigured");
@@ -87,7 +85,7 @@ test("a gateway collecting on something not on the broker is unconfigured", () =
 
 test("applied below what is waiting is behind", () => {
   const row = verdictOf(
-    gateway({
+    runtime({
       desired_revision: 4,
       reported: { revision: 3, status: "applied", ts: "t", error: null },
       in_step: false,
@@ -98,23 +96,23 @@ test("applied below what is waiting is behind", () => {
   assert.deepEqual(row.reason, ["Running revision 3; revision 4 is waiting."]);
 });
 
-/** A retained health message older than the horizon is a gateway nobody has
+/** A retained health message older than the horizon is a runtime nobody has
  *  heard from, and `current: false` is the API saying exactly that. */
 test("in step and not heard from is offline, and says what it is looking at", () => {
-  const row = verdictOf(gateway({ health: { status: "online", ts: "old", current: false } }));
+  const row = verdictOf(runtime({ health: { status: "online", ts: "old", current: false } }));
   assert.equal(row.verdict, "offline");
   assert.equal(row.attention, true);
   assert.match(row.reason[0], /freshness horizon/);
 });
 
 test("no health at all, with a configuration applied, is also offline", () => {
-  const row = verdictOf(gateway({ health: null }));
+  const row = verdictOf(runtime({ health: null }));
   assert.equal(row.verdict, "offline");
 });
 
 test("a status this console does not know is reported as unknown, not assumed applied", () => {
   const row = verdictOf(
-    gateway({ reported: { revision: 3, status: "degraded", ts: "t", error: null } }),
+    runtime({ reported: { revision: 3, status: "degraded", ts: "t", error: null } }),
   );
   assert.equal(row.verdict, "unknown");
   assert.equal(row.attention, true);
@@ -123,22 +121,22 @@ test("a status this console does not know is reported as unknown, not assumed ap
 
 test("the API's sentences are preferred to ours wherever it wrote any", () => {
   const row = verdictOf(
-    gateway({
+    runtime({
       reported: { revision: 3, status: "degraded", ts: "t", error: null },
-      detail: ["The gateway reports a status this service does not know."],
+      detail: ["The runtime reports a status this service does not know."],
     }),
   );
-  assert.deepEqual(row.reason, ["The gateway reports a status this service does not know."]);
+  assert.deepEqual(row.reason, ["The runtime reports a status this service does not know."]);
 });
 
 test("the view counts only what wants attention", () => {
   const v = view({
-    gateways: [
-      gateway({ gateway_id: "a" }),
-      gateway({ gateway_id: "b", health: null }),
-      gateway({ gateway_id: "c", reported: null, in_step: false, detail: ["x"] }),
+    runtimes: [
+      runtime({ id: "a" }),
+      runtime({ id: "b", health: null }),
+      runtime({ id: "c", reported: null, in_step: false, detail: ["x"] }),
     ],
-    note: "A gateway appears here once it has configuration published for it.",
+    note: "A runtime appears here once it has configuration published for it.",
   });
   assert.equal(v.rows.length, 3);
   assert.equal(v.attention, 2);

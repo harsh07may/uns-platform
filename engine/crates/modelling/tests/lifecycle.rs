@@ -1,8 +1,8 @@
 //! The draft/active/retired lifecycle, as the control API drives it.
 //!
-//! These are the operations behind `POST /v1/models`,
-//! `POST /v1/models/{revision}/activate`, `DELETE /v1/models/{revision}`,
-//! `GET /v1/lines` and `GET /v1/models/{revision}`. They live in `modelling`
+//! These are the operations behind `POST /v1/lines/revisions`,
+//! `POST /v1/lines/revisions/{revision}/activate`, `DELETE /v1/lines/revisions/{revision}`,
+//! `GET /v1/lines` and `GET /v1/lines/revisions/{revision}`. They live in `modelling`
 //! rather than in the API so that "the API accepted it" and "the engine will
 //! run it" are answered by one piece of code.
 //!
@@ -631,7 +631,7 @@ async fn the_loser_of_an_activation_race_is_told_it_lost() {
 /// attributes and no rules -- which looks like a working model and never
 /// fires. Worse, the `models` row alone would make its revision unwritable
 /// for ever, because a revision that exists is refused in every state. So a
-/// failed `POST /v1/models` would permanently burn the revision string it was
+/// failed `POST /v1/lines/revisions` would permanently burn the revision string it was
 /// retried with.
 ///
 /// The failure is injected with a trigger, because every constraint the

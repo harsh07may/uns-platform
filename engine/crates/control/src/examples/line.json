@@ -1,0 +1,15 @@
+{
+  "revision": "line1-1",
+  "root": "plant-1/hall/line1",
+  "attributes": [
+    {
+      "id": 1,
+      "path": "plant-1/hall/line1/press/state/tonnage",
+      "raw_topic": "raw/edge/press_1/tonnage",
+      "gateway": "edge",
+      "source": "press_1",
+      "kind": "integer",
+      "unit": "t"
+    }
+  ]
+}

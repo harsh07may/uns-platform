@@ -168,7 +168,7 @@ func TestConsoleSignsInAPerson(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &me); err != nil || me.Role != "viewer" {
 		t.Fatalf("me is not the viewer (%v): %s", err, body)
 	}
-	if status, _, body := consoleDo(t, "POST", "/v1/models:validate", "{}", cookie); status != http.StatusForbidden {
+	if status, _, body := consoleDo(t, "POST", "/v1/lines:validate", "{}", cookie); status != http.StatusForbidden {
 		t.Fatalf("a viewer validated a model: %d %s", status, body)
 	}
 

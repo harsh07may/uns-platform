@@ -9,8 +9,8 @@
  *   header and nothing here ever sees the secret.
  * - **A refusal is read, not reported as "request failed".** The API answers
  *   every refusal with a body that says what was wrong -- `error`, and for a
- *   422 the list of `problems`, for a 409 the revision floor, and alongside an
- *   accepted write the reachability `warnings`. A console that threw that away
+ *   422 the list of `problems`, and alongside an accepted write the
+ *   reachability `warnings`. A console that threw that away
  *   and printed the status code would make a person open `curl` to find out
  *   what they had typed wrong, which is the whole thing this increment is for.
  *
@@ -19,7 +19,7 @@
  * the thin part: a fetch and a parse.
  */
 
-/** One reachability finding, as `write::finding_json` serves it. */
+/** One reachability finding, as `lines::finding_json` serves it. */
 export interface Warning {
   /** `gateway_not_configured`, `source_not_configured`, ... — for grouping. */
   kind: string;
@@ -34,8 +34,6 @@ export interface Failure {
   error: string;
   /** A 422's list of what is wrong with the document. Empty otherwise. */
   problems: string[];
-  /** A 409's answer to "then what revision should I use?". */
-  next_revision: number | null;
   /** The request was not authorised. */
   unauthorised: boolean;
   /** The request never reached the API, or its reply was not JSON. */
@@ -43,7 +41,7 @@ export interface Failure {
   /**
    * The refusal's whole body, for the fields only one endpoint has.
    *
-   * `error`, `problems` and `next_revision` are read above because every
+   * `error` and `problems` are read above because every
    * endpoint may send them. A few send more: activation answers 409 with the
    * `warnings` naming the paths another line already publishes to, which is
    * the one thing a person needs in order to fix it. Reading those here, as
@@ -101,7 +99,6 @@ export function interpret<T>(
         error:
           "the control API did not answer, so nothing was sent and nothing has changed",
         problems: [],
-        next_revision: null,
         unauthorised: false,
         unreachable: true,
         body,
@@ -112,7 +109,6 @@ export function interpret<T>(
     return { ok: true, data: body as T, warnings: warningsOf(body) };
   }
   const record = asRecord(body);
-  const next = record.next_revision;
   return {
     ok: false,
     failure: {
@@ -121,7 +117,6 @@ export function interpret<T>(
       // at all, which is a bug somewhere rather than something to paraphrase.
       error: str(record.error) ?? `the control API refused this with ${status}`,
       problems: problemsOf(body),
-      next_revision: typeof next === "number" ? next : null,
       unauthorised: status === 401,
       unreachable: false,
       body,
@@ -140,11 +135,7 @@ export function shouldRaiseGate(failure: Failure): boolean {
 
 /** Everything a `Failure` has to say, as lines to show. */
 export function lines(failure: Failure): string[] {
-  const out = [failure.error, ...failure.problems];
-  if (failure.next_revision !== null) {
-    out.push(`The next revision this gateway will accept is ${failure.next_revision}.`);
-  }
-  return out;
+  return [failure.error, ...failure.problems];
 }
 
 export interface Call {

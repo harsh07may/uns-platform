@@ -1,0 +1,13 @@
+{
+  "name": "Press 1",
+  "protocol": "modbus_tcp",
+  "settings": { "host": "192.168.0.10", "port": 502, "unit_id": 1 },
+  "signals": [
+    {
+      "address": "tonnage",
+      "name": "Tonnage",
+      "unit": "t",
+      "register": { "area": "holding_register", "address": 100, "type": "int32", "word_order": "big" }
+    }
+  ]
+}

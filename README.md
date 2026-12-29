@@ -7,8 +7,7 @@ of it survives contact with a bad day — and Plan 2, the modelling engine.
 
 What is here now collects over three protocols, publishes, stores, and turns
 raw tags into the UNS tree of states and events. Since I6 and I7 the control
-API serves the model lifecycle and gateway configuration over HTTP, and the
-console writes both: neither a device nor a line is a JSON file any more.
+API serves lines and devices over HTTP, and the console writes both: neither a device nor a line is a JSON file any more.
 `CLAUDE.md` states what remains open against the intent — chiefly the number
 of protocols, and the absence of standards-based models.
 
@@ -74,7 +73,7 @@ set `CONTROL_SECURE_COOKIES=true`, before people sign in across a network.
 | `gateway/` | Go. Reads OPC UA, buffers to disk, publishes to MQTT. |
 | `engine/crates/historian/` | Rust. Subscribes to the tree, writes to TimescaleDB. |
 | `engine/crates/modelling/` | Rust. The modelling engine: raw tags in, the ISA-95 tree of states and events out. It can also compute KPIs over shift windows; no shipped fixture configures any, and `CLAUDE.md` says why. |
-| `engine/crates/control/` | Rust. The API the console calls. Reads the plant, and writes the model lifecycle and gateway configuration behind a bearer token, with every write recorded in `control_audit`. Has its own README. |
+| `engine/crates/control/` | Rust. The API the console calls. Reads the plant, and writes lines and connections behind a sign-in or a token, with every write recorded in `control_audit`. **Admin → API** in the console lists what it offers. Has its own README. |
 | `engine/crates/opcua-testserver/` | Rust. A scripted OPC UA server, so a drill reproduces. |
 | `e2e/` | The drills. A separate Go module, behind the `e2e` build tag. |
 | `web/` | React. The console: the screen a person sees the platform in, and configures it from. It says so when the read API is not answering. Has its own README. |

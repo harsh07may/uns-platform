@@ -1,5 +1,6 @@
 import { can, type Me } from "../../data/session";
 import type { AdminSection as Section } from "../../lib/route";
+import { Api } from "./Api";
 import { Audit } from "./Audit";
 import { Runtimes } from "./Runtimes";
 import { Tokens } from "./Tokens";
@@ -10,6 +11,7 @@ const TITLES: Record<Section, string> = {
   tokens: "API tokens",
   runtimes: "Runtimes",
   audit: "Audit trail",
+  api: "API",
 };
 
 /** Who can get in, what can get in, and what they did: a tab each. */
@@ -29,6 +31,7 @@ export function Admin({
     ...(can(me, "token:admin") ? (["tokens"] as const) : []),
     "runtimes",
     ...(can(me, "audit:read") ? (["audit"] as const) : []),
+    "api",
   ];
 
   return (
@@ -60,6 +63,8 @@ export function Admin({
       ) : null}
 
       {section === "runtimes" ? <Runtimes onUnauthorised={onUnauthorised} /> : null}
+
+      {section === "api" ? <Api onUnauthorised={onUnauthorised} /> : null}
 
       {/* Mounted when opened, so it includes what was just done next door. */}
       {section === "audit" ? <Audit onUnauthorised={onUnauthorised} /> : null}

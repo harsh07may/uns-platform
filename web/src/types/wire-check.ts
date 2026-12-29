@@ -22,10 +22,10 @@
 import sample from "../data/wire-sample.generated.json";
 import type {
   Freshness,
-  GatewaySummary,
-  ModelSummary,
+  LineSummary,
   Overview,
   Reading,
+  RuntimeSummary,
   SourceSummary,
 } from "./api";
 
@@ -47,10 +47,10 @@ type Missing<Declared, Served> = Exclude<keyof Declared, keyof Served>;
 /** Keys the API sends that the console's type has never heard of. */
 type Stray<Declared, Served> = Exclude<keyof Served, keyof Declared>;
 
-type ServedGateway = Sample["gateways"][number];
-type ServedSource = ServedGateway["sources"][number];
+type ServedRuntime = Sample["runtimes"][number];
+type ServedSource = ServedRuntime["sources"][number];
 type ServedReading = Sample["readings"][number];
-type ServedModel = Sample["models"][number];
+type ServedLine = Sample["lines"][number];
 type ServedFreshness = Sample["freshness"];
 
 // Two lines per shape, one per direction. A drifted field name makes one of
@@ -58,8 +58,8 @@ type ServedFreshness = Sample["freshness"];
 export type OverviewMissing = MustBeNever<Missing<Overview, Sample>>;
 export type OverviewStray = MustBeNever<Stray<Overview, Sample>>;
 
-export type GatewayMissing = MustBeNever<Missing<GatewaySummary, ServedGateway>>;
-export type GatewayStray = MustBeNever<Stray<GatewaySummary, ServedGateway>>;
+export type RuntimeMissing = MustBeNever<Missing<RuntimeSummary, ServedRuntime>>;
+export type RuntimeStray = MustBeNever<Stray<RuntimeSummary, ServedRuntime>>;
 
 export type SourceMissing = MustBeNever<Missing<SourceSummary, ServedSource>>;
 export type SourceStray = MustBeNever<Stray<SourceSummary, ServedSource>>;
@@ -67,8 +67,8 @@ export type SourceStray = MustBeNever<Stray<SourceSummary, ServedSource>>;
 export type ReadingMissing = MustBeNever<Missing<Reading, ServedReading>>;
 export type ReadingStray = MustBeNever<Stray<Reading, ServedReading>>;
 
-export type ModelMissing = MustBeNever<Missing<ModelSummary, ServedModel>>;
-export type ModelStray = MustBeNever<Stray<ModelSummary, ServedModel>>;
+export type LineMissing = MustBeNever<Missing<LineSummary, ServedLine>>;
+export type LineStray = MustBeNever<Stray<LineSummary, ServedLine>>;
 
 export type FreshnessMissing = MustBeNever<Missing<Freshness, ServedFreshness>>;
 export type FreshnessStray = MustBeNever<Stray<Freshness, ServedFreshness>>;
@@ -77,5 +77,5 @@ export type FreshnessStray = MustBeNever<Stray<Freshness, ServedFreshness>>;
 // where names alone would not notice a number becoming a string.
 export const ages: number[] = sample.readings.map((r) => r.age_s);
 export const lag: number = sample.freshness.historian_lag_s;
-export const mismatchDetail: string[] = sample.gateways[0].mismatch_detail;
-export const revisions: (number | null)[] = sample.gateways.map((g) => g.desired_revision);
+export const mismatchDetail: string[] = sample.runtimes[0].mismatch_detail;
+export const revisions: (number | null)[] = sample.runtimes.map((g) => g.desired_revision);

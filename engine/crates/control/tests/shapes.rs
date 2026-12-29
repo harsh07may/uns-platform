@@ -107,11 +107,11 @@ fn the_served_shape_is_written_for_the_console_to_type_check() {
     // The fields the console reads by name, asserted here too, so a rename
     // fails on this side as well rather than only in the console's build.
     let v: serde_json::Value = serde_json::from_str(&text).unwrap();
-    for key in ["site", "gateways", "readings", "models", "freshness"] {
+    for key in ["site", "runtimes", "readings", "lines", "freshness"] {
         assert!(v.get(key).is_some(), "the response has no {key}");
     }
     for key in [
-        "gateway_id",
+        "id",
         "health",
         "desired_revision",
         "reported_revision",
@@ -120,7 +120,7 @@ fn the_served_shape_is_written_for_the_console_to_type_check() {
         "sources",
     ] {
         assert!(
-            v["gateways"][0].get(key).is_some(),
+            v["runtimes"][0].get(key).is_some(),
             "a gateway has no {key}"
         );
     }

@@ -86,8 +86,12 @@ pub const BOOTSTRAP: &str = "bootstrap-test-token";
 
 /// The router over an isolated schema, with the bootstrap token above.
 pub fn app(t: &Isolated) -> axum::Router {
+    app_with(t, control::cache::Cache::default())
+}
+
+/// The same, knowing what `cache` says the broker retains.
+pub fn app_with(t: &Isolated, cache: control::cache::Cache) -> axum::Router {
     use chrono::Duration;
-    use control::cache::Cache;
     use control::health::Link;
     use control::http::{router, AppState};
     use control::metrics::Figures;
@@ -98,7 +102,7 @@ pub fn app(t: &Isolated) -> axum::Router {
     router(Arc::new(AppState {
         db: Arc::clone(&t.db),
         transactions: t.transactions(),
-        cache: Arc::new(tokio::sync::RwLock::new(Cache::default())),
+        cache: Arc::new(tokio::sync::RwLock::new(cache)),
         token: BOOTSTRAP.to_string(),
         site: "plant-1".to_string(),
         horizon: Duration::seconds(30),

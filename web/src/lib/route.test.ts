@@ -11,6 +11,7 @@ test("every place has an address that leads back to it", () => {
     { page: "connections", at: 12 },
     { page: "admin", section: "people" },
     { page: "admin", section: "audit" },
+    { page: "admin", section: "api" },
   ];
   for (const place of places) assert.deepEqual(routeOf(pathOf(place)), place);
   assert.equal(new Set(places.map(pathOf)).size, places.length);

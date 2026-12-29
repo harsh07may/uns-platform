@@ -237,7 +237,7 @@ fn a_gateway_past_the_staleness_horizon_is_not_reported_online() {
     );
 
     let o = f.assemble();
-    let gw = &o.gateways[0];
+    let gw = &o.runtimes[0];
 
     assert!(
         gw.health.is_none(),
@@ -276,11 +276,11 @@ fn the_horizon_is_the_boundary_and_a_fresh_gateway_still_reports() {
         );
         let o = f.assemble();
         assert_eq!(
-            o.gateways[0].health.is_some(),
+            o.runtimes[0].health.is_some(),
             expect_health,
             "health {}s old: served={}, expected={}",
             age.num_seconds(),
-            o.gateways[0].health.is_some(),
+            o.runtimes[0].health.is_some(),
             expect_health
         );
     }
@@ -296,7 +296,7 @@ fn health_without_a_timestamp_is_never_believed() {
         br#"{"status":"online","sources":{"rig_plc":{"connected":true}}}"#,
     );
     assert!(
-        f.assemble().gateways[0].health.is_none(),
+        f.assemble().runtimes[0].health.is_none(),
         "a health message with no ts was served; it can never be aged out"
     );
 }
@@ -315,7 +315,7 @@ fn a_revision_disagreement_is_a_mismatch() {
         reported(6, "applied", None).to_string().as_bytes(),
     );
 
-    let gw = &f.assemble().gateways[0];
+    let gw = &f.assemble().runtimes[0];
     assert!(gw.config_mismatch, "revision 6 applied against 7 desired");
     assert!(
         gw.mismatch_detail
@@ -344,7 +344,7 @@ fn a_rejected_revision_is_a_mismatch_though_the_numbers_agree() {
         .as_bytes(),
     );
 
-    let gw = &f.assemble().gateways[0];
+    let gw = &f.assemble().runtimes[0];
     assert_eq!(
         gw.desired_revision, gw.reported_revision,
         "the premise: a rejection reports the revision it rejected"
@@ -374,7 +374,7 @@ fn a_failed_apply_is_a_mismatch_and_keeps_the_gateways_own_reason() {
             .as_bytes(),
     );
 
-    let gw = &f.assemble().gateways[0];
+    let gw = &f.assemble().runtimes[0];
     assert!(gw.config_mismatch);
     assert!(
         gw.mismatch_detail
@@ -397,7 +397,7 @@ fn an_unknown_or_missing_status_is_a_mismatch() {
         let mut f = Fixture::new();
         f.cache
             .apply("config/gw_lab_1/reported", doc.to_string().as_bytes());
-        let gw = &f.assemble().gateways[0];
+        let gw = &f.assemble().runtimes[0];
         assert!(
             gw.config_mismatch,
             "{doc} was read as agreement; an unrecognised status must not be \
@@ -412,7 +412,7 @@ fn a_gateway_that_has_never_reported_is_a_mismatch() {
     let mut f = Fixture::new();
     f.cache.apply("config/gw_lab_1/reported", b"");
 
-    let gw = &f.assemble().gateways[0];
+    let gw = &f.assemble().runtimes[0];
     assert!(
         gw.config_mismatch,
         "a gateway with a desired configuration and no report at all was \
@@ -431,7 +431,7 @@ fn a_gateway_that_has_never_reported_is_a_mismatch() {
 #[test]
 fn a_gateway_in_agreement_is_not_flagged() {
     let f = Fixture::new();
-    let gw = &f.assemble().gateways[0];
+    let gw = &f.assemble().runtimes[0];
     assert!(
         !gw.config_mismatch,
         "an applied configuration at the desired revision was flagged: {:?}",
@@ -587,7 +587,7 @@ fn a_sources_address_is_read_from_the_shape_the_schema_defines() {
     // And the fixture the other tests use is the current shape, read the same
     // way, so none of them is passing through the fallback above.
     let f = Fixture::new();
-    let s = &f.assemble().gateways[0].sources[0];
+    let s = &f.assemble().runtimes[0].sources[0];
     assert_eq!(s.address, "opc.tcp://rig-plc.lab:4840");
     assert_eq!(s.tag_count, 2);
     assert_eq!(s.protocol, "opcua");
@@ -668,7 +668,7 @@ fn an_empty_history_reports_an_unknown_lag_rather_than_zero() {
 #[test]
 fn the_model_summary_counts_what_the_model_actually_has() {
     let f = Fixture::new();
-    let m = &f.assemble().models[0];
+    let m = &f.assemble().lines[0];
     assert_eq!(m.revision, "rig-2026-12-02");
     assert_eq!(m.root, "demo/lab/assembly/line1");
     assert_eq!(m.attribute_count, 1);

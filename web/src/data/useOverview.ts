@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import type { GatewaySummary, ModelSummary, Overview, Reading } from "../types/api";
+import type { RuntimeSummary, LineSummary, Overview, Reading } from "../types/api";
 import { send, shouldRaiseGate } from "./client";
 import { rawFixture } from "./fixture.generated";
 
 export type Origin = "api" | "fixture";
 
-export type { ModelSummary };
+export type { LineSummary };
 
 export interface Snapshot extends Overview {
   origin: Origin;
@@ -23,8 +23,8 @@ const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
 function materialise(): Snapshot {
   const f = rawFixture as unknown as {
     site: string;
-    gateways: {
-      gateway_id: string;
+    runtimes: {
+      id: string;
       health: { status: "online" | "offline"; age_ms: number; version: string;
         sources: Record<string, { connected: boolean; up_ms: number }>;
         clock_skew_ms: number; config_revision: number };
@@ -37,12 +37,12 @@ function materialise(): Snapshot {
     }[];
     readings: { path: string; value: Reading["value"]; unit: string | null;
       quality: Reading["quality"]; age_ms: number; source: string; model: string; seq: number }[];
-    models: ModelSummary[];
+    lines: LineSummary[];
     freshness: { historian_lag_s: number };
   };
 
-  const gateways: GatewaySummary[] = f.gateways.map((g) => ({
-    gateway_id: g.gateway_id,
+  const runtimes: RuntimeSummary[] = f.runtimes.map((g) => ({
+    id: g.id,
     health: {
       status: g.health.status,
       ts: iso(g.health.age_ms),
@@ -62,19 +62,19 @@ function materialise(): Snapshot {
     mismatch_detail: g.mismatch_detail,
     sources: g.sources.map((s) => ({
       source_id: s.source_id,
-      protocol: s.protocol as GatewaySummary["sources"][number]["protocol"],
+      protocol: s.protocol as RuntimeSummary["sources"][number]["protocol"],
       address: s.address,
       connected: s.connected,
       since: iso(s.up_ms),
       tag_count: s.tag_count,
-      config: s.config as GatewaySummary["sources"][number]["config"],
+      config: s.config as RuntimeSummary["sources"][number]["config"],
     })),
   }));
 
   return {
     site: f.site,
-    gateways,
-    models: f.models,
+    runtimes,
+    lines: f.lines,
     readings: f.readings.map((r) => ({
       path: r.path,
       value: r.value,

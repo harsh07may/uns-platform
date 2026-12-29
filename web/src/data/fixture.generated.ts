@@ -6,9 +6,9 @@
 // frozen.
 export const rawFixture = {
   "site": "plant-1",
-  "gateways": [
+  "runtimes": [
     {
-      "gateway_id": "gw_lab_1",
+      "id": "gw_lab_1",
       "health": {
         "status": "online",
         "age_ms": 4000,
@@ -67,7 +67,7 @@ export const rawFixture = {
       ]
     },
     {
-      "gateway_id": "gw_water_1",
+      "id": "gw_water_1",
       "health": {
         "status": "online",
         "age_ms": 4000,
@@ -349,7 +349,7 @@ export const rawFixture = {
       "seq": 19
     }
   ],
-  "models": [
+  "lines": [
     {
       "revision": "rig-2026-12-02",
       "root": "demo/lab/assembly/line1",

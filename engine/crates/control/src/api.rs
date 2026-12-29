@@ -71,8 +71,8 @@ pub struct SourceSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct GatewaySummary {
-    pub gateway_id: String,
+pub struct RuntimeSummary {
+    pub id: String,
     /// From retained `_meta/<gw>/health`, so this is current, not stored.
     /// `None` once it is older than the staleness horizon: see
     /// `overview::assemble`.
@@ -88,7 +88,7 @@ pub struct GatewaySummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ModelSummary {
+pub struct LineSummary {
     pub revision: String,
     pub root: String,
     pub attribute_count: usize,
@@ -106,9 +106,9 @@ pub struct Freshness {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Overview {
     pub site: String,
-    pub gateways: Vec<GatewaySummary>,
+    pub runtimes: Vec<RuntimeSummary>,
     pub readings: Vec<Reading>,
-    pub models: Vec<ModelSummary>,
+    pub lines: Vec<LineSummary>,
     pub freshness: Freshness,
 }
 

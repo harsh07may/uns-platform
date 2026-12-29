@@ -213,18 +213,6 @@ pub async fn runtimes(db: &Client) -> Result<Vec<Runtime>, Error> {
     Ok(rows.iter().map(runtime).collect())
 }
 
-/// Whether this runtime's document is compiled from connections, and so not
-/// anybody's to write by hand.
-pub async fn compiled(db: &Client, id: &str) -> Result<bool, Error> {
-    let row = db
-        .query_one(
-            "SELECT EXISTS (SELECT 1 FROM runtimes WHERE id = $1)",
-            &[&id],
-        )
-        .await?;
-    Ok(row.get(0))
-}
-
 /// Whether the one look for older configurations is still to be taken.
 pub async fn import_is_due(db: &Client) -> Result<bool, Error> {
     let row = db

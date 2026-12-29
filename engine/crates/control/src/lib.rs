@@ -16,23 +16,35 @@
 //! and the historian's lag is served beside them, so a console cannot show a
 //! number without showing how much to trust it.
 
+/// The value, or the refusal as the reply.
+macro_rules! try_or {
+    ($e:expr) => {
+        match $e {
+            Ok(v) => v,
+            Err(r) => return r,
+        }
+    };
+}
+
 pub mod api;
 pub mod auth;
 pub mod cache;
 pub mod connections;
 pub mod discover;
+pub mod endpoints;
 pub mod engine;
-pub mod gateways;
 pub mod health;
 pub mod http;
 pub mod identity;
+pub mod lines;
 pub mod metrics;
+pub mod openapi;
 pub mod overview;
 pub mod publish;
+pub mod runtimes;
 pub mod seal;
 pub mod store;
 pub mod transactions;
-pub mod write;
 
 /// The service name, used as the MQTT client id and in its meta topics.
 pub const SERVICE: &str = "control";

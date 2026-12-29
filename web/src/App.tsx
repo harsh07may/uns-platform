@@ -78,7 +78,7 @@ function Console({ session }: { session: Session }) {
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
   const [picked, setPicked] = useState<string | null>(null);
-  const selected = branchToShow(picked, snapshot.models);
+  const selected = branchToShow(picked, snapshot.lines);
 
   // Which tag's history is open. Held as a path rather than as the reading
   // itself, so the panel follows the live value on every poll instead of
@@ -88,7 +88,7 @@ function Console({ session }: { session: Session }) {
 
   const node = nodeAt(tree, selected);
   const readings = useMemo(() => leavesUnder(tree, selected), [tree, selected]);
-  const model = snapshot.models.find((m) => selected.startsWith(m.root));
+  const model = snapshot.lines.find((m) => selected.startsWith(m.root));
   const down = causes(readings, devices);
 
   const counts = readings.reduce(
@@ -139,7 +139,7 @@ function Console({ session }: { session: Session }) {
           onRead={(id) => connections.get(id).then((r) => (r.ok ? r.data : null))}
           site={snapshot.site}
           onTree={() => go({ page: "tree" })}
-          canWrite={can(session.me, "model:write")}
+          canWrite={can(session.me, "line:write")}
         />
       ) : null}
 
