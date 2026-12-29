@@ -97,6 +97,7 @@ mod tests {
             value,
             quality,
             ts: Utc.timestamp_opt(1_700_000_000 + secs, 0).unwrap(),
+            read_at: Utc.timestamp_opt(1_700_000_000 + secs, 0).unwrap(),
         }
     }
 

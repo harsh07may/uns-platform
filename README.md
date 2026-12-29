@@ -473,14 +473,10 @@ the same `(topic, time, seq)` and the historian's dedup drops it correctly, and
 a later genuine revision takes a fresh, higher `seq`. Worth knowing if you read
 MQTT directly and see a `seq` you have seen before.
 
-**Events are not republished after a restart, and nothing downstream will show
-it.** A reading the historian had already stored is replayed from `samples`
-rather than taken from the live stream, and a replay rebuilds state without
-re-announcing: the state comes out exactly right — as does a KPI, where one is
-configured — while the `events/*` message for that reading is never published.
-Do not point a webhook, an alarm, or any counter kept outside the engine at
-`events/*` until this is fixed. See
-`docs/decisions/0004-events-are-not-replayed.md`.
+**After a restart the engine publishes what it missed**, events and every value
+of every tag, in order and up to 100,000 for each line, so an alarm or a webhook
+sees them late and not never. An engine that is killed rather than stopped can
+lose the last few. See `docs/decisions/0004-events-are-not-replayed.md`.
 
 **The containers run as root**, in an install too, which is not fit for a line
 and belongs to the hardening work. The `tester` identity, which may read and

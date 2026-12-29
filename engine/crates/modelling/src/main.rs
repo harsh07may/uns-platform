@@ -180,6 +180,7 @@ async fn main() -> Result<()> {
             // The processing task saves a last checkpoint and reports what it
             // was holding; give it a bounded time to.
             let _ = tokio::time::timeout(Duration::from_secs(15), &mut processor).await;
+            service::confirmed(&metrics, Duration::from_secs(3)).await;
             Ok(())
         }
     }
@@ -270,7 +271,7 @@ async fn process(
         loaded,
     } = io;
     // What changed while publishing was off, now that it is on.
-    publish_all(&client, router.flush_replayed_state()).await;
+    publish_all(&client, router.flush_replayed(), &metrics).await;
 
     let mut tick = tokio::time::interval(TICK_EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -296,7 +297,7 @@ async fn process(
                 service::save_checkpoints(&db, &router, &metrics).await;
                 if let Some(out) = service::adopt(&mut router, adoption, &metrics, Utc::now()) {
                     service::save_checkpoints(&db, &router, &metrics).await;
-                    publish_all(&client, out).await;
+                    publish_all(&client, out, &metrics).await;
                     let now_running = revisions(&router);
                     tracing::info!(revisions = ?now_running, "the active lines changed");
                     let _ = loaded.send(now_running);
@@ -310,7 +311,7 @@ async fn process(
                 Some(Incoming::Message(publish)) => {
                     metrics.dec(Id::QueueDepth);
                     let out = handle(&mut router, &publish);
-                    publish_all(&client, out).await;
+                    publish_all(&client, out, &metrics).await;
                     acknowledge(&client, &publish).await;
                 }
                 Some(Incoming::Connected) => {
@@ -323,7 +324,7 @@ async fn process(
                     return;
                 }
             },
-            _ = tick.tick() => publish_all(&client, router.tick(Utc::now())).await,
+            _ = tick.tick() => publish_all(&client, router.tick(Utc::now()), &metrics).await,
             _ = checkpoint.tick() => {
                 // A dropped database connection is permanent for
                 // tokio_postgres: later queries on that client all fail.
@@ -362,12 +363,18 @@ fn handle(router: &mut Router, publish: &Publish) -> Vec<modelling::publish::Mes
     }
 }
 
-async fn publish_all(client: &AsyncClient, messages: Vec<modelling::publish::Message>) {
+async fn publish_all(
+    client: &AsyncClient,
+    messages: Vec<modelling::publish::Message>,
+    metrics: &Metrics,
+) {
     for m in messages {
+        metrics.inc(Id::Unconfirmed);
         if let Err(e) = client
             .publish(&m.topic, QoS::AtLeastOnce, m.retain, m.payload)
             .await
         {
+            metrics.dec(Id::Unconfirmed);
             tracing::warn!(topic = %m.topic, error = %e, "publish failed");
         }
     }

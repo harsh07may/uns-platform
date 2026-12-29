@@ -68,6 +68,7 @@ figures! {
     TransformErrors => "transform_errors_total", Counter, "Samples a transform could not apply to.";
     FutureTimestamps => "future_timestamps_total", Counter, "Samples stamped ahead of wall clock and clamped to it.";
     ReplayedRows => "replayed_rows_total", Counter, "Rows read back from samples at start.";
+    ReplayUnpublished => "replay_unpublished_total", Counter, "Values and events of a restart that were too many to publish after it.";
     WindowsClosed => "windows_closed_total", Counter, "Windows closed (computed and published); a reopened window counts again under windows_reopened_total.";
     WindowsReopened => "windows_reopened_total", Counter, "Closed windows reopened by late data and republished.";
     CheckpointsSaved => "checkpoints_saved_total", Counter, "Checkpoints written.";
@@ -81,6 +82,7 @@ figures! {
     BrokerConnections => "broker_connections_total", Counter, "Broker connections made; each one holds every gateway as draining until it reports.";
     OpenWindows => "open_windows", Gauge, "Windows accumulating, across all models.";
     QueueDepth => "queue_depth", Gauge, "Messages received and not yet processed.";
+    Unconfirmed => "unconfirmed", Gauge, "Messages published that the broker has not confirmed yet.";
 }
 
 const COUNT: usize = EXPORTED.len();

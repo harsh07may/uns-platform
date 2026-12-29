@@ -28,6 +28,10 @@ pub struct Publisher {
     /// with its original event time (`last_ts`) and a changed quality; without
     /// it a stale attribute could be marked but never republished.
     pub last_value: HashMap<String, Value>,
+    /// When that value was read. Not in the checkpoint: after a restart a
+    /// value marked stale goes out without it.
+    #[serde(skip)]
+    pub last_read: HashMap<String, DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +71,7 @@ struct Body<'a> {
     value: &'a Value,
     quality: Quality,
     ts: DateTime<Utc>,
+    read_at: Option<DateTime<Utc>>,
     source: &'a str,
     model: &'a str,
     unit: Option<&'a str>,
@@ -77,10 +82,12 @@ fn build(p: &mut Publisher, topic: &str, retain: bool, b: Body) -> Message {
         value,
         quality,
         ts,
+        read_at,
         source,
         model,
         unit,
     } = b;
+    let stamp = |t: DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let seq = next_seq(p, topic);
     let mut env = serde_json::json!({
         "value": value,
@@ -89,11 +96,14 @@ fn build(p: &mut Publisher, topic: &str, retain: bool, b: Body) -> Message {
             Quality::Stale => "stale",
             Quality::Bad => "bad",
         },
-        "ts": ts.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "ts": stamp(ts),
         "source": source,
         "model": model,
         "seq": seq,
     });
+    if let Some(at) = read_at {
+        env["gw_ts"] = serde_json::Value::from(stamp(at));
+    }
     if let Some(u) = unit {
         env["unit"] = serde_json::Value::from(u);
     }
@@ -114,6 +124,7 @@ pub fn state_message(
     v: &Value,
     q: Quality,
     ts: DateTime<Utc>,
+    read_at: Option<DateTime<Utc>>,
     model: &str,
 ) -> Option<Message> {
     if p.last_ts.get(&attr.path).is_some_and(|last| ts < *last) {
@@ -121,6 +132,10 @@ pub fn state_message(
     }
     p.last_ts.insert(attr.path.clone(), ts);
     p.last_value.insert(attr.path.clone(), v.clone());
+    match read_at {
+        Some(at) => p.last_read.insert(attr.path.clone(), at),
+        None => p.last_read.remove(&attr.path),
+    };
     Some(build(
         p,
         &attr.path,
@@ -129,6 +144,7 @@ pub fn state_message(
             value: v,
             quality: q,
             ts,
+            read_at,
             source: &attr.raw_topic,
             model,
             unit: attr.unit.as_deref(),
@@ -174,6 +190,7 @@ pub fn kpi_message(
             value: &v.value,
             quality: v.quality,
             ts: v.ts,
+            read_at: None,
             source: &kpi.path,
             model,
             unit,
@@ -193,6 +210,7 @@ pub fn event_message(
     p: &mut Publisher,
     root: &str,
     e: &Emission,
+    read_at: DateTime<Utc>,
     source: &str,
     model: &str,
 ) -> Message {
@@ -205,6 +223,7 @@ pub fn event_message(
             value: &Value::Int(e.delta),
             quality: e.quality,
             ts: e.ts,
+            read_at: Some(read_at),
             source,
             model,
             unit: None,
@@ -299,7 +318,7 @@ mod tests {
     }
 
     fn state(p: &mut Publisher, v: &str, q: Quality, ts: DateTime<Utc>) -> Option<Message> {
-        state_message(p, &attr(), &Value::Text(v.into()), q, ts, "m1")
+        state_message(p, &attr(), &Value::Text(v.into()), q, ts, None, "m1")
     }
 
     #[test]
@@ -346,7 +365,7 @@ mod tests {
         state(&mut p, "run", Quality::Good, t(10)).unwrap();
         let path = "plant/line1/cell1/state/mode";
         let (v, ts) = (p.last_value[path].clone(), p.last_ts[path]);
-        let m = state_message(&mut p, &attr(), &v, Quality::Stale, ts, "m1").unwrap();
+        let m = state_message(&mut p, &attr(), &v, Quality::Stale, ts, None, "m1").unwrap();
         let j = json(&m);
         assert_eq!(j["quality"], "stale");
         assert_eq!(j["value"], "run");
@@ -370,7 +389,7 @@ mod tests {
         let mut p = Publisher::default();
         let mut a = attr();
         a.unit = Some("C".into());
-        let m = state_message(&mut p, &a, &Value::Int(3), Quality::Good, t(0), "m7").unwrap();
+        let m = state_message(&mut p, &a, &Value::Int(3), Quality::Good, t(0), None, "m7").unwrap();
         assert_eq!(m.topic, "plant/line1/cell1/state/mode");
         assert!(m.retain);
         let j = json(&m);
@@ -483,9 +502,30 @@ mod tests {
     #[test]
     fn an_event_is_never_dropped_for_being_old() {
         let mut p = Publisher::default();
-        let a = event_message(&mut p, "plant/line1/cell1", &emission(t(10)), RAW, "m1");
-        let b = event_message(&mut p, "plant/line1/cell1", &emission(t(5)), RAW, "m1");
-        let c = event_message(&mut p, "plant/line1/cell1", &emission(t(5)), RAW, "m1");
+        let a = event_message(
+            &mut p,
+            "plant/line1/cell1",
+            &emission(t(10)),
+            t(9),
+            RAW,
+            "m1",
+        );
+        let b = event_message(
+            &mut p,
+            "plant/line1/cell1",
+            &emission(t(5)),
+            t(9),
+            RAW,
+            "m1",
+        );
+        let c = event_message(
+            &mut p,
+            "plant/line1/cell1",
+            &emission(t(5)),
+            t(9),
+            RAW,
+            "m1",
+        );
         assert_eq!(a.topic, "plant/line1/cell1/events/done");
         // Lineage is the raw topic, not the event's own.
         assert_eq!(json(&a)["source"], RAW);
@@ -531,7 +571,9 @@ mod tests {
             } else {
                 Quality::Good
             };
-            msgs.push(state_message(&mut p, &attr(), val, q, t(i as i64), "m1").unwrap());
+            msgs.push(
+                state_message(&mut p, &attr(), val, q, t(i as i64), Some(t(9)), "m1").unwrap(),
+            );
         }
         msgs.push(kpi_message(&mut p, &kpi(), &kv(5, 1), &win(2, 0), "m1").unwrap());
         let mut nu = kpi();
@@ -539,7 +581,7 @@ mod tests {
         let mut k = kv(5, 1);
         k.unit = None;
         msgs.push(kpi_message(&mut p, &nu, &k, &win(3, 0), "m1").unwrap());
-        msgs.push(event_message(&mut p, "r", &emission(t(0)), RAW, "m1"));
+        msgs.push(event_message(&mut p, "r", &emission(t(0)), t(9), RAW, "m1"));
         for m in &msgs {
             let j = json(m);
             assert!(v.is_valid(&j), "{j}");

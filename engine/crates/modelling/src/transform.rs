@@ -28,6 +28,8 @@ pub struct Sample {
     pub value: Value,
     pub quality: Quality,
     pub ts: DateTime<Utc>,
+    /// See [`crate::replay::StoredRow::read_at`].
+    pub read_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Error, PartialEq)]

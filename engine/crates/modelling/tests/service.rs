@@ -463,6 +463,7 @@ fn a_replay_publishes_nothing_but_still_builds_the_window_it_rebuilds() {
                 txt: None,
                 quality: 0,
                 seq: 1,
+                read_at: ts,
             },
             at(4, 0, 0),
         );
@@ -503,6 +504,7 @@ fn a_replay_consumes_no_publication_seq() {
                 txt: None,
                 quality: 0,
                 seq: 1,
+                read_at: ts,
             },
             at(3, 0, 0),
         );
@@ -1956,10 +1958,108 @@ fn replay_row(topic: &str, ts: DateTime<Utc>, n: i64, seq: i64) -> StoredRow {
         txt: None,
         quality: 0,
         seq,
+        read_at: ts,
     }
 }
 
 const PRODUCED: &str = "raw/gw1/src1/ns=2;s=Produced";
+
+/// An engine that was running until `from`, and starts again.
+fn restarted(from: DateTime<Utc>) -> Router {
+    let mut w = Watermark::default();
+    w.per_source.insert(SourceId("src1".into()), from);
+    let mut cp = checkpoint_with(w, from);
+    cp.seq.insert("site/area/line/u1/state/produced".into(), 6);
+    router_with(vec![model()], HashMap::from([("m1".to_string(), cp)]))
+}
+
+#[test]
+fn a_restart_publishes_what_happened_meanwhile_once_and_in_order() {
+    let mut r = restarted(at(1, 0, 0));
+    for (s, n) in [(1, 100), (2, 140), (3, 150), (4, 0)] {
+        let row = replay_row(PRODUCED, at(2, 0, s), n, i64::from(s));
+        assert!(r.on_replay_row(&row, at(3, 0, 0)).is_empty());
+    }
+    r.set_publishing(true);
+    let out = r.flush_replayed();
+    let said: Vec<_> = out
+        .iter()
+        .map(|m| {
+            let b = body(m);
+            let name = m.topic.rsplit('/').nth(1).unwrap().to_string();
+            (
+                name,
+                b["value"].as_i64().unwrap(),
+                b["seq"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    let said: Vec<_> = said.iter().map(|(n, v, s)| (n.as_str(), *v, *s)).collect();
+    assert_eq!(
+        said,
+        [
+            ("state", 100, 7),
+            ("state", 140, 8),
+            ("events", 40, 0),
+            ("state", 150, 9),
+            ("events", 10, 1),
+            ("state", 0, 10),
+        ]
+    );
+    assert_eq!(body(&out[2])["ts"], "2026-12-02T02:00:02.000Z");
+    assert!(r.flush_replayed().is_empty(), "it is published once");
+}
+
+#[test]
+fn more_than_can_be_held_still_leaves_every_topic_its_newest_value() {
+    let mut r = restarted(at(1, 0, 0));
+    let mut on = replay_row("raw/gw1/src1/ns=2;s=Running", at(1, 0, 1), 1, 1);
+    on.num_i64 = None;
+    r.on_replay_row(&on, at(23, 0, 0));
+    for n in 0..60_000 {
+        let ts = at(2, 0, 0) + chrono::Duration::milliseconds(n);
+        r.on_replay_row(&replay_row(PRODUCED, ts, n, n), at(23, 0, 0));
+    }
+    let lost = r.metrics().snapshot().get("replay_unpublished_total");
+    assert_eq!(
+        lost, 20_000.0,
+        "a state and an event each, but for the first"
+    );
+    r.set_publishing(true);
+    let out = r.flush_replayed();
+    let last = |topic: &str| out.iter().rfind(|m| m.topic == topic).map(body);
+    let running = last("site/area/line/u1/state/running").expect("the one that was dropped");
+    assert_eq!(running["value"], true);
+    let produced = last("site/area/line/u1/state/produced").unwrap();
+    assert_eq!(produced["value"], 59_999);
+}
+
+#[test]
+fn what_is_rebuilt_without_a_checkpoint_announces_no_old_event() {
+    let mut r = router_with(vec![model()], HashMap::new());
+    for (s, n) in [(1, 100), (2, 140), (3, 150)] {
+        r.on_replay_row(&replay_row(PRODUCED, at(2, 0, s), n, 1), at(3, 0, 0));
+    }
+    r.set_publishing(true);
+    let out = r.flush_replayed();
+    assert_eq!(topics(&out), ["site/area/line/u1/state/produced"]);
+    assert_eq!(body(&out[0])["value"], 150);
+}
+
+/// The device's clock is two hours behind, and nothing is late.
+#[test]
+fn a_value_says_when_it_was_read_and_not_only_what_the_device_says() {
+    let mut r = live(vec![model()]);
+    let mut reading: serde_json::Value =
+        serde_json::from_slice(&raw(serde_json::json!(5), "Int64", at(1, 0, 0), 1)).unwrap();
+    reading["gw_ts"] = serde_json::json!("2026-12-02T03:00:00.000Z");
+    let out = r.on_raw(PRODUCED, reading.to_string().as_bytes(), at(3, 0, 1));
+    assert_eq!(body(&out[0])["ts"], "2026-12-02T01:00:00.000Z");
+    assert_eq!(body(&out[0])["gw_ts"], "2026-12-02T03:00:00.000Z");
+    let stale = r.on_health("gw1", &health("offline", &[]), at(3, 5, 0));
+    assert_eq!(body(&stale[0])["quality"], "stale");
+    assert_eq!(body(&stale[0])["gw_ts"], "2026-12-02T03:00:00.000Z");
+}
 
 #[test]
 fn a_models_replay_does_not_feed_another_model_what_it_already_folded() {
@@ -2044,18 +2144,6 @@ fn a_message_the_replay_already_folded_is_not_folded_again_when_it_arrives_live(
         // and its event time are the ones already published, and a second
         // retained message with a fresh `seq` is a stored row saying the
         // value changed when it did not.
-        //
-        // This was `out.is_empty()`, which says more than the test means and
-        // read as a licence for a defect. A replayed row's event is never
-        // published at all: `emit` is false for `Mode::Replay` and only
-        // `publish::event_message` sits behind it, while `publish_state`
-        // stashes into `pending_state` for `flush_replayed_state` to send --
-        // events have no such stash. The live redelivery is the only other
-        // chance that event has, and the guard above drops it, so an
-        // `events/*` message can go missing across a restart while every KPI
-        // stays exact. Whether a replay should republish it is an open defect
-        // with a plan item of its own; nothing asserted here says it should
-        // not.
         assert!(
             !out.iter().any(|m| m.topic.contains("/state/")),
             "the redelivery republished the retained state: {:?}",
@@ -2127,16 +2215,14 @@ fn a_change_that_happened_during_the_replay_reaches_the_retained_topic() {
                 txt: None,
                 quality: 0,
                 seq: 1,
+                read_at: ts,
             },
             at(3, 0, 0),
         );
     }
-    assert!(
-        r.flush_replayed_state().is_empty(),
-        "publishing is still off"
-    );
+    assert!(r.flush_replayed().is_empty(), "publishing is still off");
     r.set_publishing(true);
-    let out = r.flush_replayed_state();
+    let out = r.flush_replayed();
     assert_eq!(out.len(), 1, "{:?}", topics(&out));
     assert_eq!(out[0].topic, "site/area/line/u1/state/running");
     assert_eq!(
@@ -2145,7 +2231,7 @@ fn a_change_that_happened_during_the_replay_reaches_the_retained_topic() {
         "the latest state, not the first"
     );
     assert_eq!(body(&out[0])["seq"], 0);
-    assert!(r.flush_replayed_state().is_empty(), "it is published once");
+    assert!(r.flush_replayed().is_empty(), "it is published once");
 }
 
 // --- restoring --------------------------------------------------------------

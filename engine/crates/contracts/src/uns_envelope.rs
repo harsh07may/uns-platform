@@ -51,6 +51,11 @@ pub mod error {
 #[doc = "    \"value\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"gw_ts\": {"]
+#[doc = "      \"description\": \"When the runtime read the value, by the clock of this side. ts is the device's own clock, which can be wrong, so this and not ts says whether a value is late. For a value the engine read back from history it is when it was stored. Absent where nothing was read, as for a KPI.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"format\": \"date-time\""]
+#[doc = "    },"]
 #[doc = "    \"model\": {"]
 #[doc = "      \"description\": \"The model revision that produced this value.\","]
 #[doc = "      \"type\": \"string\","]
@@ -111,6 +116,9 @@ pub mod error {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct UnsEnvelope {
+    #[doc = "When the runtime read the value, by the clock of this side. ts is the device's own clock, which can be wrong, so this and not ts says whether a value is late. For a value the engine read back from history it is when it was stored. Absent where nothing was read, as for a KPI."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub gw_ts: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     #[doc = "The model revision that produced this value."]
     pub model: UnsEnvelopeModel,
     #[doc = "Quality carried through from the source, or stale when the source's gateway is offline."]

@@ -2423,6 +2423,12 @@ func (j *Source) UnmarshalJSON(value []byte) error {
 
 // One modelled attribute value published to the UNS tree.
 type UnsEnvelope struct {
+	// When the runtime read the value, by the clock of this side. ts is the device's
+	// own clock, which can be wrong, so this and not ts says whether a value is late.
+	// For a value the engine read back from history it is when it was stored. Absent
+	// where nothing was read, as for a KPI.
+	GwTs *time.Time `json:"gw_ts,omitempty"`
+
 	// The model revision that produced this value.
 	Model string `json:"model"`
 

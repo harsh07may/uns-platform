@@ -283,6 +283,22 @@ pub async fn save_checkpoints(client: &Client, router: &Router, metrics: &Metric
     ok
 }
 
+/// Waits until the broker has confirmed everything that was published, and no
+/// longer than `limit`.
+///
+/// The last checkpoint says that it was all said. What is still on its way
+/// when the program ends is not said again, so it has to arrive first.
+pub async fn confirmed(metrics: &Metrics, limit: Duration) {
+    let confirmed = async {
+        while metrics.snapshot().get("unconfirmed") > 0.0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    if tokio::time::timeout(limit, confirmed).await.is_err() {
+        tracing::warn!("the broker did not confirm everything that was published");
+    }
+}
+
 // --- the poll task ---------------------------------------------------------
 
 /// What the poll task hands the processing task.
@@ -338,6 +354,7 @@ pub async fn pump(
                     return;
                 }
             }
+            Ok(Event::Incoming(Packet::PubAck(_))) => metrics.dec(Id::Unconfirmed),
             Ok(ref e) if broker::should_subscribe(e) => {
                 if tx.send(Incoming::Connected).is_err() {
                     return;

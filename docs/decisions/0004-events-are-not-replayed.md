@@ -2,9 +2,25 @@
 
 ## Status
 
-Accepted as a known defect, with a fix scheduled as its own plan item. Records
-behaviour that is wrong, not a trade-off that was chosen. Nothing in the tree
-should be read as endorsing it.
+**Fixed on 29 December 2026**, before alarms were built on what the engine
+publishes. The rest of this document describes the defect as it was.
+
+A restart now publishes everything that happened while the engine was away, in
+order: events, and each value of each tag, which had the same defect in a
+milder form (only the newest value came). It is held while `samples` is read
+and published afterwards, up to 100,000 of them for each line; beyond that the
+oldest go, are counted in `replay_unpublished_total`, and every tag still gets
+its newest value.
+
+No flag on the replay was needed. A source is read back from where its own
+checkpoint ended, which makes everything read a restart gap; a source the
+checkpoint never saw has no such place, and of that one only the newest value
+is published, as before. The engine also waits, when it is stopped, until the
+broker has confirmed what it published, because the last checkpoint counts that
+as said.
+
+What remains: an engine that is killed, not stopped, can lose what it handed
+over in the last moments before its checkpoint and the broker never got.
 
 ## Context
 
