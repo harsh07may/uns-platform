@@ -91,6 +91,10 @@ func (w *webhook) post(ctx context.Context, body []byte, header http.Header) err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "UNS")
+	// A server may close a kept connection just as this goes out. With this the
+	// library asks again on a new one, which it does not do for a POST unless
+	// told that twice does no harm. The empty value is not sent.
+	req.Header["X-Idempotency-Key"] = []string{}
 	switch w.settings.SignIn {
 	case contracts.WebhookDestinationSignInBasic:
 		req.SetBasicAuth(deref(w.settings.Username), w.password)
@@ -104,6 +108,9 @@ func (w *webhook) post(ctx context.Context, body []byte, header http.Header) err
 		var of *url.Error
 		if errors.As(err, &of) {
 			err = of.Err
+		}
+		if errors.Is(err, io.EOF) {
+			return errors.New("it ended the connection without an answer")
 		}
 		return errors.New(w.quiet(err.Error()))
 	}

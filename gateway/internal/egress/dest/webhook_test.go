@@ -130,6 +130,19 @@ func TestWhatAWebhooksAnswerMeans(t *testing.T) {
 	}
 }
 
+func TestAWebhookThatHangsUpIsSaidInWords(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			c.Close()
+		}
+	}))
+	defer s.Close()
+	d := hook(t, contracts.WebhookDestination{Url: s.URL}, contracts.RouteFormatFlat, seal.Key{})
+	if err := d.Check(context.Background()); err == nil || !strings.Contains(err.Error(), "without an answer") {
+		t.Errorf("got %v", err)
+	}
+}
+
 // The address can be the secret, and what comes back here is published.
 func TestAWebhooksErrorsHideItsAddressAndPassword(t *testing.T) {
 	key, password, text := sealed(t)

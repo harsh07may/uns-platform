@@ -193,6 +193,8 @@ func TestWhatABrokersAnswerMeans(t *testing.T) {
 	if err := d.Send(context.Background(), []egress.Message{value("name", "1"), value("forbidden", "1")}); isRefused(err) || err == nil {
 		t.Errorf("a batch with both: %v", err)
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.connected != 1 {
 		t.Errorf("it connected %d times", b.connected)
 	}
