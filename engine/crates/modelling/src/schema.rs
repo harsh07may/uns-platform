@@ -827,6 +827,15 @@ pub enum Action {
     ConnectionCreate,
     ConnectionUpdate,
     ConnectionDelete,
+    DestinationCreate,
+    DestinationUpdate,
+    DestinationDelete,
+    /// It is sent an empty list with its password, so it leaves a trail as
+    /// `Discover` does.
+    DestinationTest,
+    RouteCreate,
+    RouteUpdate,
+    RouteDelete,
     /// How long readings are kept.
     StorageUpdate,
 }
@@ -848,6 +857,13 @@ impl Action {
             Action::ConnectionCreate => "connection_create",
             Action::ConnectionUpdate => "connection_update",
             Action::ConnectionDelete => "connection_delete",
+            Action::DestinationCreate => "destination_create",
+            Action::DestinationUpdate => "destination_update",
+            Action::DestinationDelete => "destination_delete",
+            Action::DestinationTest => "destination_test",
+            Action::RouteCreate => "route_create",
+            Action::RouteUpdate => "route_update",
+            Action::RouteDelete => "route_delete",
             Action::StorageUpdate => "storage_update",
         }
     }

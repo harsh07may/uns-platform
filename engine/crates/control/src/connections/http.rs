@@ -108,28 +108,29 @@ fn document(c: &Connection) -> Value {
     })
 }
 
-/// Seals a password that was typed. Nothing typed keeps the one there is, and
-/// an empty one takes it away.
-fn set_password(s: &AppState, c: &mut Connection, typed: Option<String>) -> Result<(), Response> {
-    match typed {
-        None => {}
-        Some(p) if p.is_empty() => {
-            c.sealed_password = None;
-            c.forget_password_env();
-        }
-        Some(p) => match &s.sealer {
-            Some(sealer) => {
-                c.sealed_password = Some(sealer.seal(&p));
-                c.forget_password_env();
-            }
-            None => {
-                return Err(error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "this install has no key to store a password with; start it again so that it makes one",
-                ))
-            }
-        },
+/// The sealed form of the password there is now. Nothing typed keeps the one
+/// that is stored, and an empty one takes it away.
+pub(crate) fn seal_typed(
+    s: &AppState,
+    stored: Option<String>,
+    typed: Option<String>,
+) -> Result<Option<String>, Response> {
+    match (typed, &s.sealer) {
+        (None, _) => Ok(stored),
+        (Some(p), _) if p.is_empty() => Ok(None),
+        (Some(p), Some(sealer)) => Ok(Some(sealer.seal(&p))),
+        (Some(_), None) => Err(error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "this install has no key to store a password with; start it again so that it makes one",
+        )),
     }
+}
+
+fn set_password(s: &AppState, c: &mut Connection, typed: Option<String>) -> Result<(), Response> {
+    if typed.is_some() {
+        c.forget_password_env();
+    }
+    c.sealed_password = seal_typed(s, c.sealed_password.take(), typed)?;
     Ok(())
 }
 
@@ -246,7 +247,7 @@ struct Change {
 #[derive(Deserialize)]
 pub struct Confirm {
     #[serde(default)]
-    confirm: bool,
+    pub confirm: bool,
 }
 
 /// What running lines would lose if `before` became `after`. The same check

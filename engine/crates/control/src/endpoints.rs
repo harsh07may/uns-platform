@@ -17,6 +17,7 @@ use crate::connections::http as connections;
 use crate::http::{self as data, AppState};
 use crate::identity::role::Permission;
 use crate::identity::{admin, authenticate, http as identity, require};
+use crate::integrations::http as integrations;
 use crate::{chart, lines, openapi, runtimes, storage};
 
 /// The part of the product an endpoint belongs to. The console uses the same
@@ -25,15 +26,17 @@ use crate::{chart, lines, openapi, runtimes, storage};
 pub enum Label {
     Connections,
     Lines,
+    Integrations,
     Data,
     Access,
     System,
 }
 
 impl Label {
-    pub const ALL: [Label; 5] = [
+    pub const ALL: [Label; 6] = [
         Label::Connections,
         Label::Lines,
+        Label::Integrations,
         Label::Data,
         Label::Access,
         Label::System,
@@ -43,6 +46,7 @@ impl Label {
         match self {
             Label::Connections => "Connections",
             Label::Lines => "Lines",
+            Label::Integrations => "Integrations",
             Label::Data => "Data",
             Label::Access => "Access",
             Label::System => "System",
@@ -53,6 +57,7 @@ impl Label {
         match self {
             Label::Connections => "The devices that are read, and what is read from each.",
             Label::Lines => "What signals mean: the names, units and places they have in the tree.",
+            Label::Integrations => "The systems that data is sent to, and what is sent to each.",
             Label::Data => "Current values and stored history.",
             Label::Access => "Signing in, people and API tokens.",
             Label::System => "The programs behind it, and who did what.",
@@ -119,7 +124,7 @@ methods!(get "get", post "post", put "put", patch "patch", delete "delete");
 
 pub fn all() -> Vec<Endpoint> {
     use Access::{Needs, Open, SignedIn};
-    use Label::{Access as People, Connections, Data, Lines, System};
+    use Label::{Access as People, Connections, Data, Integrations, Lines, System};
     use Permission::{
         AuditRead, ConnectionWrite, DataRead, LineWrite, StorageWrite, TokenAdmin, UserAdmin,
     };
@@ -152,6 +157,24 @@ pub fn all() -> Vec<Endpoint> {
         get(Lines, "/v1/lines/revisions/{revision}", Needs(DataRead), "One revision of a line, as it was stored", lines::get),
         delete(Lines, "/v1/lines/revisions/{revision}", Needs(LineWrite), "Delete a revision that was never started", lines::delete),
         post(Lines, "/v1/lines/revisions/{revision}/activate", Needs(LineWrite), "Start a revision in place of the one that runs", lines::activate),
+
+        get(Integrations, "/v1/destinations", Needs(DataRead), "List the systems data can be sent to", integrations::list_destinations),
+        post(Integrations, "/v1/destinations", Needs(ConnectionWrite), "Add a destination", integrations::create_destination)
+            .example(include_str!("examples/destination.json")),
+        get(Integrations, "/v1/destinations/{id}", Needs(DataRead), "One destination", integrations::get_destination),
+        put(Integrations, "/v1/destinations/{id}", Needs(ConnectionWrite), "Change a destination", integrations::update_destination)
+            .example(r#"{"version": 1, "name": "Reports"}"#),
+        delete(Integrations, "/v1/destinations/{id}", Needs(ConnectionWrite), "Delete a destination", integrations::delete_destination)
+            .query(&[("confirm", "`true` to delete the routes that send to it as well")]),
+        post(Integrations, "/v1/destinations:test", Needs(ConnectionWrite), "Try a destination without saving it", integrations::test_destination)
+            .example(r#"{"kind": "webhook", "settings": {"url": "https://hooks.example.com/values"}}"#),
+        get(Integrations, "/v1/routes", Needs(DataRead), "List what is sent where, and how each is doing", integrations::list_routes),
+        post(Integrations, "/v1/routes", Needs(ConnectionWrite), "Send part of the tree to a destination", integrations::create_route)
+            .example(r#"{"name": "Hall 1 to reports", "destination_id": 1, "filter": "plant-1/hall-1/#", "format": "flat", "batch_size": 100, "interval_ms": 1000}"#),
+        get(Integrations, "/v1/routes/{id}", Needs(DataRead), "One route", integrations::get_route),
+        put(Integrations, "/v1/routes/{id}", Needs(ConnectionWrite), "Change a route, or turn it off", integrations::update_route)
+            .example(r#"{"version": 1, "enabled": false}"#),
+        delete(Integrations, "/v1/routes/{id}", Needs(ConnectionWrite), "Delete a route, with what it has not sent yet", integrations::delete_route),
 
         get(Data, "/v1/overview", Needs(DataRead), "The tree with its newest values, and how fresh they are", data::overview),
         get(Data, "/v1/history", Needs(DataRead), "Stored values of one topic", data::history)

@@ -59,16 +59,16 @@ pub fn classify(topic: &str) -> Option<Retained> {
 /// service shows of one comes from here, and a sealed password is for the
 /// runtime alone: whoever had it could have a runtime open it for them.
 fn forget_passwords(doc: &mut Value) {
-    let sources = doc.get_mut("sources").and_then(Value::as_array_mut);
-    for source in sources.into_iter().flatten() {
-        for settings in source
-            .as_object_mut()
+    for list in ["sources", "destinations"] {
+        let entries = doc.get_mut(list).and_then(Value::as_array_mut);
+        for settings in entries
             .into_iter()
-            .flat_map(|s| s.values_mut())
+            .flatten()
+            .filter_map(Value::as_object_mut)
+            .flat_map(|e| e.values_mut())
+            .filter_map(Value::as_object_mut)
         {
-            if let Some(settings) = settings.as_object_mut() {
-                settings.remove("password_sealed");
-            }
+            settings.remove("password_sealed");
         }
     }
 }
@@ -121,12 +121,14 @@ impl Cache {
     /// engine publish health there too, and neither is a gateway. A gateway
     /// that has health but no configuration at all is not something this API
     /// can describe, and inventing a row for it would put a service in the
-    /// gateway list.
+    /// gateway list. The program that sends is configured the same way and
+    /// reads no device.
     pub fn gateway_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self
             .desired
             .keys()
             .chain(self.reported.keys())
+            .filter(|id| *id != crate::integrations::EGRESS)
             .cloned()
             .collect();
         ids.sort();

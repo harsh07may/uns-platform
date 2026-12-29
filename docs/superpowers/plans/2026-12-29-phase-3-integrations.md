@@ -196,11 +196,11 @@ CREATE TABLE IF NOT EXISTS uns_values (
 
 A route's status is one of `off`, `pending`, `refused`, `not_running` (egress is silent), `failing` (with the reason and since when), `catching_up` (the oldest has waited 30 s longer than its interval) and `sending`. Beside it: `waiting`, `delay_s`, `delivered_at`, `set_aside`, `dropped`.
 
-- [ ] Failing tests: every compiled document validates; both tables are read and `wanted` marked in one statement each, as for connections; a stale `version` answers 409; a filter outside the site, or with `#` or `+` in the wrong place, is refused; deleting a destination that routes use answers 409 with their names, and with `?confirm=true` deletes both; the password must be typed again when the address changes, for saving and for Test (Review Focus 5); correcting an address keeps the route's key, and with it its queue (Review Focus 2); a viewer and the audit trail see only a webhook's host (D9); one test per status, in the order above
-- [ ] Failing tests for "not a runtime": `egress` is not in `/v1/runtimes` or the overview's runtimes, is not sent a runtime's document, and no device can be given it as a runtime
-- [ ] Implement
-- [ ] Mutations: leave `egress` in `unpublished`; return the whole address to a viewer
-- [ ] Commit
+- [x] Failing tests: every compiled document validates; both tables are read and `wanted` marked in one statement each, as for connections; a stale `version` answers 409; a filter outside the site, or with `#` or `+` in the wrong place, is refused; deleting a destination that routes use answers 409 with their names, and with `?confirm=true` deletes both; the password must be typed again when the address changes, for saving and for Test (Review Focus 5); correcting an address keeps the route's key, and with it its queue (Review Focus 2); a viewer and the audit trail see only a webhook's host (D9); one test per status, in the order above
+- [x] Failing tests for "not a runtime": `egress` is not in `/v1/runtimes` or the overview's runtimes, is not sent a runtime's document, and no device can be given it as a runtime
+- [x] Implement
+- [x] Mutations: leave `egress` in `unpublished`; return the whole address to a viewer
+- [x] Commit
 
 ### Task B6: the outage, for real
 

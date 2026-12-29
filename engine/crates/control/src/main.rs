@@ -126,6 +126,9 @@ async fn main() -> Result<()> {
     control::connections::store::ensure_schema(&db)
         .await
         .context("ensuring the connections schema")?;
+    control::integrations::store::ensure_schema(&db)
+        .await
+        .context("ensuring the integrations schema")?;
     let cache = Arc::new(RwLock::new(Cache::default()));
 
     let figures = Arc::new(control::metrics::Figures::new());

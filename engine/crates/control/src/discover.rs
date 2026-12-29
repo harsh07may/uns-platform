@@ -208,7 +208,7 @@ impl Pending {
 ///
 /// Random rather than a counter, because a counter restarts with the process
 /// and a restarted service would reuse ids a gateway may still be answering.
-fn correlation_id() -> String {
+pub(crate) fn correlation_id() -> String {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).expect("the system random source");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -273,6 +273,43 @@ async fn refuse(
         .into_response()
 }
 
+/// Why a question has no answer.
+pub(crate) enum Unanswered {
+    /// It could not be sent, and why.
+    NotAsked(String),
+    /// Nobody answered in time.
+    Silent,
+}
+
+/// Puts a question to one program and waits for its answer.
+pub(crate) async fn exchange(
+    s: &AppState,
+    to: &str,
+    correlation: &str,
+    request: &Value,
+) -> Result<Value, Unanswered> {
+    // Registered before publishing, not after. A gateway on the same host can
+    // answer in single-digit milliseconds, and a wait registered afterwards
+    // would miss that answer and time out on a browse that had already
+    // succeeded.
+    let Some(mut ticket) = s.pending.register(correlation, to).await else {
+        // 128 random bits collided, or something is minting ids badly. Either
+        // way this service will not hand one caller another's answer.
+        return Err(Unanswered::NotAsked(
+            "the correlation id is already outstanding".to_string(),
+        ));
+    };
+    let topic = request_topic(to);
+    let payload = serde_json::to_vec(request).expect("a Value serialises");
+    if let Err(e) = s.publisher.publish_unretained(&topic, payload).await {
+        tracing::error!(topic = %topic, error = %e, "publishing a request failed");
+        return Err(Unanswered::NotAsked(format!(
+            "the broker refused the publish: {e}"
+        )));
+    }
+    ticket.wait(ANSWER_WITHIN).await.ok_or(Unanswered::Silent)
+}
+
 async fn answer(
     s: &AppState,
     principal: &crate::identity::Principal,
@@ -280,80 +317,48 @@ async fn answer(
     correlation: &str,
     request: Value,
 ) -> Result<Value, Response> {
-    // Registered before publishing, not after. A gateway on the same host can
-    // answer in single-digit milliseconds, and a wait registered afterwards
-    // would miss that answer and time out on a browse that had already
-    // succeeded.
-    let Some(mut ticket) = s.pending.register(correlation, gateway).await else {
-        // 128 random bits collided, or something is minting ids badly. Either
-        // way this service will not hand one caller another's answer.
-        record(
-            s,
-            principal,
-            gateway,
-            Outcome::Failed,
-            "the correlation id is already outstanding",
-            Some(&request),
-        )
-        .await;
-        return Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            axum::Json(json!({ "error": "could not start a browse; try again" })),
-        )
-            .into_response());
-    };
-
-    let topic = request_topic(gateway);
-    let payload = serde_json::to_vec(&request).expect("a Value serialises");
-    if let Err(e) = s.publisher.publish_unretained(&topic, payload).await {
-        tracing::error!(topic = %topic, error = %e, "publishing the discovery request failed");
-        record(
-            s,
-            principal,
-            gateway,
-            Outcome::Failed,
-            &format!("the broker refused the publish: {e}"),
-            Some(&request),
-        )
-        .await;
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(json!({
-                "error": format!("the request was not published, so nothing was asked: {e}"),
-                "gateway_id": gateway,
-            })),
-        )
-            .into_response());
-    }
-
-    let Some(answer) = ticket.wait(ANSWER_WITHIN).await else {
-        metrics::inc(&s.figures, Id::DiscoveriesUnanswered);
-        record(
-            s,
-            principal,
-            gateway,
-            Outcome::Failed,
-            "the gateway did not answer in time",
-            Some(&request),
-        )
-        .await;
-        // 504, because that is what this is: an upstream that did not answer.
-        // The body says what to do about it, because for the person onboarding
-        // a device this is an answer -- the gateway is offline or busy, and
-        // the tags can still be entered by hand.
-        return Err((
-            StatusCode::GATEWAY_TIMEOUT,
-            axum::Json(json!({
-                "error": format!(
-                    "{gateway} did not answer within {}s. It may be offline, or busy \
-                     with other browses. The tags can still be entered by hand.",
-                    ANSWER_WITHIN.as_secs()
-                ),
-                "gateway_id": gateway,
-                "answered": false,
-            })),
-        )
-            .into_response());
+    let answer = match exchange(s, gateway, correlation, &request).await {
+        Ok(answer) => answer,
+        Err(Unanswered::NotAsked(why)) => {
+            record(s, principal, gateway, Outcome::Failed, &why, Some(&request)).await;
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(json!({
+                    "error": format!("the request was not published, so nothing was asked: {why}"),
+                    "gateway_id": gateway,
+                })),
+            )
+                .into_response());
+        }
+        Err(Unanswered::Silent) => {
+            metrics::inc(&s.figures, Id::DiscoveriesUnanswered);
+            record(
+                s,
+                principal,
+                gateway,
+                Outcome::Failed,
+                "the gateway did not answer in time",
+                Some(&request),
+            )
+            .await;
+            // 504, because that is what this is: an upstream that did not
+            // answer. The body says what to do about it, because for the
+            // person onboarding a device this is an answer -- the gateway is
+            // offline or busy, and the tags can still be entered by hand.
+            return Err((
+                StatusCode::GATEWAY_TIMEOUT,
+                axum::Json(json!({
+                    "error": format!(
+                        "{gateway} did not answer within {}s. It may be offline, or busy \
+                         with other browses. The tags can still be entered by hand.",
+                        ANSWER_WITHIN.as_secs()
+                    ),
+                    "gateway_id": gateway,
+                    "answered": false,
+                })),
+            )
+                .into_response());
+        }
     };
 
     // The gateway's own document, checked against the contract before it is

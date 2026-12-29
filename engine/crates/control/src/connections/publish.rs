@@ -34,11 +34,12 @@ pub async fn run(s: Arc<AppState>) {
             Ok(()) => publish_waiting(&s).await,
             Err(e) => Err(e),
         };
-        match done {
-            Ok(_) => failing = false,
+        let sent = crate::integrations::publish::publish_waiting(&s).await;
+        match done.and(sent) {
+            Ok(()) => failing = false,
             Err(e) if !failing => {
                 failing = true;
-                tracing::error!(error = %e, "a runtime could not be sent its connections; trying again");
+                tracing::error!(error = %e, "a program could not be sent what to do; trying again");
             }
             Err(_) => {}
         }
