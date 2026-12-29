@@ -81,8 +81,8 @@ Events are not sent.
 | PostgreSQL | One row per value in `uns_values` (`topic`, `ts`, `seq`, `number`, `text`, `quality`, `unit`), a table that is made when it is not there. |
 | MQTT | One message per value on the same topic, with a prefix in front if you give one. |
 
-A value can arrive twice after an interruption, never not at all while there is
-room on disk. `topic`, `ts` and `seq` together tell a repeat from a new value.
+A value can arrive twice after an interruption. None goes missing until 1 GB is
+waiting for one route; then the oldest make way, and the page counts them. `topic`, `ts` and `seq` together tell a repeat from a new value.
 PostgreSQL does that by itself; a webhook or a broker gets `seq` when the route
 sends **the platform's own message**, under Advanced.
 
