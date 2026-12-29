@@ -318,6 +318,9 @@ services:
       dockerfile: deploy/release/engine.Dockerfile
       target: modelling
     restart: unless-stopped
+    # It waits until the broker has everything it published: what its last
+    # checkpoint says was said is not said again.
+    stop_grace_period: 30s
     command:
       - "--mqtt-host"
       - "mosquitto"

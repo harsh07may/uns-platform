@@ -180,7 +180,9 @@ async fn main() -> Result<()> {
             // The processing task saves a last checkpoint and reports what it
             // was holding; give it a bounded time to.
             let _ = tokio::time::timeout(Duration::from_secs(15), &mut processor).await;
-            service::confirmed(&metrics, Duration::from_secs(3)).await;
+            // In a catch-up thousands of messages are on their way. Compose gives
+            // this service 30 s to stop.
+            service::confirmed(&metrics, Duration::from_secs(15)).await;
             Ok(())
         }
     }
