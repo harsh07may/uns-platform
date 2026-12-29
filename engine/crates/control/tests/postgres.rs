@@ -31,6 +31,9 @@ async fn connect() -> Client {
     tokio::spawn(async move {
         let _ = connection.await;
     });
+    historian::schema::ensure_units(&client)
+        .await
+        .expect("storage schema");
     client
 }
 

@@ -81,7 +81,6 @@ export function TagDetail({
           ) : null}
           <Trend
             points={history.points}
-            unit={reading.unit}
             invented={history.origin === "fixture"}
           />
         </>

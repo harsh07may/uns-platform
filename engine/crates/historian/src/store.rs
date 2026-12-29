@@ -170,14 +170,15 @@ async fn flush_once(
              num_i64   BIGINT,
              txt       TEXT,
              quality   SMALLINT NOT NULL,
-             seq       BIGINT NOT NULL
+             seq       BIGINT NOT NULL,
+             unit      TEXT
          ) ON COMMIT DROP",
     )
     .await?;
 
     let sink = tx
         .copy_in(
-            "COPY samples_in (time, topic_id, num, num_i64, txt, quality, seq) FROM STDIN BINARY",
+            "COPY samples_in (time, topic_id, num, num_i64, txt, quality, seq, unit) FROM STDIN BINARY",
         )
         .await?;
     let writer = BinaryCopyInWriter::new(
@@ -190,6 +191,7 @@ async fn flush_once(
             Type::TEXT,
             Type::INT2,
             Type::INT8,
+            Type::TEXT,
         ],
     );
     futures_write(writer, topics, &fresh, rows).await?;
@@ -198,8 +200,8 @@ async fn flush_once(
     // republished after a missed acknowledgement collides here and is ignored.
     let inserted = tx
         .execute(
-            "INSERT INTO samples (time, topic_id, num, num_i64, txt, quality, seq)
-             SELECT time, topic_id, num, num_i64, txt, quality, seq FROM samples_in
+            "INSERT INTO samples (time, topic_id, num, num_i64, txt, quality, seq, unit)
+             SELECT time, topic_id, num, num_i64, txt, quality, seq, unit FROM samples_in
              ON CONFLICT DO NOTHING",
             &[],
         )
@@ -244,6 +246,7 @@ async fn futures_write(
                 &row.txt,
                 &row.quality,
                 &row.seq,
+                &row.unit,
             ])
             .await?;
     }

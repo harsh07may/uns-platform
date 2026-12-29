@@ -17,6 +17,7 @@ import {
   slotsFor,
   ticks,
   timeScale,
+  unitsOf,
   valueScale,
 } from "./trend-shape.ts";
 
@@ -28,6 +29,7 @@ function series(values: Reading["value"][], quality: Quality[] = []): Point[] {
     value,
     quality: quality[i] ?? "good",
     seq: null,
+    unit: null,
   }));
 }
 
@@ -153,4 +155,14 @@ test("the band is drawn on a shorter canvas than the trace", () => {
   // Otherwise a third of the panel is empty below a band that needs no value
   // axis.
   assert.ok(BAND_H < H, `band ${BAND_H} should be shorter than trace ${H}`);
+});
+
+test("a change of unit is noticed, and a missing unit is not one", () => {
+  const points = series([20, 21, 70, 71]);
+  assert.deepEqual(unitsOf(points), []);
+  points[1].unit = "°C";
+  assert.deepEqual(unitsOf(points), ["°C"]);
+  points[2].unit = "°F";
+  points[3].unit = "°F";
+  assert.deepEqual(unitsOf(points), ["°C", "°F"]);
 });

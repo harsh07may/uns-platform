@@ -1,6 +1,6 @@
 /** Where in the console somebody is. Each place has an address, so reloading,
  *  going back and sending a link to a colleague all work. */
-export type AdminSection = "people" | "tokens" | "runtimes" | "audit" | "api";
+export type AdminSection = "people" | "tokens" | "runtimes" | "storage" | "audit" | "api";
 
 export type Route =
   | { page: "tree" }
@@ -10,7 +10,7 @@ export type Route =
 
 export type Page = Route["page"];
 
-const SECTIONS: readonly string[] = ["people", "tokens", "runtimes", "audit", "api"];
+const SECTIONS: readonly string[] = ["people", "tokens", "runtimes", "storage", "audit", "api"];
 
 /** What an address means. One that means nothing is the tree, the page
  *  somebody most often wants. */

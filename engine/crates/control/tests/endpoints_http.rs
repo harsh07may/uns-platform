@@ -29,6 +29,8 @@ const WHO: &[(&str, &str, Least)] = &[
     ("get", "/v1/openapi.json", Viewer),
     ("get", "/v1/overview", Viewer),
     ("get", "/v1/history", Viewer),
+    ("get", "/v1/history/hourly", Viewer),
+    ("get", "/v1/storage", Viewer),
     ("get", "/v1/runtimes", Viewer),
     ("get", "/v1/connections", Viewer),
     ("get", "/v1/connections/{id}", Viewer),
@@ -52,6 +54,7 @@ const WHO: &[(&str, &str, Least)] = &[
     ("post", "/v1/tokens", Admin),
     ("delete", "/v1/tokens/{id}", Admin),
     ("get", "/v1/audit", Admin),
+    ("put", "/v1/storage", Admin),
 ];
 
 /// An address that names something there is none of.

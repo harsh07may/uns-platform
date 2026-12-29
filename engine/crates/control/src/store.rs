@@ -229,6 +229,9 @@ pub struct Point {
     /// green lamp on a value the service had already given up on.
     pub quality: Quality,
     pub seq: Option<i64>,
+    /// The unit it was stored with; `None` when there was none, and for
+    /// everything stored before units were.
+    pub unit: Option<String>,
 }
 
 /// History for one topic, oldest first, bounded.
@@ -245,7 +248,7 @@ pub async fn history(
     let rows = client
         .query(
             "SELECT * FROM (
-                 SELECT s.time, s.num, s.num_i64, s.txt, s.quality, s.seq
+                 SELECT s.time, s.num, s.num_i64, s.txt, s.quality, s.seq, s.unit
                    FROM samples s
                    JOIN topics t ON t.id = s.topic_id
                   WHERE t.topic = $1 AND s.time >= $2 AND s.time <= $3
@@ -265,7 +268,60 @@ pub async fn history(
                 value: value_from_columns(r.get("num"), r.get("num_i64"), r.get("txt")),
                 quality: Quality::from_code(r.get("quality")),
                 seq: if seq < 0 { None } else { Some(seq) },
+                unit: r.get("unit"),
             }
+        })
+        .collect())
+}
+
+/// One hour of a numeric topic, from the summary the historian keeps.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Hour {
+    pub hour: DateTime<Utc>,
+    pub unit: Option<String>,
+    /// How many good readings the rest is made from.
+    pub readings: i64,
+    pub min: f64,
+    pub max: f64,
+    /// Of the readings, each counting once, however long it held.
+    pub average: f64,
+    pub first: f64,
+    pub last: f64,
+}
+
+/// A topic hour by hour, oldest first: the newest `limit` of them, as in
+/// [`history`]. An hour counts when it starts within the window.
+pub async fn hourly(
+    client: &Client,
+    topic: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    limit: i64,
+) -> Result<Vec<Hour>, tokio_postgres::Error> {
+    let rows = client
+        .query(
+            "SELECT * FROM (
+                 SELECT h.hour, h.unit, h.readings, h.min, h.max, h.average, h.first, h.last
+                   FROM samples_hourly h
+                   JOIN topics t ON t.id = h.topic_id
+                  WHERE t.topic = $1 AND h.hour >= $2 AND h.hour <= $3
+                  ORDER BY h.hour DESC, h.unit
+                  LIMIT $4
+             ) newest ORDER BY hour ASC, unit",
+            &[&topic, &from, &to, &limit],
+        )
+        .await?;
+    Ok(rows
+        .iter()
+        .map(|r| Hour {
+            hour: r.get("hour"),
+            unit: r.get("unit"),
+            readings: r.get("readings"),
+            min: r.get("min"),
+            max: r.get("max"),
+            average: r.get("average"),
+            first: r.get("first"),
+            last: r.get("last"),
         })
         .collect())
 }
@@ -331,6 +387,7 @@ mod tests {
             value: json!(4957.5),
             quality: Quality::Stale,
             seq: Some(16),
+            unit: Some("bar".into()),
         };
         let wire = serde_json::to_value(&point).unwrap();
         assert_eq!(wire["quality"], json!("stale"));

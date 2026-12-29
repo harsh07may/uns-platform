@@ -43,6 +43,7 @@ pub mod overview;
 pub mod publish;
 pub mod runtimes;
 pub mod seal;
+pub mod storage;
 pub mod store;
 pub mod transactions;
 

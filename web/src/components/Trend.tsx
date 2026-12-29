@@ -17,6 +17,7 @@ import {
   slotsFor,
   ticks,
   timeScale,
+  unitsOf,
   valueScale,
 } from "./trend-shape";
 
@@ -30,16 +31,15 @@ import {
  */
 export function Trend({
   points,
-  unit,
   invented,
 }: {
   points: Point[];
-  unit: string | null;
   invented: boolean;
 }) {
   const [asTable, setAsTable] = useState(false);
   const x = timeScale(points);
   const numeric = isNumeric(points);
+  const units = unitsOf(points);
   const slots = useMemo(() => slotsFor(points), [points]);
 
   if (points.length === 0) {
@@ -73,10 +73,17 @@ export function Trend({
         </button>
       </div>
 
+      {numeric && units.length > 1 ? (
+        <p className="detail__clipped">
+          The unit changed in this window: {units.join(", then ")}. The numbers are as they were
+          stored; the table has the unit of each.
+        </p>
+      ) : null}
+
       {asTable ? (
-        <PointTable points={points} unit={unit} />
+        <PointTable points={points} />
       ) : numeric ? (
-        <NumericTrace points={points} unit={unit} x={x} />
+        <NumericTrace points={points} x={x} />
       ) : (
         <StateBand points={points} x={x} slots={slots} />
       )}
@@ -86,11 +93,9 @@ export function Trend({
 
 function NumericTrace({
   points,
-  unit,
   x,
 }: {
   points: Point[];
-  unit: string | null;
   x: (iso: string) => number;
 }) {
   const values = points.map((p) => (typeof p.value === "number" ? p.value : NaN));
@@ -167,7 +172,7 @@ function NumericTrace({
             textAnchor="end"
           >
             {Number(lastValue.toPrecision(6))}
-            {unit ? ` ${unit}` : ""}
+            {last.unit ? ` ${last.unit}` : ""}
           </text>
         </>
       ) : null}
@@ -253,7 +258,7 @@ function StateBand({
   );
 }
 
-function PointTable({ points, unit }: { points: Point[]; unit: string | null }) {
+function PointTable({ points }: { points: Point[] }) {
   // Newest first: a table is read from the top, and the newest sample is the
   // one the reader came for.
   const rows = [...points].reverse();
@@ -274,7 +279,7 @@ function PointTable({ points, unit }: { points: Point[]; unit: string | null }) 
             <tr key={`${p.ts}-${i}`}>
               <td className="cell-tag">{new Date(p.ts).toLocaleString()}</td>
               <td className={`num${p.value === null ? " bad-value" : ""}`}>{label(p.value)}</td>
-              <td className="cell-unit">{unit ?? ""}</td>
+              <td className="cell-unit">{p.unit ?? ""}</td>
               <td className="cell-q"><Pill tone={qualityTone(p.quality)}>{p.quality}</Pill></td>
               <td className="num">{p.seq ?? ""}</td>
             </tr>

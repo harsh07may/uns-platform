@@ -3,6 +3,7 @@ import type { AdminSection as Section } from "../../lib/route";
 import { Api } from "./Api";
 import { Audit } from "./Audit";
 import { Runtimes } from "./Runtimes";
+import { Storage } from "./Storage";
 import { Tokens } from "./Tokens";
 import { Users } from "./Users";
 
@@ -10,6 +11,7 @@ const TITLES: Record<Section, string> = {
   people: "People",
   tokens: "API tokens",
   runtimes: "Runtimes",
+  storage: "Storage",
   audit: "Audit trail",
   api: "API",
 };
@@ -30,6 +32,7 @@ export function Admin({
     "people",
     ...(can(me, "token:admin") ? (["tokens"] as const) : []),
     "runtimes",
+    ...(can(me, "storage:write") ? (["storage"] as const) : []),
     ...(can(me, "audit:read") ? (["audit"] as const) : []),
     "api",
   ];
@@ -63,6 +66,8 @@ export function Admin({
       ) : null}
 
       {section === "runtimes" ? <Runtimes onUnauthorised={onUnauthorised} /> : null}
+
+      {section === "storage" ? <Storage onUnauthorised={onUnauthorised} /> : null}
 
       {section === "api" ? <Api onUnauthorised={onUnauthorised} /> : null}
 

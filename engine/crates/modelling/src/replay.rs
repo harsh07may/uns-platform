@@ -6,8 +6,8 @@
 //! here, every restart exercises it.
 //!
 //! History is bounded. `samples` compresses after 7 days and is dropped after
-//! 90, so a replay reaches back 90 days and no further, and anything older than
-//! 7 days reads compressed chunks. Rows are therefore fetched a bounded batch at
+//! as many as Admin > Storage says, 90 unless somebody changed it, so a replay
+//! reaches back that far and no further, and anything older than 7 days reads compressed chunks. Rows are therefore fetched a bounded batch at
 //! a time rather than a range at a time.
 //!
 //! This module only ever reads. It never writes to `samples` or `topics`.

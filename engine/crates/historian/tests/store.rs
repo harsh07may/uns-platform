@@ -16,14 +16,18 @@ use tokio_postgres::{Client, NoTls};
 const DATABASE_URL: &str = "postgres://uns:uns@localhost:5432/uns";
 
 async fn connect() -> Client {
-    let (client, connection) = tokio_postgres::connect(DATABASE_URL, NoTls)
+    let url = std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| DATABASE_URL.to_string());
+    let (client, connection) = tokio_postgres::connect(&url, NoTls)
         .await
-        .unwrap_or_else(|e| panic!("connect to {DATABASE_URL} (run `make stack-up`): {e}"));
+        .unwrap_or_else(|e| panic!("connect to {url} (run `make stack-up`): {e}"));
     tokio::spawn(async move {
         if let Err(e) = connection.await {
             eprintln!("database connection closed: {e}");
         }
     });
+    historian::schema::ensure_units(&client)
+        .await
+        .expect("the schema this version stores into");
     client
 }
 
@@ -78,6 +82,7 @@ fn row(topic: &str, time: DateTime<Utc>, seq: i64) -> Row {
         txt: None,
         quality: 0,
         seq,
+        unit: None,
     }
 }
 
@@ -255,6 +260,7 @@ async fn large_integer_round_trips_exactly() {
         txt: None,
         quality: 0,
         seq: 1,
+        unit: None,
     }];
     flush(&mut client, &mut topics, &rows).await.expect("flush");
 
@@ -299,6 +305,7 @@ async fn uint64_above_i64_max_round_trips_as_text() {
         txt: Some("18446744073709551615".to_string()),
         quality: 0,
         seq: 1,
+        unit: None,
     }];
     flush(&mut client, &mut topics, &rows).await.expect("flush");
 

@@ -26,6 +26,9 @@ export interface Point {
    */
   quality: Quality;
   seq: number | null;
+  /** What it was stored with. `null` when the line gave none, and for
+   *  everything stored before units were. */
+  unit: string | null;
 }
 
 export interface History {

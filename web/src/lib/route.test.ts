@@ -10,6 +10,7 @@ test("every place has an address that leads back to it", () => {
     { page: "connections", at: "new" },
     { page: "connections", at: 12 },
     { page: "admin", section: "people" },
+    { page: "admin", section: "storage" },
     { page: "admin", section: "audit" },
     { page: "admin", section: "api" },
   ];

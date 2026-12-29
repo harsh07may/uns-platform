@@ -314,9 +314,17 @@ what the control API will do. Two things are easy to miss:
   the test stack. A model rooted elsewhere is silent: its publishes are refused.
 - **The engine reads models at boot.** Restart it after changing the tables.
 
+**What is stored.** Every reading is a row in `samples`, a modelled one with the
+unit its line gave it at the time. `samples_hourly` summarises the good readings
+of every numeric topic by the hour (how many, lowest, highest, average, first,
+last) and is not deleted with them. Three things to know when reading it: the
+average counts each reading once, however long it held; a corrected value counts
+beside the one it corrects; and a reading that arrives more than six days late
+is stored but not summarised.
+
 **How far back history reaches.** `samples` is compressed after 7 days and
-dropped after 90. Re-running a corrected model over past data therefore reaches
-**90 days back and no further**: older raw data no longer exists, the windows it
+dropped after 90, or after what **Admin → Storage** says. Re-running a corrected
+model over past data therefore reaches **that far back and no further**: older raw data no longer exists, the windows it
 would have filled stay as they were published, and reading chunks older than 7
 days means decompressing them. The replay path that would do the re-run exists,
 and every restart exercises it. **What does not exist yet is the way to ask for

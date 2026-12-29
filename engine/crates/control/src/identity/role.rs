@@ -44,16 +44,18 @@ pub enum Permission {
     UserAdmin,
     TokenAdmin,
     AuditRead,
+    StorageWrite,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 6] = [
+    pub const ALL: [Permission; 7] = [
         Permission::DataRead,
         Permission::LineWrite,
         Permission::ConnectionWrite,
         Permission::UserAdmin,
         Permission::TokenAdmin,
         Permission::AuditRead,
+        Permission::StorageWrite,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -64,6 +66,7 @@ impl Permission {
             Permission::UserAdmin => "user:admin",
             Permission::TokenAdmin => "token:admin",
             Permission::AuditRead => "audit:read",
+            Permission::StorageWrite => "storage:write",
         }
     }
 }
@@ -75,12 +78,16 @@ pub fn grants(role: Role, p: Permission) -> bool {
     match (role, p) {
         (
             Role::Admin,
-            DataRead | LineWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead,
+            DataRead | LineWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead
+            | StorageWrite,
         ) => true,
         (Role::Editor, DataRead | LineWrite | ConnectionWrite) => true,
-        (Role::Editor, UserAdmin | TokenAdmin | AuditRead) => false,
+        (Role::Editor, UserAdmin | TokenAdmin | AuditRead | StorageWrite) => false,
         (Role::Viewer, DataRead) => true,
-        (Role::Viewer, LineWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead) => false,
+        (
+            Role::Viewer,
+            LineWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead | StorageWrite,
+        ) => false,
     }
 }
 
@@ -106,6 +113,7 @@ mod tests {
             UserAdmin,
             TokenAdmin,
             AuditRead,
+            StorageWrite,
         ];
         let want = |r: Role| -> Vec<Permission> {
             match r {
@@ -142,6 +150,7 @@ mod tests {
             UserAdmin,
             TokenAdmin,
             AuditRead,
+            StorageWrite,
         ]
         .iter()
         .map(|p| p.as_str())
@@ -154,7 +163,8 @@ mod tests {
                 "connection:write",
                 "user:admin",
                 "token:admin",
-                "audit:read"
+                "audit:read",
+                "storage:write"
             ]
         );
     }

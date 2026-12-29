@@ -17,7 +17,7 @@ use crate::connections::http as connections;
 use crate::http::{self as data, AppState};
 use crate::identity::role::Permission;
 use crate::identity::{admin, authenticate, http as identity, require};
-use crate::{lines, openapi, runtimes};
+use crate::{lines, openapi, runtimes, storage};
 
 /// The part of the product an endpoint belongs to. The console uses the same
 /// words.
@@ -120,7 +120,9 @@ methods!(get "get", post "post", put "put", patch "patch", delete "delete");
 pub fn all() -> Vec<Endpoint> {
     use Access::{Needs, Open, SignedIn};
     use Label::{Access as People, Connections, Data, Lines, System};
-    use Permission::{AuditRead, ConnectionWrite, DataRead, LineWrite, TokenAdmin, UserAdmin};
+    use Permission::{
+        AuditRead, ConnectionWrite, DataRead, LineWrite, StorageWrite, TokenAdmin, UserAdmin,
+    };
 
     const CONFIRM: &[(&str, &str)] = &[(
         "confirm",
@@ -159,6 +161,17 @@ pub fn all() -> Vec<Endpoint> {
                 ("to", "RFC 3339; now if left out"),
                 ("limit", "at most this many values, up to 5000"),
             ]),
+        get(Data, "/v1/history/hourly", Needs(DataRead), "One topic hour by hour, also after its values were deleted", data::hourly)
+            .query(&[
+                ("topic", "the topic, in full; required"),
+                ("from", "RFC 3339; a week before `to` if left out"),
+                ("to", "RFC 3339; now if left out"),
+                ("limit", "at most this many hours, up to 5000"),
+            ]),
+        get(Data, "/v1/storage", Needs(DataRead), "How long values are kept, and how much there is", storage::get),
+        put(Data, "/v1/storage", Needs(StorageWrite), "Keep values for this many days, or with `null` for good", storage::put)
+            .query(&[("confirm", "`true` to go ahead although stored values are deleted")])
+            .example(r#"{"keep_days": 365}"#),
 
         get(People, "/v1/setup", Open, "Whether the first administrator is still to be made", identity::get_setup),
         post(People, "/v1/setup", Open, "Make the first administrator; works once", identity::post_setup)

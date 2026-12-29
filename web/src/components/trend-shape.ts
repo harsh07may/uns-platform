@@ -50,6 +50,12 @@ export function isNumeric(points: Point[]): boolean {
   return points.some((p) => typeof p.value === "number");
 }
 
+/** The units these were stored in, in the order they appear. More than one
+ *  means the line joins numbers that do not measure the same. */
+export function unitsOf(points: Point[]): string[] {
+  return [...new Set(points.flatMap((p) => (p.unit === null ? [] : [p.unit])))];
+}
+
 /** A state's colour slot, stable for the life of the chart. */
 export function slotsFor(points: Point[]): Map<string, number> {
   const order: string[] = [];

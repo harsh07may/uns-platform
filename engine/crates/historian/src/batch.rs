@@ -104,6 +104,7 @@ mod tests {
             txt: None,
             quality: 0,
             seq: 1,
+            unit: None,
         }
     }
 
