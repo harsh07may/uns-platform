@@ -167,10 +167,10 @@ CREATE TABLE IF NOT EXISTS uns_values (
 
 `number` holds numbers, and 1 or 0 for yes and no; `text` holds text; a message without `seq` is stored as 0. The table name is one or two identifiers matching `^[a-z_][a-z0-9_]{0,62}$`.
 
-- [ ] Failing tests: 9223372036854775807 arrives exactly in each format and in `number`; a null value and a stale one keep their quality; an events topic is not a value (D7); a cleared topic (Review Focus 3); a batch sent twice is stored once; text holding `\u0000` is refused and its neighbours are stored; 401, 404, a redirect and a missing table are the destination's trouble, not the message's; `Check` on PostgreSQL finds a missing right to insert and leaves no table behind; an unencrypted address is refused unless accepted; a private authority's certificate is accepted when given and refused when not
-- [ ] Implement. The PostgreSQL tests are tagged `integration` and use the test database container
-- [ ] Mutations: read values as `float64`; treat 401 as `Refused`; drop `ON CONFLICT`
-- [ ] Commit
+- [x] Failing tests: 9223372036854775807 arrives exactly in each format and in `number`; a null value and a stale one keep their quality; an events topic is not a value (D7); a cleared topic (Review Focus 3); a batch sent twice is stored once; text holding `\u0000` is refused and its neighbours are stored; 401, 404, a redirect and a missing table are the destination's trouble, not the message's; `Check` on PostgreSQL finds a missing right to insert and leaves no table behind; an unencrypted address is refused unless accepted; a private authority's certificate is accepted when given and refused when not
+- [x] Implement. The PostgreSQL tests are tagged `integration` and use the test database container
+- [x] Mutations: read values as `float64`; treat 401 as `Refused`; drop `ON CONFLICT`
+- [x] Commit
 
 ### Task B4: taking messages in
 

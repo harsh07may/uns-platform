@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -193,7 +194,8 @@ func (r *Route) next() ([]buffer.Message, time.Duration, error) {
 type attempt struct {
 	accepted bool
 	refused  []buffer.Message
-	why      error // of the first refusal
+	why      error    // of the first refusal
+	after    []uint64 // accepted after a refusal, and still in the queue
 }
 
 // deliver sends a batch, and takes out of the queue what the destination
@@ -201,9 +203,9 @@ type attempt struct {
 //
 // A destination that refuses a batch may be right about one message in it, or
 // may be refusing everything because its address or its setup is wrong. Only
-// one that accepts another message from the same attempt is believed about a
-// message: that one is set aside, and the rest go on. Until then the route
-// waits and says why, however long that takes.
+// one that accepts another message from the same attempt, and then refuses this
+// one again, is believed about it: it is set aside, and the rest go on. Until
+// then the route waits and says why, however long that takes.
 func (r *Route) deliver(ctx context.Context, batch []buffer.Message) error {
 	var a attempt
 	err := r.try(ctx, batch, &a)
@@ -227,13 +229,36 @@ func (r *Route) deliver(ctx context.Context, batch []buffer.Message) error {
 		}
 		return err
 	}
-	keys := make([]uint64, len(a.refused))
-	for i, m := range a.refused {
-		keys[i] = m.Key
-		slog.Warn("a destination refused a message, which is set aside",
-			"route", r.settings.Key, "topic", m.Topic, "error", a.why)
+	if err != nil {
+		return err
 	}
-	return errors.Join(err, r.queue.SetAside(keys))
+	// Asked once more, because the destination may have been put right in the
+	// middle of this attempt. If so, what came after goes again as well: what a
+	// destination gets twice does no harm, and an old value that comes last
+	// would stay.
+	for _, m := range a.refused {
+		err := r.send(ctx, []buffer.Message{m})
+		var refused Refused
+		if err == nil {
+			return r.ack([]uint64{m.Key})
+		}
+		if !errors.As(err, &refused) {
+			return err
+		}
+		slog.Warn("a destination refused a message, which is set aside",
+			"route", r.settings.Key, "topic", m.Topic, "error", err)
+		if err := r.queue.SetAside([]uint64{m.Key}); err != nil {
+			return fmt.Errorf("the queue on disk: %w", err)
+		}
+	}
+	return r.ack(a.after)
+}
+
+func (r *Route) ack(keys []uint64) error {
+	if err := r.queue.Ack(keys); err != nil {
+		return fmt.Errorf("the queue on disk: %w", err)
+	}
+	return nil
 }
 
 // try sends messages in order, halving a refused batch until the refused
@@ -242,27 +267,20 @@ func (r *Route) try(ctx context.Context, batch []buffer.Message, a *attempt) err
 	if !a.accepted && len(a.refused) >= comparison {
 		return nil // it refuses everything; do not ask about the rest
 	}
-	messages := make([]Message, len(batch))
-	keys := make([]uint64, len(batch))
-	for i, m := range batch {
-		messages[i], keys[i] = Message{Topic: m.Topic, Payload: m.Payload}, m.Key
-	}
-
-	sending, cancel := context.WithTimeout(ctx, sendLimit)
-	err := r.to.Send(sending, messages)
-	cancel()
-
+	err := r.send(ctx, batch)
 	var refused Refused
 	switch {
 	case err == nil:
 		a.accepted = true
-		r.mu.Lock()
-		r.deliveredAt = time.Now()
-		r.mu.Unlock()
-		if err := r.queue.Ack(keys); err != nil {
-			return fmt.Errorf("the queue on disk: %w", err)
+		keys := make([]uint64, len(batch))
+		for i, m := range batch {
+			keys[i] = m.Key
 		}
-		return nil
+		if len(a.refused) > 0 {
+			a.after = append(a.after, keys...)
+			return nil
+		}
+		return r.ack(keys)
 	case !errors.As(err, &refused):
 		return err
 	case len(batch) == 1:
@@ -279,6 +297,22 @@ func (r *Route) try(ctx context.Context, batch []buffer.Message, a *attempt) err
 	return r.try(ctx, batch[half:], a)
 }
 
+func (r *Route) send(ctx context.Context, batch []buffer.Message) error {
+	messages := make([]Message, len(batch))
+	for i, m := range batch {
+		messages[i] = Message{Topic: m.Topic, Payload: m.Payload}
+	}
+	ctx, cancel := context.WithTimeout(ctx, sendLimit)
+	defer cancel()
+	if err := r.to.Send(ctx, messages); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.deliveredAt = time.Now()
+	return nil
+}
+
 // outcome remembers how the last attempt went, for health.
 func (r *Route) outcome(err error) {
 	r.mu.Lock()
@@ -290,10 +324,7 @@ func (r *Route) outcome(err error) {
 		r.failingSince, r.reason = time.Time{}, ""
 		return
 	}
-	reason := err.Error()
-	if long := []rune(reason); len(long) > longestReason {
-		reason = string(long[:longestReason])
-	}
+	reason := Reason(err)
 	if r.failingSince.IsZero() {
 		r.failingSince = time.Now()
 	}
@@ -301,6 +332,16 @@ func (r *Route) outcome(err error) {
 		slog.Warn("a route does not deliver", "route", r.settings.Key, "error", reason)
 	}
 	r.reason = reason
+}
+
+// Reason is an error as it is published: one line, and no longer than the
+// schemas allow.
+func Reason(err error) string {
+	reason := strings.Join(strings.Fields(err.Error()), " ")
+	if long := []rune(reason); len(long) > longestReason {
+		reason = string(long[:longestReason])
+	}
+	return reason
 }
 
 // Health is what is published about the route.

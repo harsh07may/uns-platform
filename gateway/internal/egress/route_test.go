@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -209,7 +210,7 @@ func TestOneRefusedMessageIsSetAsideAndTheRestArrive(t *testing.T) {
 	if h := r.Health(); h.SetAside != 1 || h.Waiting != 0 || h.FailingSince != nil {
 		t.Errorf("health: %+v", h)
 	}
-	if tries, _ := o.tries(); len(tries) > 16 {
+	if tries, _ := o.tries(); len(tries) > 18 {
 		t.Errorf("it took %d attempts to find one in a hundred", len(tries))
 	}
 }
@@ -226,7 +227,46 @@ func TestADestinationThatRefusesEverythingLosesNothing(t *testing.T) {
 		t.Errorf("health while refused: %+v", h)
 	}
 	o.set(nil)
-	arrives(t, o, names(1, 30))
+	eventually(t, "nothing waits", func() bool { return r.Health().Waiting == 0 })
+	if got := lastTimes(o.received()); !slices.Equal(got, names(1, 30)) {
+		t.Errorf("received %v", got)
+	}
+}
+
+// lastTimes is what was received, by when each came for the last time. That is
+// the order that counts, because the last one is the one that stays.
+func lastTimes(got []string) []string {
+	var out []string
+	for i, m := range got {
+		if !slices.Contains(got[i+1:], m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// Whoever runs the other end puts it right at some moment, and that moment can
+// be in the middle of an attempt: what was refused just before is not bad.
+func TestADestinationPutRightInTheMiddleOfAnAttemptLosesNothing(t *testing.T) {
+	for wrong := 1; wrong <= 25; wrong++ {
+		t.Run(fmt.Sprint(wrong), func(t *testing.T) {
+			t.Parallel()
+			asked := 0
+			o := &other{answer: func([]string) error {
+				if asked++; asked <= wrong {
+					return Refused{errors.New("400")}
+				}
+				return nil
+			}}
+			r := open(t, queueOf(t), settingsOf(10, 0), o)
+			put(t, r, names(1, 12)...)
+			eventually(t, "nothing waits", func() bool { return r.Health().Waiting == 0 })
+			got := lastTimes(o.received())
+			if h := r.Health(); h.SetAside != 0 || !slices.Equal(got, names(1, 12)) {
+				t.Errorf("received %v, health %+v", got, h)
+			}
+		})
+	}
 }
 
 func TestABatchSizeOfOneGetsPastARefusedMessage(t *testing.T) {
@@ -317,11 +357,15 @@ func TestALongReasonIsCut(t *testing.T) {
 	for i := range long {
 		long[i] = 'é'
 	}
-	o := &other{answer: func([]string) error { return errors.New(string(long)) }}
+	o := &other{answer: func([]string) error { return errors.New("two\n\tlines " + string(long)) }}
 	r := open(t, queueOf(t), settingsOf(1, 0), o)
 	put(t, r, "a")
 	eventually(t, "it fails", func() bool { return r.Health().Error != nil })
-	if got := []rune(*r.Health().Error); len(got) != 300 {
-		t.Errorf("the reason has %d characters, and its schema allows 300", len(got))
+	got := *r.Health().Error
+	if n := len([]rune(got)); n != 300 {
+		t.Errorf("the reason has %d characters, and its schema allows 300", n)
+	}
+	if !strings.HasPrefix(got, "two lines é") {
+		t.Errorf("not on one line: %q", got[:20])
 	}
 }
