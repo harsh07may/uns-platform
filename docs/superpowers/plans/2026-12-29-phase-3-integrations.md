@@ -111,12 +111,12 @@ New Go code is in the `gateway` module, because it uses `internal/buffer` and `i
 
 **Produces:** `egress-config`: `revision`, `destinations[] {key, kind, mqtt | webhook | postgres}`, `routes[] {key, destination, filter, format: "envelope" | "flat", batch_size, interval_ms, enabled}`; both arrays required. `health.routes`: a map by route key of `{waiting, oldest, delivered_at, failing_since, error, set_aside, dropped}`, where `waiting`, `set_aside` and `dropped` are required.
 
-- [ ] Go 1.26 in the two `go.mod` files, the Dockerfile and the README, in a commit of its own with every existing Go test passing
-- [ ] Failing tests in `deploy/init/test.sh`: a state directory made without `egress` gains `egress/{ca.crt,tls.crt,tls.key,password-key}` and nothing that was there changes; the access rules let `egress` read `<site>/#` and write nothing in it
-- [ ] The service: volume `egress-data`, network `outside` shared only with the broker, health published every 10 s and on change, reported configuration
-- [ ] `TestCleanInstall`: egress is healthy, sees only its own secrets, and cannot resolve `timescale` or `control`
-- [ ] Mutation: put egress on the default network
-- [ ] Commit
+- [x] Go 1.26 in the two `go.mod` files, the Dockerfile and the README, in a commit of its own with every existing Go test passing
+- [x] Failing tests in `deploy/init/test.sh`: a state directory made without `egress` gains `egress/{ca.crt,tls.crt,tls.key,password-key}` and nothing that was there changes; the access rules let `egress` read `<site>/#` and write nothing in it
+- [x] The service: volume `egress-data`, network `outside` shared only with the broker, health published every 10 s and on change, reported configuration
+- [x] `TestCleanInstall`: egress is healthy, sees only its own secrets, and cannot resolve `timescale` or `control`
+- [x] Mutation: put egress on the default network
+- [x] Commit
 
 ### Task B2: one route delivers
 
@@ -141,10 +141,10 @@ type Refused struct{ Err error } // it read the message and said no to it; any o
 
 A worker sends when `batch_size` messages wait or the oldest has waited `interval_ms` (defaults 100 and 1000; limits 1 to 1000, and 0 to 3 600 000). One batch at a time, 30 s for each. After a failure it waits 1 s, doubling to 30 s. A `Refused` batch is halved until the refused messages are found, then D5 applies; with fewer than 10 in the batch it looks at up to 10 waiting messages, so that a batch size of 1 works too.
 
-- [ ] Failing tests with a destination made for the test: `a down destination loses nothing and keeps order`; `waiting messages survive a restart`; `one refused message is set aside and the rest arrive`; `a destination that refuses everything loses nothing` (Review Focus 2); `a batch size of one gets past a refused message`; `the interval sends a part-full batch`; `an off route keeps what waits and sends it when it is on again`; `the counts survive a restart`
-- [ ] Implement; `go test -race`
-- [ ] Mutations: acknowledge before sending; set aside without another being accepted; reset the wait after each failure
-- [ ] Commit
+- [x] Failing tests with a destination made for the test: `a down destination loses nothing and keeps order`; `waiting messages survive a restart`; `one refused message is set aside and the rest arrive`; `a destination that refuses everything loses nothing` (Review Focus 2); `a batch size of one gets past a refused message`; `the interval sends a part-full batch`; `an off route keeps what waits and sends it when it is on again`; `the counts survive a restart`
+- [x] Implement; `go test -race`
+- [x] Mutations: acknowledge before sending; set aside without another being accepted; reset the wait after each failure
+- [x] Commit
 
 ### Task B3: the formats and three destinations
 

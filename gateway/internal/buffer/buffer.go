@@ -23,9 +23,10 @@ var (
 	bucketSeq   = []byte("seq")
 	bucketMeta  = []byte("meta")
 
-	keyBytes   = []byte("bytes")
-	keyDropped = []byte("dropped")
-	keyNextKey = []byte("next_key")
+	keyBytes    = []byte("bytes")
+	keyDropped  = []byte("dropped")
+	keySetAside = []byte("set_aside")
+	keyNextKey  = []byte("next_key")
 )
 
 // Item is a value change waiting to be numbered and encoded. Encode is called
@@ -52,17 +53,20 @@ type Stats struct {
 	Depth   int
 	Bytes   int64
 	Dropped uint64
+	// SetAside is how many messages were given up on. See Buffer.SetAside.
+	SetAside uint64
 }
 
 type Buffer struct {
 	db       *bolt.DB
 	maxBytes int64
 
-	mu      sync.Mutex
-	depth   int
-	bytes   int64
-	dropped uint64
-	nextKey uint64
+	mu       sync.Mutex
+	depth    int
+	bytes    int64
+	dropped  uint64
+	setAside uint64
+	nextKey  uint64
 }
 
 // Open opens or creates the buffer at path. maxBytes caps the queue: when it
@@ -93,6 +97,7 @@ func Open(path string, maxBytes int64) (*Buffer, error) {
 		meta := tx.Bucket(bucketMeta)
 		b.bytes = int64(readUint64(meta, keyBytes))
 		b.dropped = readUint64(meta, keyDropped)
+		b.setAside = readUint64(meta, keySetAside)
 		b.nextKey = readUint64(meta, keyNextKey)
 		if b.nextKey == 0 {
 			b.nextKey = 1
@@ -242,7 +247,12 @@ func (b *Buffer) Peek(after uint64, n int) ([]Message, error) {
 }
 
 // Ack removes messages the broker has acknowledged.
-func (b *Buffer) Ack(keys []uint64) error {
+func (b *Buffer) Ack(keys []uint64) error { return b.remove(keys, false) }
+
+// SetAside removes messages that can never be delivered, and counts them.
+func (b *Buffer) SetAside(keys []uint64) error { return b.remove(keys, true) }
+
+func (b *Buffer) remove(keys []uint64, setAside bool) error {
 	if len(keys) == 0 {
 		return nil
 	}
@@ -250,7 +260,7 @@ func (b *Buffer) Ack(keys []uint64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	newDepth, newBytes := b.depth, b.bytes
+	newDepth, newBytes, newSetAside := b.depth, b.bytes, b.setAside
 	err := b.db.Update(func(tx *bolt.Tx) error {
 		queue := tx.Bucket(bucketQueue)
 		for _, key := range keys {
@@ -265,21 +275,28 @@ func (b *Buffer) Ack(keys []uint64) error {
 			}
 			newBytes -= size
 			newDepth--
+			if setAside {
+				newSetAside++
+			}
 		}
-		return writeUint64(tx.Bucket(bucketMeta), keyBytes, uint64(newBytes))
+		meta := tx.Bucket(bucketMeta)
+		if err := writeUint64(meta, keySetAside, newSetAside); err != nil {
+			return err
+		}
+		return writeUint64(meta, keyBytes, uint64(newBytes))
 	})
 	if err != nil {
 		return err
 	}
 
-	b.depth, b.bytes = newDepth, newBytes
+	b.depth, b.bytes, b.setAside = newDepth, newBytes, newSetAside
 	return nil
 }
 
 func (b *Buffer) Stats() Stats {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return Stats{Depth: b.depth, Bytes: b.bytes, Dropped: b.dropped}
+	return Stats{Depth: b.depth, Bytes: b.bytes, Dropped: b.dropped, SetAside: b.setAside}
 }
 
 // --- record encoding -------------------------------------------------------

@@ -448,3 +448,36 @@ func BenchmarkAppend1000(b *testing.B) {
 	b.StopTimer()
 	b.ReportMetric(float64(len(items))*float64(b.N)/b.Elapsed().Seconds(), "items/s")
 }
+
+func TestSetAsideRemovesAndCountsEachOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "b.db")
+	b, err := Open(path, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := func(uint64) ([]byte, error) { return []byte("x"), nil }
+	if err := b.Append([]Item{{SourceID: "s", Topic: "a", Encode: payload}, {SourceID: "s", Topic: "b", Encode: payload},
+		{SourceID: "s", Topic: "c", Encode: payload}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetAside([]uint64{2, 2, 99}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Ack([]uint64{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err = Open(path, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if s := b.Stats(); s.Depth != 1 || s.SetAside != 1 || s.Dropped != 0 {
+		t.Errorf("stats after a restart: %+v", s)
+	}
+	if left, _ := b.Peek(0, 10); len(left) != 1 || left[0].Topic != "c" {
+		t.Errorf("left %+v", left)
+	}
+}
