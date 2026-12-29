@@ -163,7 +163,7 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
 - Done when: a clean machine with Docker only runs `make up`, opens
   `http://localhost:8088`, and sees an empty, healthy platform.
 
-### Phase 1 — Users and roles (≈ 1–2 weeks) — *plan written*
+### Phase 1 — Users and roles (≈ 1–2 weeks) — *built*
 
 - First-run setup creates the first administrator, as MaestroHub's does.
 - Sign in with email and password; HttpOnly session cookie; sign out.
@@ -175,7 +175,7 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
 - The console hides what the signed-in role cannot do; the API refuses it
   anyway.
 
-### Phase 2 — Connections: UI onboarding for devices (≈ 3 weeks) — *started*
+### Phase 2 — Connections: UI onboarding for devices (≈ 3 weeks) — *built*
 
 > Plan: `docs/superpowers/plans/2026-12-24-phase-2-connections.md`. It lists
 > what the code required that this section did not foresee.
@@ -202,7 +202,7 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
   picks two signals, puts them in a model and sees values in the tree —
   without leaving the browser.
 
-### Phase 3 — Integrations: UI onboarding for northbound (≈ 3 weeks)
+### Phase 3 — Integrations: UI onboarding for northbound (≈ 3 weeks) — *plan written*
 
 - Integration connections in the same table: **MQTT** (external broker),
   **HTTP webhook**, **PostgreSQL**, then **Kafka**. Each with Test.
