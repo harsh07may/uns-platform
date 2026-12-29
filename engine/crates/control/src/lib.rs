@@ -26,6 +26,7 @@ macro_rules! try_or {
     };
 }
 
+pub mod alarms;
 pub mod api;
 pub mod auth;
 pub mod cache;

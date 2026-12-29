@@ -29,23 +29,23 @@ use crate::identity::Principal;
 
 const TYPE_IT_AGAIN: &str = "type the password again: it was for the settings this destination had";
 
-fn not_found(what: &str) -> Response {
+pub(crate) fn not_found(what: &str) -> Response {
     error(StatusCode::NOT_FOUND, &format!("there is no such {what}"))
 }
 
-fn changed_meanwhile(what: &str) -> Response {
+pub(crate) fn changed_meanwhile(what: &str) -> Response {
     error(
         StatusCode::CONFLICT,
         &format!("somebody changed this {what} after you opened it; open it again to see it as it is now"),
     )
 }
 
-fn no_store(v: Value) -> Response {
+pub(crate) fn no_store(v: Value) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Json(v)).into_response()
 }
 
 /// Writes a refusal down and answers with it.
-async fn refuse(
+pub(crate) async fn refuse(
     s: &AppState,
     action: Action,
     name: &str,

@@ -13,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{self, MethodRouter};
 use axum::Router;
 
+use crate::alarms::http as alarms;
 use crate::connections::http as connections;
 use crate::http::{self as data, AppState};
 use crate::identity::role::Permission;
@@ -26,6 +27,7 @@ use crate::{chart, lines, openapi, runtimes, storage};
 pub enum Label {
     Connections,
     Lines,
+    Alarms,
     Integrations,
     Data,
     Access,
@@ -33,9 +35,10 @@ pub enum Label {
 }
 
 impl Label {
-    pub const ALL: [Label; 6] = [
+    pub const ALL: [Label; 7] = [
         Label::Connections,
         Label::Lines,
+        Label::Alarms,
         Label::Integrations,
         Label::Data,
         Label::Access,
@@ -46,6 +49,7 @@ impl Label {
         match self {
             Label::Connections => "Connections",
             Label::Lines => "Lines",
+            Label::Alarms => "Alarms",
             Label::Integrations => "Integrations",
             Label::Data => "Data",
             Label::Access => "Access",
@@ -57,6 +61,7 @@ impl Label {
         match self {
             Label::Connections => "The devices that are read, and what is read from each.",
             Label::Lines => "What signals mean: the names, units and places they have in the tree.",
+            Label::Alarms => "What is wrong and what was, and the rules that say so.",
             Label::Integrations => "The systems that data is sent to, and what is sent to each.",
             Label::Data => "Current values and stored history.",
             Label::Access => "Signing in, people and API tokens.",
@@ -124,9 +129,10 @@ methods!(get "get", post "post", put "put", patch "patch", delete "delete");
 
 pub fn all() -> Vec<Endpoint> {
     use Access::{Needs, Open, SignedIn};
-    use Label::{Access as People, Connections, Data, Integrations, Lines, System};
+    use Label::{Access as People, Alarms, Connections, Data, Integrations, Lines, System};
     use Permission::{
-        AuditRead, ConnectionWrite, DataRead, LineWrite, StorageWrite, TokenAdmin, UserAdmin,
+        AlarmAcknowledge, AuditRead, ConnectionWrite, DataRead, LineWrite, StorageWrite,
+        TokenAdmin, UserAdmin,
     };
 
     const CONFIRM: &[(&str, &str)] = &[(
@@ -157,6 +163,35 @@ pub fn all() -> Vec<Endpoint> {
         get(Lines, "/v1/lines/revisions/{revision}", Needs(DataRead), "One revision of a line, as it was stored", lines::get),
         delete(Lines, "/v1/lines/revisions/{revision}", Needs(LineWrite), "Delete a revision that was never started", lines::delete),
         post(Lines, "/v1/lines/revisions/{revision}/activate", Needs(LineWrite), "Start a revision in place of the one that runs", lines::activate),
+
+        get(Alarms, "/v1/alarms", Needs(DataRead), "What is wrong now, or what was", alarms::list)
+            .query(&[
+                ("open", "`true` for what is on or not acknowledged; the others are for the history"),
+                ("from", "RFC 3339; on at this time or later"),
+                ("to", "RFC 3339; on at this time or earlier"),
+                ("about", "`machines` for alarms of tags, `platform` for those of devices and services"),
+                ("subject", "one tag, in full"),
+                ("device", "one device, by its id"),
+                ("before", "an alarm's id, for the ones older than it"),
+            ]),
+        post(Alarms, "/v1/alarms/{id}/acknowledge", Needs(AlarmAcknowledge), "Say that you have seen an alarm", alarms::acknowledge)
+            .example(r#"{"comment": "The belt is being changed"}"#),
+        post(Alarms, "/v1/alarms:acknowledge", Needs(AlarmAcknowledge), "The same for several at once", alarms::acknowledge_many)
+            .example(r#"{"ids": [12, 13]}"#),
+        get(Alarms, "/v1/alarm-rules", Needs(DataRead), "List what is an alarm", alarms::list_rules),
+        post(Alarms, "/v1/alarm-rules", Needs(LineWrite), "Make something an alarm", alarms::create_rule)
+            .example(r#"{"kind": "above", "tag": "plant-1/hall-1/line-2/oven/state/temperature", "limit_value": 80, "deadband": 2, "delay_s": 10, "severity": "critical"}"#),
+        get(Alarms, "/v1/alarm-rules/{id}", Needs(DataRead), "One alarm rule", alarms::get_rule),
+        put(Alarms, "/v1/alarm-rules/{id}", Needs(LineWrite), "Change an alarm rule, or turn it off", alarms::update_rule)
+            .example(r#"{"version": 1, "limit_value": 85}"#),
+        delete(Alarms, "/v1/alarm-rules/{id}", Needs(LineWrite), "Delete an alarm rule; its alarms stay in the history", alarms::delete_rule),
+        get(Alarms, "/v1/code-tables", Needs(DataRead), "List what the codes of the machines mean", alarms::list_code_tables),
+        post(Alarms, "/v1/code-tables", Needs(LineWrite), "Say what the codes of a machine mean", alarms::create_code_table)
+            .example(include_str!("examples/code-table.json")),
+        get(Alarms, "/v1/code-tables/{id}", Needs(DataRead), "One list of codes", alarms::get_code_table),
+        put(Alarms, "/v1/code-tables/{id}", Needs(LineWrite), "Change a list of codes", alarms::update_code_table)
+            .example(r#"{"version": 1, "name": "Ovens"}"#),
+        delete(Alarms, "/v1/code-tables/{id}", Needs(LineWrite), "Delete a list of codes that no rule uses", alarms::delete_code_table),
 
         get(Integrations, "/v1/destinations", Needs(DataRead), "List the systems data can be sent to", integrations::list_destinations),
         post(Integrations, "/v1/destinations", Needs(ConnectionWrite), "Add a destination", integrations::create_destination)

@@ -186,6 +186,8 @@ pub async fn delete(db: &Client, id: i64, version: i64) -> Result<bool, Error> {
             &format!(
                 "WITH c AS (
                    DELETE FROM connections WHERE id = $1 AND version = $2 RETURNING *
+                 ), rules AS (
+                   DELETE FROM alarm_rules WHERE connection_id IN (SELECT id FROM c)
                  ){NOTE}"
             ),
             &[&id, &version],

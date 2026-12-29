@@ -838,6 +838,13 @@ pub enum Action {
     RouteDelete,
     /// How long readings are kept.
     StorageUpdate,
+    AlarmAcknowledge,
+    AlarmRuleCreate,
+    AlarmRuleUpdate,
+    AlarmRuleDelete,
+    CodeTableCreate,
+    CodeTableUpdate,
+    CodeTableDelete,
 }
 
 impl Action {
@@ -865,6 +872,13 @@ impl Action {
             Action::RouteUpdate => "route_update",
             Action::RouteDelete => "route_delete",
             Action::StorageUpdate => "storage_update",
+            Action::AlarmAcknowledge => "alarm_acknowledge",
+            Action::AlarmRuleCreate => "alarm_rule_create",
+            Action::AlarmRuleUpdate => "alarm_rule_update",
+            Action::AlarmRuleDelete => "alarm_rule_delete",
+            Action::CodeTableCreate => "code_table_create",
+            Action::CodeTableUpdate => "code_table_update",
+            Action::CodeTableDelete => "code_table_delete",
         }
     }
 }
