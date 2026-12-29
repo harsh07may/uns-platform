@@ -19,12 +19,38 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use url::Url;
+
+use crate::integrations::{host, is_host, without_secrets};
 use crate::overview::health_is_current;
 
 /// The runtime every install comes with.
 pub const DEFAULT_RUNTIME: &str = "edge";
 
 pub const PROTOCOLS: [&str; 3] = ["opcua", "modbus_tcp", "mqtt"];
+
+/// Every setting a connection can have, of any protocol.
+const SETTINGS: [&str; 19] = [
+    "allow_unencrypted",
+    "broker",
+    "endpoint",
+    "host",
+    "max_registers_per_read",
+    "password_env",
+    "payload",
+    "pointer",
+    "poll_interval_ms",
+    "port",
+    "queue_size",
+    "sampling_interval_ms",
+    "security_mode",
+    "security_policy",
+    "timeout_ms",
+    "topic_filter",
+    "type",
+    "unit_id",
+    "username",
+];
 
 /// One thing a device offers and somebody chose to collect.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -154,6 +180,12 @@ impl Connection {
         self.sealed_password.is_some() || self.settings.get("password_env").is_some()
     }
 
+    /// The settings as the audit trail keeps them, also of a connection that
+    /// was refused because of what is in them.
+    pub fn settings_without_secrets(&self) -> Value {
+        without_secrets(&self.settings, &SETTINGS, address)
+    }
+
     /// Another password has taken its place, or none has.
     pub fn forget_password_env(&mut self) {
         if let Some(settings) = self.settings.as_object_mut() {
@@ -222,6 +254,50 @@ pub fn question(c: &Connection, test: bool, path: Option<&str>) -> Value {
     body
 }
 
+/// An address without the username and password it may hold.
+fn address(url: &Url) -> Option<String> {
+    let host = host(url)?;
+    Some(format!("{}://{host}{}", url.scheme(), url.path()))
+}
+
+/// Whether an address holds more than an address, or is none.
+fn address_problem(settings: &Map<String, Value>) -> Option<&'static str> {
+    const NOT_IN_IT: &str =
+        "a username and password belong in their own fields, not in the address";
+    if settings.get("host").is_some_and(|h| !is_host(h)) {
+        return Some("the host is a name or an IP address by itself");
+    }
+    for (key, schemes, wrong) in [
+        (
+            "endpoint",
+            &["opc.tcp"][..],
+            "the address must look like opc.tcp://host:4840",
+        ),
+        (
+            "broker",
+            &["mqtts", "mqtt"],
+            "the address must look like mqtts://host",
+        ),
+    ] {
+        let Some(typed) = settings.get(key) else {
+            continue;
+        };
+        let typed = typed.as_str().unwrap_or("");
+        let Some(url) = Url::parse(typed)
+            .ok()
+            .filter(|url| schemes.contains(&url.scheme()) && address(url).is_some())
+            .filter(|url| typed.starts_with(&format!("{}://", url.scheme())))
+            .filter(|_| !typed.contains(|c: char| c.is_whitespace() || c.is_control()))
+        else {
+            return Some(wrong);
+        };
+        if !url.username().is_empty() || url.password().is_some() {
+            return Some(NOT_IN_IT);
+        }
+    }
+    None
+}
+
 /// What stops this connection from being saved, in words for the person who is
 /// saving it. The gateway's own rules, applied before it ever sees them.
 pub fn problems(c: &Connection) -> Vec<String> {
@@ -247,6 +323,11 @@ pub fn problems(c: &Connection) -> Vec<String> {
     if settings.contains_key("password") || settings.contains_key("password_sealed") {
         // At once, so that no message below can repeat it.
         out.push("send the password beside the settings, not in them".to_string());
+        return out;
+    }
+    if let Some(problem) = address_problem(settings) {
+        // At once as well: what is checked below repeats what it is about.
+        out.push(problem.to_string());
         return out;
     }
     let has_password = c.has_password();

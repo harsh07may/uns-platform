@@ -99,37 +99,46 @@ impl Destination {
     /// this also leaves out what should not have been sent: a password in an
     /// address, and settings there are none of.
     pub fn settings_without_secrets(&self) -> Value {
-        let Some(settings) = self.settings.as_object() else {
-            return Value::Null;
-        };
-        let bare = |address: &Value| {
-            let address = Url::parse(address.as_str()?).ok()?;
-            Some(format!("{}://{}", address.scheme(), host(&address)?))
-        };
-        settings
-            .iter()
-            .filter(|(key, _)| SETTINGS.contains(&key.as_str()))
-            .map(|(key, value)| {
-                let value = match key.as_str() {
-                    "url" | "broker" => json!(bare(value).unwrap_or_default()),
-                    "host" if !is_host(value) => json!(""),
-                    _ => value.clone(),
-                };
-                (key.clone(), value)
-            })
-            .collect::<Map<_, _>>()
-            .into()
+        without_secrets(&self.settings, &SETTINGS, |address| {
+            Some(format!("{}://{}", address.scheme(), host(address)?))
+        })
     }
 }
 
+/// Settings as they may be stored and shown: those that are `known`, with as
+/// much of each address as `shown` gives.
+pub(crate) fn without_secrets(
+    settings: &Value,
+    known: &[&str],
+    shown: impl Fn(&Url) -> Option<String>,
+) -> Value {
+    let Some(settings) = settings.as_object() else {
+        return Value::Null;
+    };
+    let address = |value: &Value| shown(&Url::parse(value.as_str()?).ok()?);
+    settings
+        .iter()
+        .filter(|(key, _)| known.contains(&key.as_str()))
+        .map(|(key, value)| {
+            let value = match key.as_str() {
+                "url" | "broker" | "endpoint" => json!(address(value).unwrap_or_default()),
+                "host" if !is_host(value) => json!(""),
+                _ => value.clone(),
+            };
+            (key.clone(), value)
+        })
+        .collect::<Map<_, _>>()
+        .into()
+}
+
 /// A name or a number by itself, with nothing before or after it.
-fn is_host(value: &Value) -> bool {
+pub(crate) fn is_host(value: &Value) -> bool {
     value
         .as_str()
         .is_some_and(|h| !h.contains(['/', '@']) && !h.contains(char::is_whitespace))
 }
 
-fn host(address: &Url) -> Option<String> {
+pub(crate) fn host(address: &Url) -> Option<String> {
     let host = address.host_str().filter(|h| !h.is_empty())?;
     Some(match address.port() {
         Some(port) => format!("{host}:{port}"),

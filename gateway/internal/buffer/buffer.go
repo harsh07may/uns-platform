@@ -26,6 +26,7 @@ var (
 	keyBytes    = []byte("bytes")
 	keyDropped  = []byte("dropped")
 	keySetAside = []byte("set_aside")
+	keyAckedAt  = []byte("acked_at")
 	keyNextKey  = []byte("next_key")
 )
 
@@ -55,6 +56,8 @@ type Stats struct {
 	Dropped uint64
 	// SetAside is how many messages were given up on. See Buffer.SetAside.
 	SetAside uint64
+	// AckedAt is when a message was last acknowledged, or zero.
+	AckedAt time.Time
 }
 
 type Buffer struct {
@@ -66,6 +69,7 @@ type Buffer struct {
 	bytes    int64
 	dropped  uint64
 	setAside uint64
+	ackedAt  time.Time
 	nextKey  uint64
 }
 
@@ -98,6 +102,9 @@ func Open(path string, maxBytes int64) (*Buffer, error) {
 		b.bytes = int64(readUint64(meta, keyBytes))
 		b.dropped = readUint64(meta, keyDropped)
 		b.setAside = readUint64(meta, keySetAside)
+		if at := readUint64(meta, keyAckedAt); at > 0 {
+			b.ackedAt = time.Unix(0, int64(at))
+		}
 		b.nextKey = readUint64(meta, keyNextKey)
 		if b.nextKey == 0 {
 			b.nextKey = 1
@@ -260,7 +267,10 @@ func (b *Buffer) remove(keys []uint64, setAside bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	newDepth, newBytes, newSetAside := b.depth, b.bytes, b.setAside
+	newDepth, newBytes, newSetAside, newAckedAt := b.depth, b.bytes, b.setAside, b.ackedAt
+	if !setAside {
+		newAckedAt = time.Now()
+	}
 	err := b.db.Update(func(tx *bolt.Tx) error {
 		queue := tx.Bucket(bucketQueue)
 		for _, key := range keys {
@@ -283,20 +293,25 @@ func (b *Buffer) remove(keys []uint64, setAside bool) error {
 		if err := writeUint64(meta, keySetAside, newSetAside); err != nil {
 			return err
 		}
+		if !newAckedAt.IsZero() {
+			if err := writeUint64(meta, keyAckedAt, uint64(newAckedAt.UnixNano())); err != nil {
+				return err
+			}
+		}
 		return writeUint64(meta, keyBytes, uint64(newBytes))
 	})
 	if err != nil {
 		return err
 	}
 
-	b.depth, b.bytes, b.setAside = newDepth, newBytes, newSetAside
+	b.depth, b.bytes, b.setAside, b.ackedAt = newDepth, newBytes, newSetAside, newAckedAt
 	return nil
 }
 
 func (b *Buffer) Stats() Stats {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return Stats{Depth: b.depth, Bytes: b.bytes, Dropped: b.dropped, SetAside: b.setAside}
+	return Stats{Depth: b.depth, Bytes: b.bytes, Dropped: b.dropped, SetAside: b.setAside, AckedAt: b.ackedAt}
 }
 
 // --- record encoding -------------------------------------------------------

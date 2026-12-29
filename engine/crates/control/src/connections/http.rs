@@ -95,15 +95,9 @@ pub async fn get(State(s): State<Arc<AppState>>, Path(id): Path<i64>) -> Respons
 
 /// What the trail keeps: the connection as it was saved.
 fn document(c: &Connection) -> Value {
-    let mut settings = c.settings.clone();
-    if let Some(settings) = settings.as_object_mut() {
-        // They are refused there, and a refusal is written down too.
-        settings.remove("password");
-        settings.remove("password_sealed");
-    }
     json!({
         "runtime": c.runtime, "key": c.key, "name": c.name, "protocol": c.protocol,
-        "enabled": c.enabled, "settings": settings, "signals": c.signals,
+        "enabled": c.enabled, "settings": c.settings_without_secrets(), "signals": c.signals,
         "has_password": c.has_password(),
     })
 }

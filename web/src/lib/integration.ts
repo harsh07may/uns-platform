@@ -322,6 +322,7 @@ const MEANS: [RegExp, string][] = [
   [/\b403\b|permission denied/i, "It does not let this user write there."],
   [/\b404\b/, "There is nothing at that address. Check all of it, also what comes after the name."],
   [/\b3D000\b|database .* does not exist/i, "There is no database by that name."],
+  [/not a certificate in PEM form/i, "The certificate under Advanced is not one. Paste all of it, from BEGIN CERTIFICATE to END CERTIFICATE."],
   [/x509|certificate/i, "Its certificate is not trusted here. If your company signs its own, add that certificate under Advanced."],
   [/refused TLS|does not support SSL|not support TLS|first record does not look like a TLS/i, "It does not offer encryption. Choose Not encrypted if you accept that."],
 ];

@@ -61,9 +61,16 @@ type Service struct {
 	in  chan mqtt.Delivery
 	ask chan struct{} // the subscription may have to change
 
+	// configured is closed by the first configuration. Until then nothing says
+	// which messages matter, so they and the subscription stay as the broker
+	// has them.
+	configured chan struct{}
+
 	mu      sync.Mutex
 	running *contracts.EgressConfig
 	members map[string]*member
+	// lost: the broker had no session for us, and no route has been told yet.
+	lost bool
 
 	// connected counts connections, so that an answer about an earlier one is
 	// not taken to be about this one. subscription is what the broker holds.
@@ -106,7 +113,8 @@ func New(dir string, open Opener) *Service {
 	return &Service{
 		dir: dir, open: open, put: (*Route).Put, retry: time.Second,
 		in: make(chan mqtt.Delivery, inFlight), ask: make(chan struct{}, 1),
-		members: map[string]*member{},
+		configured: make(chan struct{}),
+		members:    map[string]*member{},
 		// Ids must not repeat those of the last run, some of whose messages
 		// can still be on their way. MQTT's largest is 268,435,455.
 		lastID: int(time.Now().UnixMilli()/100) % 268_000_000,
@@ -169,6 +177,14 @@ func (s *Service) Apply(c *contracts.EgressConfig) error {
 			s.forget(key)
 			delete(s.members, key)
 		}
+	}
+	if s.running == nil {
+		if s.lost {
+			for _, m := range s.members {
+				s.startOver(m)
+			}
+		}
+		close(s.configured)
 	}
 	s.running = c
 	s.askAgain()
@@ -263,6 +279,7 @@ func (s *Service) Connected(sessionPresent bool) {
 	s.connected++
 	s.subscription = unknown
 	if !sessionPresent {
+		s.lost = s.running == nil
 		for _, m := range s.members {
 			s.startOver(m)
 		}
@@ -280,8 +297,13 @@ func (s *Service) askAgain() {
 // Take hands over a message. It is acknowledged later, or never.
 func (s *Service) Take(d mqtt.Delivery) { s.in <- d }
 
-// Run takes messages in until ctx ends.
+// Run takes messages in from the first configuration until ctx ends.
 func (s *Service) Run(ctx context.Context, broker Broker) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-s.configured:
+	}
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { s.follow(ctx, broker) })

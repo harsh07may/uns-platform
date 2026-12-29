@@ -61,6 +61,7 @@ test("how a route is doing", () => {
   const status = (state: string) => ({ state, detail: null, since: null });
   assert.equal(waits({ waiting: 3, delay_s: 7, status: status("sending") }), "Up to date");
   assert.equal(waits({ waiting: 1200, delay_s: 600, status: status("failing") }), "1,200 waiting, the oldest for 10 min");
+  assert.match(plainlySent("the certificate of its authority is not a certificate in PEM form"), /BEGIN CERTIFICATE/);
   assert.match(plainlySent("401 Unauthorized"), /did not accept/);
   assert.match(plainlySent("dial tcp: lookup hq: no such host"), /no system by that name/);
   assert.equal(plainlySent("the device is on fire"), "the device is on fire");

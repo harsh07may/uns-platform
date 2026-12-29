@@ -93,8 +93,9 @@ func OpenRoute(path string, settings contracts.Route, to Destination) (*Route, e
 	}
 	return &Route{
 		settings: settings, queue: queue, to: to,
-		wake:      make(chan struct{}, 1),
-		firstWait: firstWait, longestWait: longestWait,
+		deliveredAt: queue.Stats().AckedAt,
+		wake:        make(chan struct{}, 1),
+		firstWait:   firstWait, longestWait: longestWait,
 	}, nil
 }
 

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -358,6 +359,24 @@ func TestMessagesBeforeTheConfigurationGoToTheRoutesOfTheLastOne(t *testing.T) {
 	p.start(true)
 	p.send("plant-1/a", nil)
 	arrives(t, p.at("d1"), []string{"plant-1/a"})
+}
+
+// Without a configuration there is nothing to say which messages matter, and
+// the broker still has them.
+func TestNothingIsAcknowledgedBeforeTheFirstConfiguration(t *testing.T) {
+	for _, session := range []bool{true, false} {
+		p := newPlant(t, t.TempDir())
+		p.start(session)
+		var acked atomic.Bool
+		p.send("plant-1/a", func() { acked.Store(true) })
+		time.Sleep(30 * time.Millisecond)
+		if acked.Load() || len(p.asked()) != 0 {
+			t.Fatalf("acknowledged %v, asked the broker for %v", acked.Load(), p.asked())
+		}
+		p.apply(routes(1, line{"r1", "d1", "plant-1/#", false}))
+		arrives(t, p.at("d1"), []string{"plant-1/a"})
+		eventually(t, "acknowledged", acked.Load)
+	}
 }
 
 func TestADeletedRoutesQueueGoesAndAnOffOnesStays(t *testing.T) {
