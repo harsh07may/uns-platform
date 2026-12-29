@@ -33,6 +33,11 @@ reach the machine. The platform starts empty, and healthy.
   say what kind it is, where it is and what to collect. Then turn its signals
   into a line under **Lines**. Values arrive in the **Data Catalog** within
   seconds; nothing is restarted.
+- **Sending data to another system.** Under **Integrations**, choose **Send data
+  somewhere**: a web address (webhook), a PostgreSQL database or another MQTT
+  broker, and which part of the catalog goes there. While the other system is
+  away its values wait on disk, and the page says for how long and why. What
+  the other system receives is below.
 - **An OPC UA server or MQTT broker without encryption** is refused, and many
   older ones offer none, until somebody chooses **Not encrypted** for that device. The
   audit trail keeps who did. Modbus TCP has no encryption to ask for, so it is
@@ -64,6 +69,22 @@ with `uns-platform_timescale-data`: the database cannot be opened without it.
 `make up` and `make down` are the same commands, for a machine with `make`. The
 console is served over plain http: put it behind something that does HTTPS, and
 set `CONTROL_SECURE_COOKIES=true`, before people sign in across a network.
+
+### What another system receives
+
+Every value under the chosen folder, starting with the current one of each tag.
+Events are not sent.
+
+| To | As |
+| --- | --- |
+| A webhook | A `POST` with a JSON list, by default `[{"path", "value", "ts", "quality"}, …]`. Any 2xx answer means it was received. |
+| PostgreSQL | One row per value in `uns_values` (`topic`, `ts`, `seq`, `number`, `text`, `quality`, `unit`), a table that is made when it is not there. |
+| MQTT | One message per value on the same topic, with a prefix in front if you give one. |
+
+A value can arrive twice after an interruption, never not at all while there is
+room on disk. `topic`, `ts` and `seq` together tell a repeat from a new value.
+PostgreSQL does that by itself; a webhook or a broker gets `seq` when the route
+sends **the platform's own message**, under Advanced.
 
 ## Layout
 

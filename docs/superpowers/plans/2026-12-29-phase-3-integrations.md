@@ -206,9 +206,9 @@ A route's status is one of `off`, `pending`, `refused`, `not_running` (egress is
 
 **Files:** `e2e/integrations_test.go`, `deploy/compose.test.yml`.
 
-- [ ] `TestAnOutageLosesNothing`: over the API, route `demo/lab/#` to a webhook on the host and to a second database on the test server (the test stack alone puts egress on the default network for this). Stop the webhook, keep values coming, restart egress in the middle, start the webhook again. Both hold every `(topic, ts, seq)` that history has for that time; the database's route never fell behind
-- [ ] It fails when the worker acknowledges before sending
-- [ ] Commit
+- [x] `TestAnOutageLosesNothing`: over the API, route `demo/lab/#` to a webhook on the host and to a second database on the test server (the test stack alone puts egress on the default network for this). Stop the webhook, keep values coming, restart egress in the middle, start the webhook again. Both hold every `(topic, ts, seq)` that history has for that time; the database's route never fell behind
+- [x] It fails when the worker acknowledges before sending
+- [x] Commit
 
 ## Part C: the console
 
@@ -218,17 +218,17 @@ A route's status is one of `off`, `pending`, `refused`, `not_running` (egress is
 
 Addresses: `/integrations`, `/integrations/new`, `/integrations/routes/{id}`, `/integrations/destinations/{id}`. The sidebar link is under Lines.
 
-- [ ] Failing tests in `integration.ts`: what each kind asks for and its defaults; the address as typed, read the way a device's is; problems beside their fields; `filterOf(folder | tag)`; how many tags a filter covers now; a word and colour for each status; the delay in words; reasons in plain words, sharing `plainly`
-- [ ] The list. Each route: name, what it sends, where to, state, delay, waiting, last error. Below it, the destinations. Empty, it says what this is for and has one button, **Send data somewhere**
-- [ ] Adding, one question at a time: where to (one there is, or a new one with Test), what (a folder or a tag from the tree, with the number of tags), name. Format, batch size and interval are under Advanced with their defaults
-- [ ] A route's page: state and reason, the same settings, turn off or on, delete. Set-aside and dropped counts appear only when they are not zero, each with a sentence on what it means. It says that events are not sent (D7), and that values which change while a route is off are not sent later
-- [ ] A viewer sees everything and changes nothing
-- [ ] Mutations on `integration.ts`; commit
+- [x] Failing tests in `integration.ts`: what each kind asks for and its defaults; the address as typed, read the way a device's is; problems beside their fields; `filterOf(folder | tag)`; how many tags a filter covers now; a word and colour for each status; the delay in words; reasons in plain words, sharing `plainly`
+- [x] The list. Each route: name, what it sends, where to, state, delay, waiting, last error. Below it, the destinations. Empty, it says what this is for and has one button, **Send data somewhere**
+- [x] Adding, one question at a time: where to (one there is, or a new one with Test), what (a folder or a tag from the tree, with the number of tags), name. Format, batch size and interval are under Advanced with their defaults
+- [x] A route's page: state and reason, the same settings, turn off or on, delete. Set-aside and dropped counts appear only when they are not zero, each with a sentence on what it means. It says that events are not sent (D7), and that values which change while a route is off are not sent later
+- [x] A viewer sees everything and changes nothing
+- [x] Mutations on `integration.ts`; commit
 
 ### Task C2: the whole way through
 
-- [ ] In a browser, from an empty install with a device and a line: send a folder to a webhook and to PostgreSQL, stop the webhook, see the route fail with a reason and its delay grow, start it, see it catch up. No terminal but for the webhook itself
-- [ ] `README.md`, `CLAUDE.md` (known gaps) and the strategy's Phase 3 say what is now true
+- [x] In a browser, from an empty install with a device and a line: send a folder to a webhook and to PostgreSQL, stop the webhook, see the route fail with a reason and its delay grow, start it, see it catch up. No terminal but for the webhook itself
+- [x] `README.md`, `CLAUDE.md` (known gaps) and the strategy's Phase 3 say what is now true
 - [ ] Commit; show the screens to Harsh before the pull request
 
 ## Not in this plan

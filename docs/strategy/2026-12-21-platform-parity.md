@@ -202,7 +202,7 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
   picks two signals, puts them in a model and sees values in the tree —
   without leaving the browser.
 
-### Phase 3 — Integrations: UI onboarding for northbound (≈ 3 weeks) — *plan written*
+### Phase 3 — Integrations: UI onboarding for northbound (≈ 3 weeks) — *built*
 
 - Integration connections in the same table: **MQTT** (external broker),
   **HTTP webhook**, **PostgreSQL**. Each with Test. Kafka is left for Phase 7.
@@ -212,7 +212,8 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
   subscribes to the routed subtrees, delivers at-least-once, buffers to disk
   while a destination is down, reports lag, failures and a dead-letter count
   on `_meta/egress/health`.
-- Console: *Connect → Integrations*, per-route lag and last error.
+- Console: *Integrations*, per-route lag and last error. Values are sent and
+  events are not: Phase 4 decides that together with alarms.
 - Done when: a user routes `demo/lab/#` to a webhook and to Postgres from the
   UI, kills the webhook, restores it, and loses nothing.
 
