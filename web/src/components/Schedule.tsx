@@ -57,8 +57,8 @@ export function Schedule({
   if (readings.length === 0 && root === "") {
     return (
       <p className="empty">
-        There is no data yet. <b>Onboarding</b> has the steps: add a device, then turn its signals
-        into a line.
+        There is no data yet. Add a device under <b>Devices</b>, then turn its signals
+        into a line under <b>Lines</b>.
       </p>
     );
   }

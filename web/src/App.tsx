@@ -10,7 +10,6 @@ import { Admin } from "./components/admin/Admin";
 import { useSession, type Session } from "./data/useSession";
 import { causes, sourcesOf } from "./lib/cause";
 import { statusWord } from "./lib/connection";
-import { progress } from "./lib/onboarding";
 import { pathOf, type Page, type Route } from "./lib/route";
 import { when } from "./lib/when";
 import { branchToShow, buildTree, leavesUnder, nodeAt } from "./lib/tree";
@@ -20,7 +19,6 @@ import { NewConnection } from "./components/connections/NewConnection";
 import { Header } from "./components/Header";
 import { Lines } from "./components/Lines";
 import { Namespace } from "./components/Namespace";
-import { Onboarding, OnboardingStep } from "./components/Onboarding";
 import { Schedule } from "./components/Schedule";
 import { Sources } from "./components/Sources";
 import { TagDetail } from "./components/TagDetail";
@@ -30,7 +28,8 @@ import { SignIn } from "./components/SignIn";
 import { Setup } from "./components/Setup";
 
 const TITLES: Record<Page, string> = {
-  onboarding: "Onboarding",
+  devices: "Devices",
+  lines: "Lines",
   monitor: "Data Catalog",
   admin: "Admin",
 };
@@ -64,13 +63,17 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
   const connections = useConnections(lost);
   const devices = connections.list ?? [];
   const device = useMemo(() => deviceOf(lost), [lost]);
+  // In the order a plant is set up: a line is made from the signals of a
+  // device, and its values are there to look at after that.
   const places: Route[] = [
-    { page: "onboarding", at: "steps" },
+    { page: "devices", at: "list" },
+    { page: "lines" },
     { page: "monitor" },
     ...(can(session.me, "user:admin") ? ([{ page: "admin", section: "people" }] as const) : []),
   ];
   const attention: Partial<Record<Page, number>> = {
-    onboarding: (lines.view?.attention ?? 0) + devices.filter((c) => statusWord(c.status.state)[0] === "bad").length,
+    lines: lines.view?.attention,
+    devices: devices.filter((c) => statusWord(c.status.state)[0] === "bad").length,
   };
   const destinations: Destination<Page>[] = places.map((place) => ({
     id: place.page,
@@ -79,7 +82,6 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
     href: pathOf(place),
     attention: attention[place.page] ?? 0,
   }));
-  const steps = progress(connections.list?.length ?? null, lines.view?.rows.length ?? null);
   const tree = useMemo(() => buildTree(snapshot.readings), [snapshot.readings]);
 
   const [picked, setPicked] = useState<string | null>(null);
@@ -135,76 +137,43 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
 
       </div>
 
-      {route.page === "onboarding" && route.at === "steps" ? (
-        <Onboarding>
-          {/* One thing at a time: a line being edited has the page to itself. */}
-          {models.draft === null ? (
-            <OnboardingStep
-              number={1}
-              title="Connect your devices"
-              about="A PLC, a meter or an MQTT broker, and what to collect from it."
-              progress={steps.devices}
-            >
-              <ConnectionList
-                connections={connections}
-                canWrite={can(session.me, "connection:write")}
-                onAdd={() => go({ page: "onboarding", at: "new" })}
-                onOpen={(id) => go({ page: "onboarding", at: id })}
-              />
-            </OnboardingStep>
-          ) : null}
-          <OnboardingStep
-            number={2}
-            title="Set up your lines"
-            about="A line gives the signals names, units and a place people know."
-            progress={steps.lines}
-          >
-            {/* What it says while it reads, or why it could not, still shows. */}
-            {steps.lines === "later" && lines.view !== null ? null : (
-              <Lines
-                view={lines.view}
-                failure={lines.failure}
-                editor={models}
-                devices={devices}
-                onRead={(id) => connections.get(id).then((r) => (r.ok ? r.data : null))}
-                site={snapshot.site}
-                onCatalog={() => go({ page: "monitor" })}
-                canWrite={can(session.me, "line:write")}
-              />
-            )}
-          </OnboardingStep>
-          {models.draft === null ? (
-            <OnboardingStep
-              number={3}
-              title="See your data"
-              about="The values of every running line, with their history, are in the Data Catalog."
-              progress={steps.data}
-            >
-              {steps.data === "later" ? null : (
-                <button type="button" className="form__cancel" onClick={() => go({ page: "monitor" })}>
-                  Open the Data Catalog
-                </button>
-              )}
-            </OnboardingStep>
-          ) : null}
-        </Onboarding>
+      {tab === "lines" ? (
+        <Lines
+          view={lines.view}
+          failure={lines.failure}
+          editor={models}
+          devices={devices}
+          onRead={(id) => connections.get(id).then((r) => (r.ok ? r.data : null))}
+          site={snapshot.site}
+          onCatalog={() => go({ page: "monitor" })}
+          canWrite={can(session.me, "line:write")}
+        />
       ) : null}
-      {route.page === "onboarding" && route.at === "new" ? (
+
+      {route.page === "devices" && route.at === "list" ? (
+        <ConnectionList
+          connections={connections}
+          canWrite={can(session.me, "connection:write")}
+          onAdd={() => go({ page: "devices", at: "new" })}
+          onOpen={(id) => go({ page: "devices", at: id })}
+        />
+      ) : null}
+      {route.page === "devices" && route.at === "new" ? (
         <NewConnection
           device={device}
           create={connections.create}
-          onDone={(id) => go({ page: "onboarding", at: id })}
-          onCancel={() => go({ page: "onboarding", at: "steps" })}
+          onDone={(id) => go({ page: "devices", at: id })}
+          onCancel={() => go({ page: "devices", at: "list" })}
         />
       ) : null}
-      {route.page === "onboarding" && typeof route.at === "number" ? (
+      {route.page === "devices" && typeof route.at === "number" ? (
         <ConnectionPage
           key={route.at}
           id={route.at}
           connections={connections}
           canWrite={can(session.me, "connection:write")}
           onUnauthorised={lost}
-          onGone={() => go({ page: "onboarding", at: "steps" })}
+          onGone={() => go({ page: "devices", at: "list" })}
         />
       ) : null}
 
@@ -219,7 +188,7 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
 
       {/* Rendered conditionally rather than hidden: `.shell` sets `display`,
           which beats the `hidden` attribute, so a hidden shell was drawn
-          underneath the other pages. The tab's state lives up here, so
+          underneath the lines table. The tab's state lives up here, so
           unmounting it loses nothing. */}
       {tab === "monitor" ? (
         <div className="shell">
@@ -265,7 +234,7 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
                   <b>{c.name}</b> is {statusWord(c.status.state)[1].toLowerCase()}
                   {c.status.since ? <> since {when(c.status.since)}</> : null}, and{" "}
                   {tags === 1 ? "one tag here comes" : `${tags} tags here come`} from it.{" "}
-                  <button type="button" className="link" onClick={() => go({ page: "onboarding", at: c.id })}>
+                  <button type="button" className="link" onClick={() => go({ page: "devices", at: c.id })}>
                     Look at it
                   </button>
                 </span>
@@ -283,7 +252,7 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
               <TagDetail reading={open} onClose={() => setOpenTag(null)} onUnauthorised={lost} />
             ) : null}
 
-            <Sources sources={sourcesOf(readings, devices)} onOpen={(id) => go({ page: "onboarding", at: id })} />
+            <Sources sources={sourcesOf(readings, devices)} onOpen={(id) => go({ page: "devices", at: id })} />
           </main>
         </div>
       ) : null}

@@ -48,7 +48,7 @@ export function Lines({
   canWrite: boolean;
 }) {
   return (
-    <div className="stack">
+    <main className="page">
       <div className="page__bar">
         <div className="facts">
           {view ? (
@@ -177,9 +177,9 @@ export function Lines({
 
       {canWrite && editor.draft !== null ? (
         <section className="card">
-          <h3 className="card__title">
+          <h2 className="card__title">
             {editor.base === null ? "A new line" : editor.base.root}
-          </h3>
+          </h2>
           <ModelForm
             editor={editor}
             devices={devices}
@@ -188,6 +188,6 @@ export function Lines({
           />
         </section>
       ) : null}
-    </div>
+    </main>
   );
 }

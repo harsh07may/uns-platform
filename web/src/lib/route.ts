@@ -3,9 +3,9 @@
 export type AdminSection = "people" | "tokens" | "runtimes" | "storage" | "audit" | "api";
 
 export type Route =
+  | { page: "devices"; at: "list" | "new" | number }
+  | { page: "lines" }
   | { page: "monitor" }
-  /** The steps, adding a device, or one device. */
-  | { page: "onboarding"; at: "steps" | "new" | number }
   | { page: "admin"; section: AdminSection };
 
 export type Page = Route["page"];
@@ -17,9 +17,9 @@ const SECTIONS: readonly string[] = ["people", "tokens", "runtimes", "storage", 
 export function routeOf(pathname: string): Route {
   const [page, rest, which = ""] = pathname.split("/").filter((s) => s.length > 0);
   if (page === "onboarding") {
-    if (rest !== "devices") return { page, at: "steps" };
-    if (which === "new") return { page, at: "new" };
-    return { page, at: /^\d+$/.test(which) ? Number(which) : "steps" };
+    if (rest === "lines") return { page: "lines" };
+    if (which === "new") return { page: "devices", at: "new" };
+    return { page: "devices", at: /^\d+$/.test(which) ? Number(which) : "list" };
   }
   if (page === "admin") {
     return { page, section: SECTIONS.includes(rest ?? "") ? (rest as AdminSection) : "people" };
@@ -29,10 +29,12 @@ export function routeOf(pathname: string): Route {
 
 export function pathOf(route: Route): string {
   switch (route.page) {
+    case "devices":
+      return route.at === "list" ? "/onboarding/devices" : `/onboarding/devices/${route.at}`;
+    case "lines":
+      return "/onboarding/lines";
     case "monitor":
       return "/monitor";
-    case "onboarding":
-      return route.at === "steps" ? "/onboarding" : `/onboarding/devices/${route.at}`;
     case "admin":
       return route.section === "people" ? "/admin" : `/admin/${route.section}`;
   }

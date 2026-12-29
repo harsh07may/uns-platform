@@ -17,27 +17,27 @@ export function ConnectionList({
 }) {
   if (list === null) {
     return (
-      <div className="stack">
+      <main className="page">
         <p className="lines__empty">{failure ? `The devices could not be read: ${failure.error}` : "Reading…"}</p>
-      </div>
+      </main>
     );
   }
   if (list.length === 0) {
     return (
-      <div className="stack">
+      <main className="page">
         <section className="card nothing">
-          <h3>No devices yet</h3>
+          <h2>No devices yet</h2>
           <p>
             Connect a PLC, a meter or an MQTT broker, and choose what to collect from it.
             {canWrite ? " It takes four short steps." : " Somebody with the editor role can do that."}
           </p>
           {canWrite ? <button type="button" className="form__publish" onClick={onAdd}>Add a device</button> : null}
         </section>
-      </div>
+      </main>
     );
   }
   return (
-    <div className="stack">
+    <main className="page">
       <div className="page__bar">
         <div className="facts"><span className="fact"><b>{list.length}</b> {list.length === 1 ? "device" : "devices"}</span></div>
         {canWrite ? <button type="button" className="form__publish" onClick={onAdd}>Add a device</button> : null}
@@ -70,6 +70,6 @@ export function ConnectionList({
           </tbody>
         </table>
       </div>
-    </div>
+    </main>
   );
 }
