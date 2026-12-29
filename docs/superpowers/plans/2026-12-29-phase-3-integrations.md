@@ -87,10 +87,10 @@ A **destination** is somewhere data can be sent: a kind, an address, a password.
 
 **Produces:** `browsesAtOnce(d: Draft, stored: boolean): boolean`: true for a new device, or a stored one with no signals.
 
-- [ ] Failing test for the three cases
-- [ ] A stored device shows what is chosen and a button, "Choose more signals", which opens the list. Once open, it is not asked again while the page is open
-- [ ] In a browser: opening a stored OPC UA device sends no `:browse` request, and the button sends one
-- [ ] Commit
+- [x] Failing test for the three cases
+- [x] A stored device shows what is chosen and a button, "Choose more signals", which opens the list. Once open, it is not asked again while the page is open
+- [x] In a browser: opening a stored OPC UA device sends no `:browse` request, and the button sends one
+- [x] Commit
 
 ## Part B: the service
 
