@@ -1,5 +1,5 @@
 # The edge runtime, compiled in the container. See engine.Dockerfile.
-FROM golang:1.24-bookworm AS build
+FROM golang:1.26-bookworm AS build
 WORKDIR /src
 COPY gateway .
 ARG VERSION=dev

@@ -1,6 +1,6 @@
 module uns/gateway
 
-go 1.24.0
+go 1.26.0
 
 require (
 	github.com/HdrHistogram/hdrhistogram-go v1.1.2

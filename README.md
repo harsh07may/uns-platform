@@ -90,7 +90,7 @@ every service's port published for the tests. It is for a developer's machine,
 never for a plant. It uses port 8088 too, so stop one before starting the other
 (or give the product another `UNS_PORT`); their data is separate.
 
-Needs Docker, Go 1.24+, a Rust toolchain, Node 20+, and `cargo-typify`
+Needs Docker, Go 1.26+, a Rust toolchain, Node 20+, and `cargo-typify`
 (`make tools`).
 
 ```bash
