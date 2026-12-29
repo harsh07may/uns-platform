@@ -65,10 +65,10 @@ A **destination** is somewhere data can be sent: a kind, an address, a password.
 
 **Files:** `schemas/discovery-request.schema.json` (`mqtt_connection.topic_filter` optional) and what it generates; `gateway/internal/mqttin/browse.go`, `gateway/internal/contracts/discovery.go`; `engine/crates/contracts` (its discovery rules), `engine/crates/control/src/connections/http.rs`; `web/src/lib/connection.ts`.
 
-- [ ] Failing tests. Go: `TestCheckWithoutATopicSubscribesToNothing` (the broker sees a connect and no SUBSCRIBE), `TestBrowseWithoutATopicIsRefused`. Rust: `a_broker_can_be_tested_before_its_topics_are_chosen` (and saving it without topics is still refused). Web: `settingsOf` leaves `topic_filter` out when none is typed
-- [ ] Implement; `connection-test` is gone from the repository
-- [ ] Mutation: subscribe to `#` when no topic is given
-- [ ] Commit
+- [x] Failing tests. Go: `TestCheckWithoutATopicSubscribesToNothing` (the broker sees a connect and no SUBSCRIBE), `TestBrowseWithoutATopicIsRefused`. Rust: `a_broker_can_be_tested_before_its_topics_are_chosen` (and saving it without topics is still refused). Web: `settingsOf` leaves `topic_filter` out when none is typed
+- [x] Implement; `connection-test` is gone from the repository
+- [x] Mutation: subscribe to `#` when no topic is given
+- [x] Commit
 
 ### Task A2: "Not connected" says why
 

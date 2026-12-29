@@ -108,7 +108,7 @@
       "description": "A foreign broker to observe. Discovery here is observation, not enumeration: MQTT has no way to ask a broker what topics exist, so the gateway subscribes to the filter for a bounded window and reports what actually arrived. A topic that is quiet during the window is not discovered, which is a property of the protocol and is said plainly in the UI rather than worked around.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["broker_url", "topic_filter"],
+      "required": ["broker_url"],
       "properties": {
         "broker_url": {
           "type": "string",
@@ -118,7 +118,7 @@
         "topic_filter": {
           "type": "string",
           "minLength": 1,
-          "description": "What to subscribe to while observing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery."
+          "description": "What to subscribe to while observing. A browse needs one; a `connect` may leave it out, because a broker can be tried before anybody has chosen its topics, and then subscribes to nothing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery."
         },
         "username": {
           "type": "string",

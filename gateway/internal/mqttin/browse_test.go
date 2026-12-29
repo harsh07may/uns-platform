@@ -18,7 +18,7 @@ func browseRequest(filter string) contracts.DiscoveryRequest {
 		Protocol:      contracts.DiscoveryRequestProtocolMqtt,
 		Mqtt: &contracts.MqttConnection{
 			BrokerUrl:   "mqtts://sensors.site-b.example:8883",
-			TopicFilter: filter,
+			TopicFilter: &filter,
 		},
 	}
 }

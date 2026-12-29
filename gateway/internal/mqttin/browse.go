@@ -48,7 +48,8 @@ func (d Driver) Browse(ctx context.Context, req contracts.DiscoveryRequest) ([]d
 	})
 }
 
-// Check connects, subscribes to the filter and leaves again.
+// Check connects, subscribes to the filter if there is one yet, and leaves
+// again.
 func (d Driver) Check(ctx context.Context, req contracts.DiscoveryRequest) error {
 	_, err := d.observe(ctx, req, func(*contracts.MqttConnection) time.Duration { return 0 })
 	return err
@@ -115,6 +116,10 @@ func (d Driver) observe(
 		ConnectPassword:               []byte(password),
 		TlsCfg:                        tlsConfig(u.Hostname()),
 		OnConnectionUp: func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
+			if m.TopicFilter == nil {
+				once.Do(func() { close(connected) })
+				return
+			}
 			sub, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
 			if _, err := cm.Subscribe(sub, &paho.Subscribe{
@@ -122,9 +127,9 @@ func (d Driver) observe(
 				// nothing an acknowledgement would protect, and asking a
 				// foreign broker to track deliveries for a window we are about
 				// to close is being a bad guest.
-				Subscriptions: []paho.SubscribeOptions{{Topic: m.TopicFilter, QoS: 0}},
+				Subscriptions: []paho.SubscribeOptions{{Topic: *m.TopicFilter, QoS: 0}},
 			}); err != nil {
-				refuse(fmt.Errorf("the broker refused to send %q: %w", m.TopicFilter, err))
+				refuse(fmt.Errorf("the broker refused to send %q: %w", *m.TopicFilter, err))
 				return
 			}
 			// The window starts when the subscription is made, not when the
@@ -172,8 +177,8 @@ func (d Driver) observe(
 			return nil, fmt.Errorf("source %s: %w", req.SourceId, *why)
 		}
 		return nil, fmt.Errorf(
-			"source %s: %s did not accept a subscription to %q within the time allowed",
-			req.SourceId, m.BrokerUrl, m.TopicFilter)
+			"source %s: %s did not accept a connection within the time allowed",
+			req.SourceId, m.BrokerUrl)
 	}
 
 	select {

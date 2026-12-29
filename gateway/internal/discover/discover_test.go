@@ -31,9 +31,10 @@ func request(protocol contracts.DiscoveryRequestProtocol) contracts.DiscoveryReq
 			SecurityMode:   contracts.OpcuaConnectionSecurityModeSignAndEncrypt,
 		}
 	case contracts.DiscoveryRequestProtocolMqtt:
+		filter := "site-b/#"
 		r.Mqtt = &contracts.MqttConnection{
 			BrokerUrl:   "mqtts://sensors.site-b.example:8883",
-			TopicFilter: "site-b/#",
+			TopicFilter: &filter,
 		}
 	}
 	return r

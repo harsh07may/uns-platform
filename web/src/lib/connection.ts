@@ -238,7 +238,7 @@ export function settingsOf(d: Draft, stored: Record<string, unknown> = {}): Reco
   } else {
     out.broker = `${d.encrypted ? "mqtts" : "mqtt"}://${host}:${port}${path}`;
     // Asked for in a later step, and a broker can be tried before it.
-    out.topic_filter = d.topics.trim() || "connection-test";
+    if (d.topics.trim().length > 0) out.topic_filter = d.topics.trim();
     out.payload = d.payload;
     if (d.payload !== "raw_string") out.type = d.type;
     if (d.payload === "json_pointer") out.pointer = pointerOf(d.pointer) || "/value";

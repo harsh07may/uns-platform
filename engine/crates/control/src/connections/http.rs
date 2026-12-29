@@ -16,8 +16,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{
-    compile, key_for, password_goes_elsewhere, problems, question, status, store, Connection,
-    Retained, Runtime, Signal,
+    compile, key_for, password_goes_elsewhere, problems, problems_to_try, question, status, store,
+    Connection, Retained, Runtime, Signal,
 };
 use crate::discover;
 use crate::http::AppState;
@@ -455,7 +455,11 @@ async fn ask(
         }
     }
     set_password(s, &mut c, b.password)?;
-    found.extend(problems(&c));
+    found.extend(if is_test {
+        problems_to_try(&c)
+    } else {
+        problems(&c)
+    });
     if !found.is_empty() {
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,

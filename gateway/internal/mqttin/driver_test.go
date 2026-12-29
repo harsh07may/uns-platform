@@ -462,7 +462,7 @@ func TestAStoredPasswordReachesTheBroker(t *testing.T) {
 	// The same to test it before it is saved.
 	req := contracts.DiscoveryRequest{
 		SourceId: "test", Protocol: contracts.DiscoveryRequestProtocolMqtt,
-		Mqtt: &contracts.MqttConnection{BrokerUrl: broker.url(), TopicFilter: "site-b/#",
+		Mqtt: &contracts.MqttConnection{BrokerUrl: broker.url(), TopicFilter: ptr("site-b/#"),
 			Username: &user, PasswordSealed: &v.Cases[1].Sealed, AllowUnencrypted: true},
 	}
 	if err := (mqttin.Driver{Passwords: key}).Check(t.Context(), req); err != nil {
@@ -480,7 +480,8 @@ func TestAConnectionTestSaysWhyItFailed(t *testing.T) {
 	defer cancel()
 	err := mqttin.Driver{AllowInsecure: true}.Check(ctx, contracts.DiscoveryRequest{
 		SourceId: "test", Protocol: contracts.DiscoveryRequestProtocolMqtt,
-		Mqtt: &contracts.MqttConnection{BrokerUrl: "mqtt://127.0.0.1:1", TopicFilter: "site-b/#"},
+		Mode: contracts.DiscoveryRequestModeConnect,
+		Mqtt: &contracts.MqttConnection{BrokerUrl: "mqtt://127.0.0.1:1", TopicFilter: ptr("site-b/#")},
 	})
 	if err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Errorf("got %v, want connection refused", err)

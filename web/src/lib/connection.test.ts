@@ -60,6 +60,11 @@ test("a sign-in needs both halves, and a stored password need not be typed again
   assert.equal(passwordOf(opcua(), false), undefined);
 });
 
+test("a broker is tried before its topics are chosen, and none is made up for it", () => {
+  assert.equal("topic_filter" in settingsOf({ ...blank("mqtt"), address: "b", topics: " " }), false);
+  assert.equal(settingsOf({ ...blank("mqtt"), address: "b", topics: " plant/# " }).topic_filter, "plant/#");
+});
+
 test("a default is left to the runtime, and a wrong number is said", () => {
   const d = { ...blank("modbus_tcp"), address: "m", advanced: { unit_id: "7", timeout_ms: " " } };
   assert.deepEqual(settingsOf(d), { host: "m", port: 502, unit_id: 7 });

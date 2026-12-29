@@ -1,0 +1,10 @@
+{
+  "gateway_id": "edge",
+  "correlation_id": "b7f1c2d3e4a5b6c7",
+  "source_id": "test",
+  "protocol": "mqtt",
+  "mode": "connect",
+  "mqtt": {
+    "broker_url": "mqtts://broker.site-b.example:8883"
+  }
+}

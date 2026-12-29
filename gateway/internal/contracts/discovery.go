@@ -34,17 +34,28 @@ import (
 // that has never been through configuration validation. Observing `raw/#` on
 // this platform's own broker is not device discovery; it is reading back the
 // gateway's own output and offering it as tags to collect.
+//
+// **A browse of a broker says what to listen to.** A connect need not: it is
+// how a broker is tried before anybody has chosen its topics.
 func ValidateDiscoveryRequest(r DiscoveryRequest) error {
 	if err := exactlyOneConnectionBlock(r); err != nil {
 		return err
 	}
 	if r.Mqtt != nil {
-		if prefix, bad := matchesReserved(r.Mqtt.TopicFilter); bad {
+		if r.Mqtt.TopicFilter == nil {
+			if r.Mode == DiscoveryRequestModeConnect {
+				return nil
+			}
+			return fmt.Errorf(
+				"source %s: say which topics to listen to; a broker cannot say what it carries",
+				r.SourceId)
+		}
+		if prefix, bad := matchesReserved(*r.Mqtt.TopicFilter); bad {
 			return fmt.Errorf(
 				"source %s: topic_filter %q can match this platform's own %s "+
 					"namespace; observing that is not device discovery, it is "+
 					"reading back this gateway's own output",
-				r.SourceId, r.Mqtt.TopicFilter, prefix)
+				r.SourceId, *r.Mqtt.TopicFilter, prefix)
 		}
 	}
 	return nil
