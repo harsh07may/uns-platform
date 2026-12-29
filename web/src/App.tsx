@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useConnections } from "./data/useConnections";
 import { deviceOf } from "./data/useDevice";
+import { useIntegrations } from "./data/useIntegrations";
 import { useLines } from "./data/useLines";
 import { useModelEditor } from "./data/useModelEditor";
 import { useOverview, type Snapshot } from "./data/useOverview";
@@ -11,6 +12,7 @@ import { Admin } from "./components/admin/Admin";
 import { useSession, type Session } from "./data/useSession";
 import { causes, sourcesOf } from "./lib/cause";
 import { statusWord } from "./lib/connection";
+import { troubled } from "./lib/integration";
 import { brought, opened, type View } from "./lib/live";
 import { pathOf, type Page, type Route } from "./lib/route";
 import { when } from "./lib/when";
@@ -20,6 +22,7 @@ import { ConnectionPage } from "./components/connections/ConnectionPage";
 import { NewConnection } from "./components/connections/NewConnection";
 import { Crumbs } from "./components/Crumbs";
 import { Header } from "./components/Header";
+import { Sending } from "./components/integrations/Sending";
 import { Lines } from "./components/Lines";
 import { Namespace } from "./components/Namespace";
 import { Schedule } from "./components/Schedule";
@@ -33,6 +36,7 @@ import { Setup } from "./components/Setup";
 const TITLES: Record<Page, string> = {
   devices: "Devices",
   lines: "Lines",
+  integrations: "Integrations",
   monitor: "Data Catalog",
   live: "Live Data",
   admin: "Admin",
@@ -66,18 +70,21 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
   const models = useModelEditor(lost, (lines.view?.rows ?? []).flatMap((r) => r.revisions.map((v) => v.revision)));
   const connections = useConnections(lost);
   const devices = connections.list ?? [];
+  const integrations = useIntegrations(lost);
   const device = useMemo(() => deviceOf(lost), [lost]);
   // In the order a plant is set up: a line is made from the signals of a
   // device, and its values are there to look at after that.
   const places: Route[] = [
     { page: "devices", at: "list" },
     { page: "lines" },
+    { page: "integrations", at: "list" },
     { page: "monitor", path: "" },
     { page: "live" },
     ...(can(session.me, "user:admin") ? ([{ page: "admin", section: "people" }] as const) : []),
   ];
   const attention: Partial<Record<Page, number>> = {
     lines: lines.view?.attention,
+    integrations: troubled(integrations.routes ?? []),
     devices: devices.filter((c) => statusWord(c.status.state)[0] === "bad").length,
   };
   const destinations: Destination<Page>[] = places.map((place) => ({
@@ -181,6 +188,17 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
           canWrite={can(session.me, "connection:write")}
           onUnauthorised={lost}
           onGone={() => go({ page: "devices", at: "list" })}
+        />
+      ) : null}
+
+      {route.page === "integrations" ? (
+        <Sending
+          route={route}
+          go={go}
+          integrations={integrations}
+          site={snapshot.site}
+          readings={snapshot.readings}
+          canWrite={can(session.me, "connection:write")}
         />
       ) : null}
 

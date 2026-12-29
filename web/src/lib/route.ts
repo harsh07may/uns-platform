@@ -5,6 +5,8 @@ export type AdminSection = "people" | "tokens" | "runtimes" | "storage" | "audit
 export type Route =
   | { page: "devices"; at: "list" | "new" | number }
   | { page: "lines" }
+  | { page: "integrations"; at: "list" | "new" }
+  | { page: "integrations"; at: "route" | "destination"; id: number }
   /** A folder or a tag of the catalog; "" is wherever it opens. */
   | { page: "monitor"; path: string }
   | { page: "live" }
@@ -36,6 +38,11 @@ export function routeOf(pathname: string): Route {
   if (page === "admin") {
     return { page, section: SECTIONS.includes(rest ?? "") ? (rest as AdminSection) : "people" };
   }
+  if (page === "integrations") {
+    if (rest === "new") return { page, at: "new" };
+    const at = rest === "routes" ? "route" : rest === "destinations" ? "destination" : null;
+    return at !== null && /^\d+$/.test(which) ? { page, at, id: Number(which) } : { page, at: "list" };
+  }
   if (page === "live-data") return { page: "live" };
   if (page === "monitor") return { page, path: segments.slice(1).map(decoded).join("/") };
   return { page: "monitor", path: "" };
@@ -47,6 +54,9 @@ export function pathOf(route: Route): string {
       return route.at === "list" ? "/onboarding/devices" : `/onboarding/devices/${route.at}`;
     case "lines":
       return "/onboarding/lines";
+    case "integrations":
+      if (route.at === "route" || route.at === "destination") return `/integrations/${route.at}s/${route.id}`;
+      return route.at === "new" ? "/integrations/new" : "/integrations";
     case "monitor":
       return ["/monitor", ...route.path.split("/").filter((s) => s.length > 0).map(encodeURIComponent)].join("/");
     case "live":
