@@ -310,10 +310,10 @@ export function span(seconds: number): string {
   return `${Math.round(seconds / 86400)} days`;
 }
 
-/** What has not been sent yet. The second a value waits to be sent together
- *  with others is not worth a word. */
-export function waits(r: Pick<Route, "waiting" | "delay_s" | "interval_ms">): string {
-  if (r.waiting === 0 || r.delay_s <= r.interval_ms / 1000 + 5) return "Up to date";
+/** What has not been sent yet. A route that keeps up always has a few on their
+ *  way, and the API knows when it does not. */
+export function waits(r: Pick<Route, "waiting" | "delay_s" | "status">): string {
+  if (r.waiting === 0 || r.status.state === "sending") return "Up to date";
   return `${r.waiting.toLocaleString("en")} waiting, the oldest for ${span(r.delay_s)}`;
 }
 

@@ -58,8 +58,9 @@ test("a folder is everything below it and a tag is itself", () => {
 
 test("how a route is doing", () => {
   assert.deepEqual(routeWord("failing"), ["bad", "Not getting through"]);
-  assert.equal(waits({ waiting: 40, delay_s: 1, interval_ms: 1000 }), "Up to date");
-  assert.equal(waits({ waiting: 1200, delay_s: 600, interval_ms: 1000 }), "1,200 waiting, the oldest for 10 min");
+  const status = (state: string) => ({ state, detail: null, since: null });
+  assert.equal(waits({ waiting: 3, delay_s: 7, status: status("sending") }), "Up to date");
+  assert.equal(waits({ waiting: 1200, delay_s: 600, status: status("failing") }), "1,200 waiting, the oldest for 10 min");
   assert.match(plainlySent("401 Unauthorized"), /did not accept/);
   assert.match(plainlySent("dial tcp: lookup hq: no such host"), /no system by that name/);
   assert.equal(plainlySent("the device is on fire"), "the device is on fire");
