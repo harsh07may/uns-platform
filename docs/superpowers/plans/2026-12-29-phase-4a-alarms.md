@@ -6,7 +6,7 @@
 
 **Architecture:** Three parts. **A** repairs what alarms would stand on. **B** is a new Rust service, `alarms`: it reads the tree and the health messages with a kept session, compares them with rules from Postgres, and stores what it finds before it acknowledges a message. Notices go to `egress`, which delivers them with the queues it has. **C** is the console. A is a pull request of its own; B and C ship together. OPC UA alarms, export/import and backup are [Phase 4b](2026-12-29-phase-4b-opcua-alarms-and-backup.md).
 
-**Tech stack:** Rust (alarms, control, engine), Go (egress), React, Postgres, MQTT 5. No new library.
+**Tech stack:** Rust (alarms, control, engine), Go (egress), React, Postgres, MQTT 5. New Go module: `wneessen/go-mail` (MIT), for email.
 
 **Spec:** `docs/strategy/2026-12-21-platform-parity.md`, Phase 4, items 1 to 3 and connection history.
 
@@ -45,8 +45,8 @@ An **alarm** is one occurrence: it began, perhaps ended, and perhaps somebody ac
 | D6 | Three severities: critical, warning, info. An alarm is finished when it is over **and** acknowledged; info needs no acknowledging | Enough to choose who is told | A fourth is a word in a list |
 | D7 | "Disconnected" is on for every device, after 60 s. "Data stopped" is off until somebody gives a device a number of minutes | See 4 above. A false alarm every night teaches people to ignore the page | Nobody turns it on; the device's page offers it |
 | D8 | When a runtime stops, that is one alarm, not one for each of its devices | 50 messages for one cause hide the cause | None seen |
-| D9 | Admins and editors acknowledge, viewers do not. It is a permission of its own, `alarm:acknowledge` | It takes responsibility for something | One line in `role.rs`, if operators are given the viewer role |
-| D10 | Notices go to webhooks (JSON, Slack or Teams) and MQTT brokers, not to PostgreSQL. No email | This is what Phase 3 can already reach | Email would be a fourth kind of destination, with a mail server to configure |
+| D9 | Admins and editors acknowledge, viewers do not. It is a permission of its own, `alarm:acknowledge` | It takes responsibility for something | Agreed with Harsh on 29 December 2026. One line in `role.rs` to change |
+| D10 | Notices go to email, webhooks (JSON, Slack or Teams) and MQTT brokers, not to PostgreSQL. Email is a fourth kind of destination and carries alarms only | Harsh asked for a mail server on 29 December 2026. As a destination it gets the queue, Test, the encrypted password and the status page for nothing | An install without a mail server uses the others, and the console itself |
 | D11 | Finished alarms are kept for one year, whatever the history's own limit is | They are few, and people compare months | A constant |
 
 ## Review Focus
@@ -202,6 +202,20 @@ A message is acknowledged after the transaction that holds its changes. One with
 - [ ] Implement
 - [ ] Commit
 
+### Task B7: email
+
+**Files:** `schemas/egress-config.schema.json` (`email_destination`), `gateway/internal/egress/dest/email.go` and its test, `gateway/internal/contracts/egress.go`, `engine/crates/control/src/integrations/mod.rs`, `gateway/go.mod`.
+
+**Produces:** the kind `email`: `{host, port = 587, security: "starttls" | "tls", username?, from, to: [1 to 50 addresses], ca_certificate?, allow_unencrypted?}`, and a password beside it like the others. Port 465 suggests `tls`. Without encryption only when somebody accepts it; STARTTLS is required, never "if offered".
+
+- One mail for all notices of a batch, to every address, in text and in HTML. The subject is the notice itself when there is one, and "5 alarms at plant-1" when there are more. A route to email waits 10 s for more by default.
+- Test connects, signs in and sends a short mail to the addresses: a mail server that accepts a sign-in can still refuse the sender.
+- 4xx from the server is its trouble and is tried again. 5xx about one address does not keep the others from getting the mail. 5xx about the message is a refusal.
+
+- [ ] Failing tests against a small SMTP server in the test: the two kinds of encryption, and a server that offers none is refused; sign-in; the password goes nowhere before encryption; one bad address among three; line breaks in a tag's name or message add no header; values cannot be routed to email
+- [ ] Implement
+- [ ] Commit
+
 ---
 
 ## Part C: the console
@@ -210,7 +224,7 @@ A message is acknowledged after the transaction that holds its changes. One with
 
 **Files:** `web/src/lib/alarms.ts` and its test, `web/src/data/useAlarms.ts`, `web/src/components/alarms/{Alarms,Open,History,AlarmRow}.tsx`; `App.tsx`, `lib/route.ts`, `Icon.tsx`, `styles.css`.
 
-`/alarms`, with tabs **Now**, **History**, **Rules**, **Codes**. The sidebar shows how many are open and not acknowledged.
+`/alarms`, with tabs **Now**, **History**, **Rules**, **Codes**, **Notifications**. The sidebar shows how many are open and not acknowledged.
 
 - [ ] Failing tests in `lib/alarms.ts`: order (not acknowledged first, then severity, then newest), words and colours, how long, the three empty states: nothing is wrong, no rules yet, not watching
 - [ ] **Now:** Machines, then Platform. Each: severity, what, value, since, and **Acknowledge** with an optional comment, or all that are shown at once. An alarm whose tag is stale says that its value is not known since then
@@ -234,7 +248,8 @@ A message is acknowledged after the transaction that holds its changes. One with
 
 - [ ] A device's page: when it was away in the last 30 days, for how long and why, and "Tell me when nothing arrives for … minutes"
 - [ ] **Send data somewhere** asks *Values* or *Alarms*. For alarms: how serious at least, and whether also when over. An address at `hooks.slack.com` or of a Teams workflow chooses its format by itself; it can be changed
-- [ ] The Alarms page says where notices go, and links to setting that up when they go nowhere
+- [ ] **Alarms → Notifications:** who is told, how serious it must be, and whether it is getting through, with **Notify somebody**: email, Slack, Teams, another web address or a broker. These are the same routes as under Integrations, asked for in the words of alarms
+- [ ] **Now** says so when nobody is being notified
 - [ ] Commit
 
 ### Task C4: the whole way through
@@ -247,5 +262,5 @@ A message is acknowledged after the transaction that holds its changes. One with
 
 - Shelving, escalation, on-call lists, and one rule for many tags. Import in 4b makes many rules at once possible.
 - Alarms from calculations over several tags, and from KPIs.
-- Email (D10), and sounds in the browser.
+- Sounds or pop-ups in the browser, and a different list of people per rule. A second route with another severity covers part of that.
 - Telling anybody that the whole machine is off: nothing on it can. It takes something outside that watches `/healthz`.
