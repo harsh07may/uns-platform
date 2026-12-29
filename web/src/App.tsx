@@ -3,7 +3,7 @@ import { useConnections } from "./data/useConnections";
 import { deviceOf } from "./data/useDevice";
 import { useLines } from "./data/useLines";
 import { useModelEditor } from "./data/useModelEditor";
-import { useOverview } from "./data/useOverview";
+import { useOverview, type Snapshot } from "./data/useOverview";
 import { useRoute } from "./data/useRoute";
 import { can } from "./data/session";
 import { Admin } from "./components/admin/Admin";
@@ -41,10 +41,18 @@ export default function App() {
   if (session.state === "loading") return <p className="lines__empty">Reading…</p>;
   if (session.state === "setup") return <Setup onSetup={session.setup} />;
   if (session.state === "signed-out") return <SignIn onSignIn={session.signIn} />;
-  return <Console session={session} />;
+  return <SignedIn session={session} />;
 }
 
-function Console({ session }: { session: Session }) {
+/** Waits for the first answer. Until it is there, nothing on the page would be
+ *  about this plant. */
+function SignedIn({ session }: { session: Session }) {
+  const snapshot = useOverview(session.lost);
+  if (snapshot === null) return <p className="lines__empty">Reading…</p>;
+  return <Console session={session} snapshot={snapshot} />;
+}
+
+function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }) {
   // One place holds the session, and every data hook is handed its `lost`.
   // A hook that decided for itself what a 401 means would be a second place
   // to get it wrong.
@@ -52,7 +60,6 @@ function Console({ session }: { session: Session }) {
   const [route, go] = useRoute();
   const tab = route.page;
   const [changing, setChanging] = useState(false);
-  const snapshot = useOverview(lost);
   const lines = useLines(lost);
   const models = useModelEditor(lost, (lines.view?.rows ?? []).flatMap((r) => r.revisions.map((v) => v.revision)));
   const connections = useConnections(lost);

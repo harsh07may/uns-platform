@@ -26,11 +26,11 @@ export function Storage({ onUnauthorised }: { onUnauthorised: () => void }) {
           <div className="card--table">
             <table className="table">
               <thead>
-                <tr><th>Readings are kept</th><th>Oldest reading</th><th>Space used</th></tr>
+                <tr><th>Kept</th><th>Oldest reading</th><th>Space used</th></tr>
               </thead>
               <tbody>
                 <tr>
-                  <td data-label="Readings are kept">{kept(storage.keep_days)}</td>
+                  <td data-label="Kept">{kept(storage.keep_days)}</td>
                   <td data-label="Oldest reading">{storage.oldest ? when(storage.oldest) : "none yet"}</td>
                   <td data-label="Space used">{size(storage.bytes)}</td>
                 </tr>

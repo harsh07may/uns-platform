@@ -99,14 +99,14 @@ function materialise(): Snapshot {
  * caller and shown on the page: a console that quietly displayed invented
  * numbers as though they were a plant's would be worse than useless.
  *
- * When the read API exists this keeps its shape; only `origin` stops being
- * "fixture".
+ * `null` until the first answer or failure: before that there is nothing to
+ * show, and calling it example data would be wrong.
  */
 export function useOverview(
   onUnauthorised: () => void,
   pollMs = 2000,
-): Snapshot {
-  const [snapshot, setSnapshot] = useState<Snapshot>(materialise);
+): Snapshot | null {
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
 
   useEffect(() => {
     let live = true;
