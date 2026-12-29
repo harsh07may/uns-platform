@@ -33,20 +33,20 @@ import type { CollectedTag, Kind } from "./rawTopic";
 export type { Kind };
 
 export const KINDS: [Kind, string][] = [
-  ["boolean", "Boolean"],
-  ["integer", "Integer"],
-  ["real", "Real"],
+  ["real", "Number"],
+  ["integer", "Whole number"],
+  ["boolean", "Yes or no"],
   ["text", "Text"],
 ];
 
 export type TransformKind = "none" | "scale" | "unit" | "enum_to_text" | "bit_to_state";
 
 export const TRANSFORMS: [TransformKind, string][] = [
-  ["none", "None — carry the value through"],
-  ["scale", "Scale — value × factor + offset"],
-  ["unit", "Unit — a declared conversion"],
-  ["enum_to_text", "Codes to text"],
-  ["bit_to_state", "One bit to two state names"],
+  ["none", "As it is"],
+  ["scale", "Multiplied, then added to"],
+  ["unit", "In another unit"],
+  ["enum_to_text", "Each number as a word"],
+  ["bit_to_state", "One bit as one of two words"],
 ];
 
 /** One code of an `enum_to_text` map, as two fields. */
@@ -199,6 +199,10 @@ export function suggestPath(root: string, tag: CollectedTag): string {
     .split(/[./]/)
     .map(slug)
     .filter((p) => p.length > 0);
+  // What somebody called it says more than where the device keeps it.
+  const called = slug(tag.name ?? "");
+  // Its own name for itself is the address again, and says nothing new.
+  if (called.length > 0 && called !== slug(addressBody(tag.address))) parts.splice(-1, 1, called);
 
   const base = root.replace(/\/+$/, "");
   if (parts.length === 0) return `${base}/${slug(tag.source) || "source"}/state/point`;
@@ -206,6 +210,59 @@ export function suggestPath(root: string, tag: CollectedTag): string {
   const name = parts[parts.length - 1];
   const asset = parts.slice(0, -1).join("/");
   return `${base}/${asset}/state/${name}`;
+}
+
+// --- a path as two names ---------------------------------------------------
+
+/** What cannot be in a topic, or would split one: a space, `+`, `#`. */
+export const spell = (text: string): string => text.replace(/[\s+#]/g, "_");
+
+/**
+ * A path as the machine and the name of what is read on it, which is how
+ * somebody thinks of it; `null` for one that is not of that shape, which is
+ * then shown whole.
+ */
+export function splitPath(root: string, path: string): { machine: string; name: string } | null {
+  if (path === "") return { machine: "", name: "" };
+  const base = `${root.replace(/\/+$/, "")}/`;
+  if (!path.startsWith(base)) return null;
+  const rest = path.slice(base.length);
+  const at = rest.lastIndexOf("/state/");
+  if (at < 0) return null;
+  const name = rest.slice(at + "/state/".length);
+  return name.includes("/") ? null : { machine: rest.slice(0, at), name };
+}
+
+export function joinPath(root: string, machine: string, name: string): string {
+  return `${root.replace(/\/+$/, "")}/${spell(machine)}/state/${spell(name).replace(/\//g, "_")}`;
+}
+
+/** The same line somewhere else in the tree: what was under it moves along. */
+export function moveRoot(draft: Draft, root: string): Draft {
+  const from = `${draft.root.replace(/\/+$/, "")}/`;
+  const to = `${root.replace(/\/+$/, "")}/`;
+  return {
+    ...draft,
+    root,
+    attributes: draft.attributes.map((a) =>
+      a.path.startsWith(from) ? { ...a, path: to + a.path.slice(from.length) } : a,
+    ),
+  };
+}
+
+/**
+ * What to call the next version of a line: `line1-3`.
+ *
+ * A revision is the primary key for every line, not one, so two lines of the
+ * same name in different plants share the counting. Nobody has to think of
+ * one, and one that is taken is never offered.
+ */
+export function nextRevision(root: string, taken: string[]): string {
+  const base = slug(root.split("/").filter(Boolean).pop() ?? "") || "line";
+  const highest = taken
+    .filter((r) => r.startsWith(`${base}-`) && /^\d+$/.test(r.slice(base.length + 1)))
+    .reduce((n, r) => Math.max(n, Number(r.slice(base.length + 1))), 0);
+  return `${base}-${highest + 1}`;
 }
 
 /**
@@ -237,7 +294,7 @@ export function attributesFrom(
       // OPC UA says nothing about the type in a configuration, so this is the
       // caller's fallback and the editor marks it as a thing to check.
       kind: tag.kind ?? fallbackKind,
-      unit: "",
+      unit: tag.unit ?? "",
       transform: blankTransform(),
     });
   }
@@ -361,7 +418,7 @@ function transformDocument(t: TransformDraft): Record<string, unknown> | undefin
  * only says nothing was written. What the editor does not edit is put back
  * exactly as it was read.
  */
-export function toDocument(draft: Draft): Record<string, unknown> {
+export function toDocument(draft: Draft, revision = draft.revision): Record<string, unknown> {
   const attributes = draft.attributes.map((a) => {
     const out: Record<string, unknown> = {
       id: readWhole(a.id) ?? 0,
@@ -377,7 +434,7 @@ export function toDocument(draft: Draft): Record<string, unknown> {
     return out;
   });
   return {
-    revision: draft.revision.trim(),
+    revision,
     root: draft.root.trim(),
     attributes,
     ...draft.carried,
@@ -466,16 +523,13 @@ export function problemsOf(draft: Draft): Problem[] {
   const out: Problem[] = [];
   const root = draft.root.trim();
 
-  if (draft.revision.trim().length === 0) {
-    out.push({ field: "revision", message: "a revision is required; it is the model's identity" });
-  }
   if (root.length === 0) {
-    out.push({ field: "root", message: "a root is required" });
+    out.push({ field: "root", message: "Say where the line belongs" });
   } else if (root.startsWith("/") || root.endsWith("/")) {
-    out.push({ field: "root", message: "the root must not start or end with '/'" });
+    out.push({ field: "root", message: "Finish this with the name of the line, and do not start it with '/'" });
   }
   if (draft.attributes.length === 0) {
-    out.push({ field: "attributes", message: "a model with no attributes publishes nothing" });
+    out.push({ field: "attributes", message: "Take the signals of a device first" });
   }
 
   const ids = new Set<string>();
@@ -494,8 +548,10 @@ export function problemsOf(draft: Draft): Problem[] {
     }
 
     const path = a.path.trim();
-    if (path.length === 0) {
-      out.push({ field: `${at}.path`, message: "a path is required" });
+    if (path.length === 0 || path.endsWith("/state/")) {
+      out.push({ field: `${at}.path`, message: "Give it a name" });
+    } else if (path.includes("//") || path.includes("/state/state/")) {
+      out.push({ field: `${at}.path`, message: "Say which machine it is on" });
     } else {
       if (root.length > 0 && !path.startsWith(`${root}/`)) {
         out.push({ field: `${at}.path`, message: `this is not under the root ${root}` });
@@ -512,7 +568,7 @@ export function problemsOf(draft: Draft): Problem[] {
       if (paths.has(path)) {
         out.push({
           field: `${at}.path`,
-          message: "another attribute already publishes to this path",
+          message: "Another signal here has the same machine and name",
         });
       }
       paths.add(path);

@@ -173,7 +173,9 @@ the one thing a production record must not do.
 
 ### The configuration — and the two words that get confused
 
-Both are files, both are JSON, and they are not the same kind of thing at all.
+Both are JSON, and they are not the same kind of thing at all. A schema is a
+file in the repository. A model is made in the console and kept in the
+database.
 
 | Term | What it means |
 | --- | --- |

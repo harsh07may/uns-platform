@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use std::future::Future;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use rumqttc::v5::mqttbytes::v5::{Packet, Publish};
 use rumqttc::v5::Event;
 use thiserror::Error;
@@ -21,7 +21,8 @@ use crate::broker;
 
 use crate::checkpoint::{self, CheckpointError};
 use crate::metrics::{Id, Metrics};
-use crate::model::{self, validate, ModelError};
+use crate::model::{self, validate, Model, ModelError};
+use crate::publish::Message;
 use crate::replay::{self, ReplayError};
 use crate::router::{Config, Router};
 use crate::schema;
@@ -93,13 +94,55 @@ pub async fn boot(
         );
     }
 
-    // A stored model that fails validation is left out, not fatal: the control
-    // API will write these tables, and one bad row must not stop the others.
+    let (models, rejected) = accept(schema::load_models(client).await?);
+    metrics.set(Id::ModelsRejected, rejected);
+
+    let mut restored = HashMap::new();
+    for m in &models {
+        if let Some(cp) = checkpoint::restore(client, &m.revision).await? {
+            tracing::info!(revision = %m.revision, saved_at = %cp.saved_at, "restored checkpoint");
+            restored.insert(m.revision.clone(), cp);
+        }
+    }
+
+    let mut router = Router::new(models, restored, config, metrics.clone());
+    metrics.set_models_loaded(router.model_count() as u64);
+
+    let legs = router.replay_legs();
+    if !legs.is_empty() {
+        metrics.set_replaying(true);
+        for leg in &legs {
+            let started = std::time::Instant::now();
+            replay::replay(client, leg.from, &leg.topics, replay_batch, |row| {
+                router.on_replay_row(&row, Utc::now());
+            })
+            .await?;
+            tracing::info!(
+                model = %leg.model,
+                source = %leg.source.0,
+                from = %leg.from,
+                ms = started.elapsed().as_millis() as u64,
+                "replayed"
+            );
+        }
+        metrics.set_replaying(false);
+    }
+
+    router.set_publishing(true);
+    metrics.set_booted();
+    Ok(router)
+}
+
+/// Which of the stored models can run, and how many cannot.
+///
+/// A model that fails validation is left out, not fatal: the control API
+/// writes these tables, and one bad row must not stop the others.
+pub fn accept(stored: Vec<Model>) -> (Vec<Model>, u64) {
     let mut models = Vec::new();
     let mut rejected = 0;
     // The topic each accepted model has claimed, and which revision claimed it.
     let mut claimed: HashMap<String, String> = HashMap::new();
-    for m in schema::load_models(client).await? {
+    for m in stored {
         match validate(&m) {
             Ok(()) => {
                 // `revision` is identity and version at once in the `models`
@@ -141,42 +184,75 @@ pub async fn boot(
             }
         }
     }
-    metrics.set(Id::ModelsRejected, rejected);
+    (models, rejected)
+}
 
-    let mut restored = HashMap::new();
-    for m in &models {
-        if let Some(cp) = checkpoint::restore(client, &m.revision).await? {
-            tracing::info!(revision = %m.revision, saved_at = %cp.saved_at, "restored checkpoint");
-            restored.insert(m.revision.clone(), cp);
+/// The lines the engine should be running, as the database has them now.
+#[derive(Debug)]
+pub struct Adoption {
+    pub models: Vec<Model>,
+    pub rejected: u64,
+    /// The last `seq` each topic reached, from the stored checkpoints.
+    pub seqs: HashMap<String, i64>,
+}
+
+/// Notices that somebody activated a line.
+///
+/// It asks rather than being told: a notification is lost with the connection
+/// it would have come down, and would need this behind it anyway.
+#[derive(Debug, Default)]
+pub struct Watcher {
+    /// The active revisions last looked at, the refused ones included, so that
+    /// a line which cannot run is tried once and not every time.
+    seen: Option<Vec<String>>,
+}
+
+impl Watcher {
+    /// What to run, if that has changed since the last call. The first call
+    /// always answers: something may have been activated while the engine was
+    /// replaying.
+    pub async fn poll(&mut self, client: &Client) -> Result<Option<Adoption>, BootError> {
+        let active = schema::active_revisions(client).await?;
+        if self.seen.as_ref() == Some(&active) {
+            return Ok(None);
         }
+        let stored = schema::load_models(client).await?;
+        let looked_at = stored.iter().map(|m| m.revision.clone()).collect();
+        let (models, rejected) = accept(stored);
+        let mut seqs: HashMap<String, i64> = HashMap::new();
+        for m in &models {
+            if let Some(cp) = checkpoint::restore(client, &m.revision).await? {
+                for (topic, seq) in cp.seq {
+                    let known = seqs.entry(topic).or_insert(seq);
+                    *known = (*known).max(seq);
+                }
+            }
+        }
+        self.seen = Some(looked_at);
+        Ok(Some(Adoption {
+            models,
+            rejected,
+            seqs,
+        }))
     }
+}
 
-    let mut router = Router::new(models, restored, config, metrics.clone());
+/// Gives the router what the watcher found. Returns what to publish, or
+/// `None` when the router is already running exactly that.
+pub fn adopt(
+    router: &mut Router,
+    adoption: Adoption,
+    metrics: &Metrics,
+    now: DateTime<Utc>,
+) -> Option<Vec<Message>> {
+    metrics.set(Id::ModelsRejected, adoption.rejected);
+    let wanted = adoption.models.iter().map(|m| m.revision.as_str());
+    if wanted.eq(router.revisions()) {
+        return None;
+    }
+    let out = router.adopt(adoption.models, adoption.seqs, now);
     metrics.set_models_loaded(router.model_count() as u64);
-
-    let legs = router.replay_legs();
-    if !legs.is_empty() {
-        metrics.set_replaying(true);
-        for leg in &legs {
-            let started = std::time::Instant::now();
-            replay::replay(client, leg.from, &leg.topics, replay_batch, |row| {
-                router.on_replay_row(&row, Utc::now());
-            })
-            .await?;
-            tracing::info!(
-                model = %leg.model,
-                source = %leg.source.0,
-                from = %leg.from,
-                ms = started.elapsed().as_millis() as u64,
-                "replayed"
-            );
-        }
-        metrics.set_replaying(false);
-    }
-
-    router.set_publishing(true);
-    metrics.set_booted();
-    Ok(router)
+    Some(out)
 }
 
 /// How long one checkpoint save may take. A database that has stopped

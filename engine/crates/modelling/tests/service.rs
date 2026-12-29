@@ -1415,28 +1415,31 @@ fn a_disconnected_source_stops_holding_its_window_open() {
     // is gone cannot be waited for. Every other way a source can stop holding
     // a window is kept out of this test, so only the flag can explain the
     // change: src2 is recent, so the idle timeout has not fired, and src1 has
-    // gone past the end, so the window is waiting on src2 alone.
-    let mut r = live(vec![model()]);
-    running(&mut r, true, at(11, 0, 0), at(11, 0, 1));
-    r.on_raw(
-        "raw/gw2/src2/ns=2;s=Level",
-        &raw(serde_json::json!(1.5), "Double", at(11, 58, 0), 1),
-        at(11, 58, 1),
-    );
-    running(&mut r, false, at(12, 0, 30), at(12, 0, 31));
+    // gone past the end, so the window is waiting on src2 alone. One the
+    // gateway no longer speaks of was turned off, and is as gone.
+    for gone in [&[("src2", false)][..], &[]] {
+        let mut r = live(vec![model()]);
+        running(&mut r, true, at(11, 0, 0), at(11, 0, 1));
+        r.on_raw(
+            "raw/gw2/src2/ns=2;s=Level",
+            &raw(serde_json::json!(1.5), "Double", at(11, 58, 0), 1),
+            at(11, 58, 1),
+        );
+        running(&mut r, false, at(12, 0, 30), at(12, 0, 31));
 
-    let now = at(12, 0, 35);
-    assert!(
-        now - at(11, 58, 0) < Config::default().idle_after,
-        "the premise: src2 has not idled out"
-    );
-    assert!(
-        r.tick(now).is_empty(),
-        "src2 is connected and recent, so it still holds the window"
-    );
+        let now = at(12, 0, 35);
+        assert!(
+            now - at(11, 58, 0) < Config::default().idle_after,
+            "the premise: src2 has not idled out"
+        );
+        assert!(
+            r.tick(now).is_empty(),
+            "src2 is connected and recent, so it still holds the window"
+        );
 
-    r.on_health("gw2", &health("online", &[("src2", false)]), at(12, 0, 36));
-    assert!(!r.tick(at(12, 0, 37)).is_empty());
+        r.on_health("gw2", &health("online", gone), at(12, 0, 36));
+        assert!(!r.tick(at(12, 0, 37)).is_empty());
+    }
 }
 
 #[test]
@@ -2963,4 +2966,140 @@ fn the_shipped_fixtures_publish_states_and_events_and_never_a_kpi_topic() {
              testdata/models-kpi/ is where the KPI-bearing copies live."
         );
     }
+}
+
+/// What `boot` and the watcher both rely on, without a database.
+#[test]
+fn accept_refuses_a_second_writer_to_a_topic() {
+    let mut second = model();
+    second.revision = "m2".into();
+    let mut broken = model();
+    broken.revision = "m3".into();
+    broken.root = "site/other/line".into();
+
+    let (runs, rejected) = modelling::service::accept(vec![model(), second, broken]);
+    let runs: Vec<&str> = runs.iter().map(|m| m.revision.as_str()).collect();
+    assert_eq!(runs, ["m1"]);
+    assert_eq!(rejected, 2);
+}
+
+/// A line of its own for a test that shares the database, with one tag.
+fn small_line(revision: &str, name: &str) -> Model {
+    let mut m = model();
+    m.revision = revision.into();
+    m.root = format!("site/area/{name}");
+    m.rules.clear();
+    m.kpis.clear();
+    m.attributes.truncate(1);
+    m.attributes[0].path = format!("{}/u1/state/running", m.root);
+    m
+}
+
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn activating_a_line_is_noticed_once() {
+    let _turn = BOOT.lock().await;
+    let client = connect().await;
+    modelling::schema::ensure_schema(&client).await.unwrap();
+    modelling::checkpoint::ensure_schema(&client).await.unwrap();
+    client.batch_execute("DELETE FROM models").await.unwrap();
+
+    let stamp = unique();
+    let (r1, r2) = (format!("watch-1-{stamp}"), format!("watch-2-{stamp}"));
+    let topic = "site/area/watched/u1/state/running";
+    let names = |a: &modelling::service::Adoption| -> Vec<String> {
+        a.models.iter().map(|m| m.revision.clone()).collect()
+    };
+
+    let mut watcher = modelling::service::Watcher::default();
+    let first = watcher
+        .poll(&client)
+        .await
+        .unwrap()
+        .expect("the first look");
+    assert!(first.models.is_empty());
+    assert!(watcher.poll(&client).await.unwrap().is_none());
+
+    // A draft is nobody's business but its author's.
+    modelling::schema::store_draft(&client, &small_line(&r1, "watched"), None)
+        .await
+        .unwrap();
+    assert!(watcher.poll(&client).await.unwrap().is_none());
+
+    modelling::schema::activate(&client, &r1, None)
+        .await
+        .unwrap();
+    let found = watcher.poll(&client).await.unwrap().expect("activated");
+    assert_eq!(names(&found), std::slice::from_ref(&r1));
+    assert!(watcher.poll(&client).await.unwrap().is_none());
+
+    // What an engine ran and stored comes back with the line.
+    let mut router = live(found.models);
+    router.on_raw(
+        &small_line(&r1, "watched").attributes[0].raw_topic,
+        &raw(serde_json::json!(true), "Boolean", at(1, 0, 0), 1),
+        at(1, 0, 0),
+    );
+    let metrics = Metrics::new();
+    assert!(modelling::service::save_checkpoints(&client, &router, &metrics).await);
+
+    modelling::schema::store_draft(&client, &small_line(&r2, "watched"), None)
+        .await
+        .unwrap();
+    modelling::schema::activate(&client, &r2, None)
+        .await
+        .unwrap();
+    let found = watcher.poll(&client).await.unwrap().expect("replaced");
+    assert_eq!(names(&found), std::slice::from_ref(&r2));
+    assert!(modelling::service::adopt(&mut router, found, &metrics, at(1, 0, 1)).is_some());
+    assert_eq!(router.revisions(), [r2.as_str()]);
+
+    modelling::schema::activate(&client, &r1, None)
+        .await
+        .unwrap();
+    let back = watcher.poll(&client).await.unwrap().expect("brought back");
+    assert_eq!(back.seqs.get(topic), Some(&0), "its stored numbering");
+
+    client.batch_execute("DELETE FROM models").await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs the compose database"]
+async fn a_line_that_cannot_run_does_not_stop_the_others() {
+    let _turn = BOOT.lock().await;
+    let client = connect().await;
+    modelling::schema::ensure_schema(&client).await.unwrap();
+    modelling::checkpoint::ensure_schema(&client).await.unwrap();
+    client.batch_execute("DELETE FROM models").await.unwrap();
+    let stamp = unique();
+    let (good, bad) = (format!("watch-a-{stamp}"), format!("watch-b-{stamp}"));
+    modelling::schema::store_draft(&client, &small_line(&good, "good"), None)
+        .await
+        .unwrap();
+    modelling::schema::activate(&client, &good, None)
+        .await
+        .unwrap();
+    // Written past the API, as an older version of it might have.
+    client
+        .execute(
+            "INSERT INTO models (revision, root) VALUES ($1, '/site/area/bad')",
+            &[&bad],
+        )
+        .await
+        .unwrap();
+
+    let mut watcher = modelling::service::Watcher::default();
+    let metrics = Metrics::new();
+    let mut router = live(vec![]);
+    let found = watcher
+        .poll(&client)
+        .await
+        .unwrap()
+        .expect("two are active");
+    assert!(modelling::service::adopt(&mut router, found, &metrics, at(1, 0, 0)).is_some());
+    client.batch_execute("DELETE FROM models").await.unwrap();
+
+    assert_eq!(router.revisions(), [good.as_str()]);
+    assert_eq!(metrics.snapshot().get("models_rejected"), 1.0);
+    assert_eq!(metrics.snapshot().get("models_loaded"), 1.0);
 }

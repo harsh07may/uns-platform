@@ -296,10 +296,15 @@ services:
       - sh
       - -c
       - |
-        mosquitto_pub -h mosquitto -p 8883 \
-          --cafile /secrets/ca.crt --cert /secrets/tls.crt --key /secrets/tls.key \
-          -q 1 -r -t config/gw_lab_1/desired -f /config.json \
-          && echo "rig gateway configuration published"
+        # Once: control makes a connection of it and publishes from then on,
+        # and an older revision over that would show as out of step.
+        broker="-h mosquitto -p 8883 --cafile /secrets/ca.crt --cert /secrets/tls.crt --key /secrets/tls.key"
+        if mosquitto_sub $$broker -C 1 -W 3 -t config/gw_lab_1/desired > /dev/null 2>&1; then
+          echo "the rig gateway already has a configuration"
+        else
+          mosquitto_pub $$broker -q 1 -r -t config/gw_lab_1/desired -f /config.json \
+            && echo "rig gateway configuration published"
+        fi
 
 volumes:
   gateway-data:

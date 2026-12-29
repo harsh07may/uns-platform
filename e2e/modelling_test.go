@@ -8,8 +8,8 @@
 // silently not run, which makes a red step a false pass.
 //
 // Four of the five seed their own model into the engine's tables and take it
-// out again afterwards. The engine reads models at boot, so each seeding is
-// followed by a restart of the service, which is also a small test of the
+// out again afterwards. Each seeding is followed by a restart of the service, so
+// that a drill begins from a known state, which is also a small test of the
 // restart path.
 package e2e
 
@@ -17,8 +17,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -1808,5 +1811,109 @@ func TestModellingRestartResumesAShift(t *testing.T) {
 	}
 	if oracle < 50 {
 		t.Errorf("only %d edges in the whole shift: the drill ran too briefly to say a restart did not reset it", oracle)
+	}
+}
+
+// --- activation ---------------------------------------------------------------
+
+// TestModellingAdoptsAnActivatedLine takes the way a person does: draft a line,
+// activate it, look at the tree. The engine is not restarted, and the reading
+// is one the broker already held, because a tag that is not changing publishes
+// nothing for a new line to wait for.
+func TestModellingAdoptsAnActivatedLine(t *testing.T) {
+	const root, gateway = "demo/lab/adopted/line1", "gw_adopt"
+	stamp := time.Now().UnixNano()
+	first, second := fmt.Sprintf("adopt-a-%d", stamp), fmt.Sprintf("adopt-b-%d", stamp)
+	speed, load := root+"/unit/state/speed", root+"/unit/state/load"
+	rawSpeed, rawLoad := "raw/"+gateway+"/plc/speed", "raw/"+gateway+"/plc/load"
+	attribute := func(id int, path, raw string) string {
+		return fmt.Sprintf(`{"id":%d,"path":%q,"raw_topic":%q,"gateway":%q,"source":"plc","kind":"integer"}`,
+			id, path, raw, gateway)
+	}
+	post := func(path, body string, want int) {
+		t.Helper()
+		req, err := http.NewRequest("POST", consoleURL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+controlToken)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := httpClient().Do(req)
+		if err != nil {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			answer, _ := io.ReadAll(resp.Body)
+			t.Fatalf("POST %s = %d, want %d: %s", path, resp.StatusCode, want, answer)
+		}
+	}
+	started := func() string {
+		out, err := composeCmd("ps", "-q", "modelling").Output()
+		if err != nil {
+			t.Fatalf("find the engine's container: %v", err)
+		}
+		at, err := exec.Command("docker", "inspect", "-f", "{{.State.StartedAt}}", strings.TrimSpace(string(out))).Output()
+		if err != nil {
+			t.Fatalf("read when the engine started: %v", err)
+		}
+		return string(at)
+	}
+
+	t.Cleanup(func() {
+		conn := connectDB(t)
+		for _, revision := range []string{first, second} {
+			if err := dropModelRows(context.Background(), conn, revision); err != nil {
+				t.Errorf("remove %s: %v", revision, err)
+			}
+		}
+		clearRetained(t, []string{rawSpeed, rawLoad})
+	})
+
+	waitModellingSettled(t)
+	before := started()
+	c := connect(t, "tester", fmt.Sprintf("adopt-%d", stamp), true)
+	at := time.Now().Add(-time.Minute)
+	publishPayload(t, c, rawSpeed, rawEnvelope(41, "Int64", at, 1), true)
+	publishPayload(t, c, rawLoad, rawEnvelope(7, "Int64", at, 1), true)
+	w := watchTree(t, root+"/#", fmt.Sprintf("adopted-%d", stamp))
+	newest := func(topic string) *seenMessage {
+		if msgs := stateMessages(w, topic); len(msgs) > 0 {
+			return &msgs[len(msgs)-1]
+		}
+		return nil
+	}
+
+	post("/v1/models", fmt.Sprintf(`{"revision":%q,"root":%q,"attributes":[%s,%s]}`,
+		first, root, attribute(1, speed, rawSpeed), attribute(2, load, rawLoad)), http.StatusCreated)
+	post("/v1/models/"+first+"/activate", "", http.StatusOK)
+	waitFor(t, 30*time.Second, "both values in the tree", func() bool {
+		return newest(speed) != nil && newest(load) != nil
+	})
+	if e := newest(speed).env(t); string(e.Value) != "41" || e.Model != first {
+		t.Errorf("speed says %s from %q, want 41 from %q", e.Value, e.Model, first)
+	}
+
+	// The next revision drops a tag. Its topic must not go on showing 7.
+	post("/v1/models", fmt.Sprintf(`{"revision":%q,"root":%q,"attributes":[%s]}`,
+		second, root, attribute(1, speed, rawSpeed)), http.StatusCreated)
+	post("/v1/models/"+second+"/activate", "", http.StatusOK)
+	waitFor(t, 30*time.Second, "the new revision to take over", func() bool {
+		m := newest(speed)
+		return len(m.Payload) > 0 && m.env(t).Model == second
+	})
+	waitFor(t, 10*time.Second, "the dropped tag to leave the tree", func() bool {
+		return len(newest(load).Payload) == 0
+	})
+	if held := retainedNow(t, root+"/#"); len(held) != 1 {
+		t.Errorf("the broker still holds %d topics of this line, want 1", len(held))
+	}
+	msgs := stateMessages(w, speed)
+	if a, b := msgs[0].env(t).Seq, newest(speed).env(t).Seq; b <= a {
+		t.Errorf("seq went from %d to %d across the revisions: history would drop the newer row", a, b)
+	}
+
+	if after := started(); after != before {
+		t.Errorf("the engine restarted (%s, then %s), and nobody should have to", before, after)
 	}
 }

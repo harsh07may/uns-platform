@@ -12,6 +12,8 @@
  * the Go one. A disagreement between any two languages fails a test.
  */
 
+import type { Connection, Signal } from "./connection";
+
 /** The bytes that cannot travel in a topic level as themselves. */
 function mustEscape(code: number): boolean {
   // `%` so the encoding is reversible; `/` because it would add a topic
@@ -80,9 +82,12 @@ export interface CollectedTag {
    * editor has to ask -- or discovery has to have found it.
    */
   kind: Kind | null;
+  /** What somebody called it, and its unit, where they said. */
+  name?: string;
+  unit?: string;
 }
 
-const MODBUS_KIND: Record<string, Kind> = {
+const KINDS: Record<string, Kind> = {
   bool: "boolean",
   int16: "integer",
   uint16: "integer",
@@ -92,101 +97,45 @@ const MODBUS_KIND: Record<string, Kind> = {
   uint64: "integer",
   float32: "real",
   float64: "real",
-};
-
-const MQTT_KIND: Record<string, Kind> = {
   Boolean: "boolean",
+  SByte: "integer",
+  Byte: "integer",
+  Int16: "integer",
+  UInt16: "integer",
+  Int32: "integer",
+  UInt32: "integer",
   Int64: "integer",
+  UInt64: "integer",
+  Float: "real",
   Double: "real",
   String: "text",
+  DateTime: "text",
 };
 
-function asRecord(v: unknown): Record<string, unknown> {
-  return v !== null && typeof v === "object" ? (v as Record<string, unknown>) : {};
-}
-
-function text(v: unknown): string {
-  return typeof v === "string" ? v : "";
-}
-
-/** Whether an MQTT filter names one topic rather than a set of them. */
-export function isExactFilter(filter: string): boolean {
-  return filter.length > 0 && !filter.includes("+") && !filter.includes("#");
-}
-
 /**
- * Every point a gateway configuration says it will collect.
+ * What a device was set up to collect, as a line can use it.
  *
- * OPC UA and Modbus are exact: the configuration lists the node ids and the
- * tag names, and the gateway publishes one topic each. MQTT is **not**, and
- * that is a property of the protocol rather than a gap here -- a source
- * subscribed to `plant/line1/#` publishes whatever arrives, which nobody can
- * enumerate from the configuration. A filter naming one topic yields that
- * topic; a wildcard yields nothing, and the editor says why and points at the
- * browse panel, which lists what the broker actually carried.
+ * A Modbus register says its type and so does an MQTT connection. An OPC UA
+ * device says it for each signal when it is asked what it has; one added by
+ * hand has no type, and the editor asks.
  */
-export function collectedTags(config: unknown): CollectedTag[] {
-  const doc = asRecord(config);
-  const gateway = text(doc.gateway_id);
-  const sources = Array.isArray(doc.sources) ? doc.sources : [];
-  const out: CollectedTag[] = [];
+export function collectedTags(c: Connection): CollectedTag[] {
+  return (c.signals ?? [])
+    .filter((s) => s.address.length > 0)
+    .map((s) => ({
+      gateway: c.runtime,
+      source: c.key,
+      protocol: c.protocol,
+      address: s.address,
+      rawTopic: rawTopicFor(c.runtime, c.key, s.address),
+      kind: KINDS[typeOf(c, s)] ?? null,
+      name: s.name,
+      unit: s.unit,
+    }));
+}
 
-  for (const raw of sources) {
-    const s = asRecord(raw);
-    const source = text(s.source_id);
-    const protocol = text(s.protocol);
-
-    if (protocol === "opcua") {
-      const tags = asRecord(s.opcua).tags;
-      for (const t of Array.isArray(tags) ? tags : []) {
-        const address = text(t);
-        if (address.length === 0) continue;
-        out.push({
-          gateway,
-          source,
-          protocol: "opcua",
-          address,
-          rawTopic: rawTopicFor(gateway, source, address),
-          kind: null,
-        });
-      }
-      continue;
-    }
-
-    if (protocol === "modbus_tcp") {
-      const tags = asRecord(s.modbus_tcp).tags;
-      for (const t of Array.isArray(tags) ? tags : []) {
-        const tag = asRecord(t);
-        const address = text(tag.name);
-        if (address.length === 0) continue;
-        out.push({
-          gateway,
-          source,
-          protocol: "modbus_tcp",
-          address,
-          rawTopic: rawTopicFor(gateway, source, address),
-          // The address a Modbus sample carries is the tag's *name*, not its
-          // register: the register is how the gateway reads it, the name is
-          // what the point is called.
-          kind: MODBUS_KIND[text(tag.type)] ?? null,
-        });
-      }
-      continue;
-    }
-
-    if (protocol === "mqtt") {
-      const mqtt = asRecord(s.mqtt);
-      const filter = text(mqtt.topic_filter);
-      if (!isExactFilter(filter)) continue;
-      out.push({
-        gateway,
-        source,
-        protocol: "mqtt",
-        address: filter,
-        rawTopic: rawTopicFor(gateway, source, filter),
-        kind: MQTT_KIND[text(mqtt.type)] ?? null,
-      });
-    }
-  }
-  return out;
+function typeOf(c: Connection, s: Signal): string {
+  if (c.protocol === "modbus_tcp") return s.register?.type ?? "";
+  if (c.protocol === "opcua") return s.data_type ?? "";
+  return c.settings.payload === "raw_string" ? "String" : String(c.settings.type ?? "");
 }

@@ -60,12 +60,11 @@ pub mod error {
 #[doc = "      \"minimum\": 1.0"]
 #[doc = "    },"]
 #[doc = "    \"sources\": {"]
-#[doc = "      \"description\": \"The sources to collect from. One protocol each.\","]
+#[doc = "      \"description\": \"The sources to collect from. One protocol each. Empty means collect nothing, which is what is left when the last device is taken away.\","]
 #[doc = "      \"type\": \"array\","]
 #[doc = "      \"items\": {"]
 #[doc = "        \"$ref\": \"#/$defs/source\""]
-#[doc = "      },"]
-#[doc = "      \"minItems\": 1"]
+#[doc = "      }"]
 #[doc = "    }"]
 #[doc = "  },"]
 #[doc = "  \"additionalProperties\": false"]
@@ -79,7 +78,7 @@ pub struct GatewayConfig {
     pub gateway_id: GatewayConfigGatewayId,
     #[doc = "Monotonic revision. A gateway ignores a revision at or below the one it is running."]
     pub revision: ::std::num::NonZeroU64,
-    #[doc = "The sources to collect from. One protocol each."]
+    #[doc = "The sources to collect from. One protocol each. Empty means collect nothing, which is what is left when the last device is taken away."]
     pub sources: ::std::vec::Vec<Source>,
 }
 impl ::std::convert::From<&GatewayConfig> for GatewayConfig {
@@ -792,6 +791,11 @@ impl<'de> ::serde::Deserialize<'de> for ModbusTcpSettingsHost {
 #[doc = "    \"topic_filter\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"allow_unencrypted\": {"]
+#[doc = "      \"description\": \"Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused.\","]
+#[doc = "      \"default\": false,"]
+#[doc = "      \"type\": \"boolean\""]
+#[doc = "    },"]
 #[doc = "    \"broker\": {"]
 #[doc = "      \"description\": \"URL of the foreign broker, mqtt:// or mqtts://.\","]
 #[doc = "      \"type\": \"string\","]
@@ -800,6 +804,11 @@ impl<'de> ::serde::Deserialize<'de> for ModbusTcpSettingsHost {
 #[doc = "    \"password_env\": {"]
 #[doc = "      \"description\": \"Name of the environment variable holding that user's password. The password itself never appears in configuration.\","]
 #[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"password_sealed\": {"]
+#[doc = "      \"description\": \"That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"pattern\": \"^v1\\\\.[A-Za-z0-9+/]+=*$\""]
 #[doc = "    },"]
 #[doc = "    \"payload\": {"]
 #[doc = "      \"description\": \"How to read a message body. json_value takes the whole body as one value; json_pointer takes the field named by `pointer`; raw_string takes the bytes as a string.\","]
@@ -840,11 +849,17 @@ impl<'de> ::serde::Deserialize<'de> for ModbusTcpSettingsHost {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MqttSettings {
+    #[doc = "Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused."]
+    #[serde(default)]
+    pub allow_unencrypted: bool,
     #[doc = "URL of the foreign broker, mqtt:// or mqtts://."]
     pub broker: MqttSettingsBroker,
     #[doc = "Name of the environment variable holding that user's password. The password itself never appears in configuration."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub password_env: ::std::option::Option<::std::string::String>,
+    #[doc = "That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub password_sealed: ::std::option::Option<MqttSettingsPasswordSealed>,
     #[doc = "How to read a message body. json_value takes the whole body as one value; json_pointer takes the field named by `pointer`; raw_string takes the bytes as a string."]
     pub payload: MqttSettingsPayload,
     #[doc = "RFC 6901 JSON pointer, required when payload is json_pointer."]
@@ -933,6 +948,84 @@ impl ::std::convert::TryFrom<::std::string::String> for MqttSettingsBroker {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for MqttSettingsBroker {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"pattern\": \"^v1\\\\.[A-Za-z0-9+/]+=*$\""]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct MqttSettingsPasswordSealed(::std::string::String);
+impl ::std::ops::Deref for MqttSettingsPasswordSealed {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<MqttSettingsPasswordSealed> for ::std::string::String {
+    fn from(value: MqttSettingsPasswordSealed) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&MqttSettingsPasswordSealed> for MqttSettingsPasswordSealed {
+    fn from(value: &MqttSettingsPasswordSealed) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for MqttSettingsPasswordSealed {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::new("^v1\\.[A-Za-z0-9+/]+=*$").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^v1\\.[A-Za-z0-9+/]+=*$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for MqttSettingsPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for MqttSettingsPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MqttSettingsPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for MqttSettingsPasswordSealed {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -1275,6 +1368,11 @@ impl ::std::convert::TryFrom<::std::string::String> for MqttSettingsType {
 #[doc = "    \"tags\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"allow_unencrypted\": {"]
+#[doc = "      \"description\": \"Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused.\","]
+#[doc = "      \"default\": false,"]
+#[doc = "      \"type\": \"boolean\""]
+#[doc = "    },"]
 #[doc = "    \"endpoint\": {"]
 #[doc = "      \"description\": \"OPC UA endpoint URL.\","]
 #[doc = "      \"type\": \"string\","]
@@ -1283,6 +1381,11 @@ impl ::std::convert::TryFrom<::std::string::String> for MqttSettingsType {
 #[doc = "    \"password_env\": {"]
 #[doc = "      \"description\": \"Name of the environment variable holding that user's password. The password itself never appears in configuration.\","]
 #[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"password_sealed\": {"]
+#[doc = "      \"description\": \"That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"pattern\": \"^v1\\\\.[A-Za-z0-9+/]+=*$\""]
 #[doc = "    },"]
 #[doc = "    \"queue_size\": {"]
 #[doc = "      \"description\": \"Monitored-item queue size, so short pulses between samples are not lost.\","]
@@ -1298,14 +1401,14 @@ impl ::std::convert::TryFrom<::std::string::String> for MqttSettingsType {
 #[doc = "      \"minimum\": 0.0"]
 #[doc = "    },"]
 #[doc = "    \"security_mode\": {"]
-#[doc = "      \"description\": \"None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.\","]
+#[doc = "      \"description\": \"None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.\","]
 #[doc = "      \"enum\": ["]
 #[doc = "        \"SignAndEncrypt\","]
 #[doc = "        \"None\""]
 #[doc = "      ]"]
 #[doc = "    },"]
 #[doc = "    \"security_policy\": {"]
-#[doc = "      \"description\": \"None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.\","]
+#[doc = "      \"description\": \"None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.\","]
 #[doc = "      \"enum\": ["]
 #[doc = "        \"Basic256Sha256\","]
 #[doc = "        \"None\""]
@@ -1333,20 +1436,26 @@ impl ::std::convert::TryFrom<::std::string::String> for MqttSettingsType {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct OpcuaSettings {
+    #[doc = "Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused."]
+    #[serde(default)]
+    pub allow_unencrypted: bool,
     #[doc = "OPC UA endpoint URL."]
     pub endpoint: OpcuaSettingsEndpoint,
     #[doc = "Name of the environment variable holding that user's password. The password itself never appears in configuration."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub password_env: ::std::option::Option<::std::string::String>,
+    #[doc = "That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub password_sealed: ::std::option::Option<OpcuaSettingsPasswordSealed>,
     #[doc = "Monitored-item queue size, so short pulses between samples are not lost."]
     #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 100>")]
     pub queue_size: ::std::num::NonZeroU64,
     #[doc = "Requested sampling interval for this source's tags. 0 asks the server for its fastest. It governs sampling only: the subscription's publishing interval is fixed and short, so raising this adds no delay for the other tags in the source. The p95 latency target excludes this interval."]
     #[serde(default)]
     pub sampling_interval_ms: u64,
-    #[doc = "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1."]
+    #[doc = "None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1."]
     pub security_mode: OpcuaSettingsSecurityMode,
-    #[doc = "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1."]
+    #[doc = "None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1."]
     pub security_policy: OpcuaSettingsSecurityPolicy,
     #[doc = "Node IDs to monitor."]
     pub tags: Vec<OpcuaSettingsTagsItem>,
@@ -1435,13 +1544,91 @@ impl<'de> ::serde::Deserialize<'de> for OpcuaSettingsEndpoint {
             })
     }
 }
-#[doc = "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1."]
+#[doc = "That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
 #[doc = r" ```json"]
 #[doc = "{"]
-#[doc = "  \"description\": \"None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.\","]
+#[doc = "  \"description\": \"That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"pattern\": \"^v1\\\\.[A-Za-z0-9+/]+=*$\""]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct OpcuaSettingsPasswordSealed(::std::string::String);
+impl ::std::ops::Deref for OpcuaSettingsPasswordSealed {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<OpcuaSettingsPasswordSealed> for ::std::string::String {
+    fn from(value: OpcuaSettingsPasswordSealed) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&OpcuaSettingsPasswordSealed> for OpcuaSettingsPasswordSealed {
+    fn from(value: &OpcuaSettingsPasswordSealed) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for OpcuaSettingsPasswordSealed {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::new("^v1\\.[A-Za-z0-9+/]+=*$").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^v1\\.[A-Za-z0-9+/]+=*$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for OpcuaSettingsPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for OpcuaSettingsPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for OpcuaSettingsPasswordSealed {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for OpcuaSettingsPasswordSealed {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.\","]
 #[doc = "  \"enum\": ["]
 #[doc = "    \"SignAndEncrypt\","]
 #[doc = "    \"None\""]
@@ -1510,13 +1697,13 @@ impl ::std::convert::TryFrom<::std::string::String> for OpcuaSettingsSecurityMod
         value.parse()
     }
 }
-#[doc = "None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1."]
+#[doc = "None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
 #[doc = r" ```json"]
 #[doc = "{"]
-#[doc = "  \"description\": \"None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.\","]
+#[doc = "  \"description\": \"None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.\","]
 #[doc = "  \"enum\": ["]
 #[doc = "    \"Basic256Sha256\","]
 #[doc = "    \"None\""]

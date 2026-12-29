@@ -3,16 +3,17 @@ package mqttin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eclipse/paho.golang/autopaho"
+	"github.com/eclipse/paho.golang/packets"
 	"github.com/eclipse/paho.golang/paho"
 
 	"uns/gateway/internal/contracts"
@@ -41,9 +42,22 @@ const defaultObserveMs = 3000
 // filter the moment the subscription is made, so a plant that retains its last
 // values is discovered almost in full, immediately. One that does not is
 // discovered at the rate it publishes.
-func (d Driver) Browse(
+func (d Driver) Browse(ctx context.Context, req contracts.DiscoveryRequest) ([]driver.Node, error) {
+	return d.observe(ctx, req, func(m *contracts.MqttConnection) time.Duration {
+		return time.Duration(observeMs(m)) * time.Millisecond
+	})
+}
+
+// Check connects, subscribes to the filter and leaves again.
+func (d Driver) Check(ctx context.Context, req contracts.DiscoveryRequest) error {
+	_, err := d.observe(ctx, req, func(*contracts.MqttConnection) time.Duration { return 0 })
+	return err
+}
+
+func (d Driver) observe(
 	ctx context.Context,
 	req contracts.DiscoveryRequest,
+	window func(*contracts.MqttConnection) time.Duration,
 ) ([]driver.Node, error) {
 	if req.Protocol != contracts.DiscoveryRequestProtocolMqtt || req.Mqtt == nil {
 		return nil, fmt.Errorf("source %s is not an mqtt discovery request", req.SourceId)
@@ -57,9 +71,9 @@ func (d Driver) Browse(
 	if err := contracts.ValidateDiscoveryRequest(req); err != nil {
 		return nil, discover.Refuse("%s", err.Error())
 	}
-	// Refused rather than failed: no retry makes an unencrypted broker
-	// acceptable to a gateway started without the opt-in.
-	if err := insecureRefusal(m.BrokerUrl, d.AllowInsecure); err != nil {
+	// Refused rather than failed: no retry makes an unencrypted broker one
+	// that somebody accepted.
+	if err := insecureRefusal(m.BrokerUrl, d.AllowInsecure || m.AllowUnencrypted); err != nil {
 		return nil, discover.Refuse("source %s: %s", req.SourceId, err.Error())
 	}
 
@@ -69,19 +83,11 @@ func (d Driver) Browse(
 			req.SourceId, m.BrokerUrl, err)
 	}
 
-	var password []byte
-	if m.PasswordEnv != nil && *m.PasswordEnv != "" {
-		v, ok := os.LookupEnv(*m.PasswordEnv)
-		if !ok {
-			return nil, discover.Refuse(
-				"source %s: %s is not set in the environment; the password itself "+
-					"never appears in a request, so there is nothing to connect with",
-				req.SourceId, *m.PasswordEnv)
-		}
-		password = []byte(v)
+	password, err := d.Passwords.Password(m.PasswordSealed, m.PasswordEnv)
+	if err != nil {
+		return nil, discover.Refuse("source %s: %s", req.SourceId, err)
 	}
 
-	window := time.Duration(observeMs(m)) * time.Millisecond
 	seen := &observed{first: make(map[string]int)}
 
 	// A connection of its own, with a client id of its own, so a browse cannot
@@ -89,6 +95,15 @@ func (d Driver) Browse(
 	// a broker closes the older session when a second connection claims the
 	// same id, and that would stop collection to run a browse.
 	connected := make(chan struct{})
+	// The broker answered, and the answer was no. Trying again gets the same.
+	refused := make(chan error, 1)
+	refuse := func(err error) {
+		select {
+		case refused <- err:
+		default:
+		}
+	}
+	var lastError atomic.Pointer[error]
 	var once sync.Once
 	cfg := autopaho.ClientConfig{
 		ServerUrls:                    []*url.URL{u},
@@ -97,7 +112,7 @@ func (d Driver) Browse(
 		SessionExpiryInterval:         0,
 		ConnectTimeout:                10 * time.Second,
 		ConnectUsername:               deref(m.Username),
-		ConnectPassword:               password,
+		ConnectPassword:               []byte(password),
 		TlsCfg:                        tlsConfig(u.Hostname()),
 		OnConnectionUp: func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
 			sub, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -109,12 +124,20 @@ func (d Driver) Browse(
 				// to close is being a bad guest.
 				Subscriptions: []paho.SubscribeOptions{{Topic: m.TopicFilter, QoS: 0}},
 			}); err != nil {
+				refuse(fmt.Errorf("the broker refused to send %q: %w", m.TopicFilter, err))
 				return
 			}
 			// The window starts when the subscription is made, not when the
 			// request arrived: a slow TLS handshake would otherwise eat the
 			// time someone asked to listen for.
 			once.Do(func() { close(connected) })
+		},
+		OnConnectError: func(err error) {
+			lastError.Store(&err)
+			var no *autopaho.ConnackError
+			if errors.As(err, &no) {
+				refuse(fmt.Errorf("the broker refused the connection: %s", connackReason(no)))
+			}
 		},
 		ClientConfig: paho.ClientConfig{
 			ClientID: d.browseClientID(req),
@@ -140,22 +163,39 @@ func (d Driver) Browse(
 
 	select {
 	case <-connected:
+	case err := <-refused:
+		return nil, fmt.Errorf("source %s: %w", req.SourceId, err)
 	case <-ctx.Done():
 		// The budget ran out before the broker answered at all. A failure, not
 		// a refusal: the broker may simply have been busy.
+		if why := lastError.Load(); why != nil {
+			return nil, fmt.Errorf("source %s: %w", req.SourceId, *why)
+		}
 		return nil, fmt.Errorf(
 			"source %s: %s did not accept a subscription to %q within the time allowed",
 			req.SourceId, m.BrokerUrl, m.TopicFilter)
 	}
 
 	select {
-	case <-time.After(window):
+	case <-time.After(window(m)):
 	case <-ctx.Done():
 		// Out of budget mid-window. What arrived so far is a true partial
 		// answer and is better than nothing, so it is returned rather than
 		// discarded.
 	}
 	return seen.nodes(), nil
+}
+
+// connackReason names the two answers a person can do something about, and
+// gives the broker's own text or number for the rest.
+func connackReason(e *autopaho.ConnackError) string {
+	switch e.ReasonCode {
+	case packets.ConnackBadUsernameOrPassword:
+		return "bad user name or password"
+	case packets.ConnackNotAuthorized:
+		return "not authorized"
+	}
+	return strings.TrimSpace(fmt.Sprintf("reason 0x%02x %s", e.ReasonCode, e.Reason))
 }
 
 func observeMs(m *contracts.MqttConnection) int {
@@ -173,7 +213,9 @@ func (d Driver) browseClientID(req contracts.DiscoveryRequest) string {
 	if prefix == "" {
 		prefix = "uns-gw"
 	}
-	return prefix + "-browse-" + req.SourceId
+	// Of the question, not only the source: every device that is not saved yet
+	// is asked about under one name.
+	return prefix + "-browse-" + req.CorrelationId
 }
 
 // observed accumulates what arrived during the window.

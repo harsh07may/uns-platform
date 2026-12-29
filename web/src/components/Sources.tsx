@@ -1,56 +1,28 @@
-import type { GatewaySummary } from "../types/api";
-import { Lamp } from "./Lamp";
+import { addressOf, kindOf, statusWord } from "../lib/connection";
+import type { Cause } from "../lib/cause";
+import { Pill } from "./Pill";
 
-const PROTOCOL_NAMES: Record<string, string> = {
-  opcua: "OPC UA",
-  modbus_tcp: "Modbus TCP",
-  mqtt: "MQTT",
-};
-
-function since(iso: string | null): string {
-  if (!iso) return "—";
-  const h = (Date.now() - new Date(iso).getTime()) / 3_600_000;
-  if (h < 1) return `${Math.round(h * 60)}m`;
-  if (h < 48) return `${Math.round(h)}h`;
-  return `${Math.round(h / 24)}d`;
-}
-
-/** Where the data comes from: one block per gateway, its sources beneath. */
-export function Sources({ gateways }: { gateways: GatewaySummary[] }) {
+/** The devices behind the tags above. */
+export function Sources({ sources, onOpen }: { sources: Cause[]; onOpen: (id: number) => void }) {
+  if (sources.length === 0) return null;
   return (
     <section className="card">
-      <h2 className="card__title">Collecting from</h2>
-      {gateways.map((g) => (
-        <div key={g.gateway_id}>
-          {g.sources.map((s) => (
-            <div className="source" key={`${g.gateway_id}/${s.source_id}`}>
-              <div>
-                <div className="source__name">
-                  <Lamp
-                    quality={s.connected === null ? "off" : s.connected ? "good" : "bad"}
-                    title={s.connected ? "session up" : "session down"}
-                  />
-                  {g.gateway_id}/{s.source_id}
-                  <span className="tag--proto">{PROTOCOL_NAMES[s.protocol] ?? s.protocol}</span>
-                </div>
-                <div className="source__addr">{s.address}</div>
-              </div>
-              <div className="source__meta">
-                <span>
-                  <b>{s.tag_count}</b> tags
-                </span>
-                <span>
-                  up <b>{since(s.since)}</b>
-                </span>
-                <span>
-                  config <b>{g.reported_revision ?? "—"}</b>
-                  {g.config_mismatch ? ` of ${g.desired_revision}` : ""}
-                </span>
-              </div>
+      <h2 className="card__title">Where these come from</h2>
+      {sources.map(({ connection: c, tags }) => {
+        const [tone, word] = statusWord(c.status.state);
+        return (
+          <div className="source" key={c.id}>
+            <div>
+              <button type="button" className="link source__name" onClick={() => onOpen(c.id)}>{c.name}</button>
+              <div className="source__addr">{kindOf(c.protocol).name} at {addressOf(c)}</div>
             </div>
-          ))}
-        </div>
-      ))}
+            <div className="source__meta">
+              <span><b>{tags}</b> of these tags</span>
+              <Pill tone={tone}>{word}</Pill>
+            </div>
+          </div>
+        );
+      })}
     </section>
   );
 }

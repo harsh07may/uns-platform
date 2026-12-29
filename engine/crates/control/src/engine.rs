@@ -1,11 +1,10 @@
 //! What the modelling engine says it is running.
 //!
 //! The database says which revision of a line is *active*. That is a
-//! configuration decision and nothing more: the engine adopts models when it
-//! starts, this API cannot restart it, and there is no handshake. So a
-//! revision activated at noon may be active in the database and not running
-//! anywhere until the next deploy -- for hours, with every reply claiming
-//! otherwise and nothing contradicting it.
+//! configuration decision and nothing more: the engine reads it a moment later,
+//! there is no handshake, and it refuses a revision it cannot run. So a
+//! revision can be active in the database and not running anywhere, with
+//! every reply claiming otherwise and nothing contradicting it.
 //!
 //! The engine publishes the revisions it has loaded on `_meta/modelling/health`
 //! (`schemas/health.schema.json`, `revisions`), retained, so this API holds it

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"sort"
 	"time"
 
@@ -27,6 +28,21 @@ type Driver struct{}
 
 // Protocol answers to the `protocol` discriminator in gateway-config.
 func (Driver) Protocol() string { return "modbus_tcp" }
+
+// Check says whether something accepts a connection there. It reads nothing:
+// which registers a device has, only its manual knows, and reading one at a
+// guess is not something to do to a machine that is running.
+func (Driver) Check(ctx context.Context, req contracts.DiscoveryRequest) error {
+	m := req.ModbusTcp
+	if m == nil {
+		return fmt.Errorf("source %s is not a modbus_tcp request", req.SourceId)
+	}
+	c, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(m.Host, fmt.Sprint(m.Port)))
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}
 
 // Run polls the device until ctx is done, reconnecting with backoff.
 func (Driver) Run(

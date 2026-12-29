@@ -3,7 +3,7 @@
  *
  * This carries a connection, not a source. A source is what gateway-config.schema.json defines, and its tag list is required with minItems 1 -- correctly, since a source with no tags collects nothing -- so a device nobody has chosen tags on yet cannot be expressed as one. What is needed to browse is strictly less than what is needed to collect, and that is the boundary here. The connection fields are therefore spelled twice, once per schema; discovery_parity_test.go holds the two spellings to each other, so a field added to one and not the other fails the build rather than drifting.
  *
- * The settings block is chosen by `protocol`, the same discriminated-sibling shape gateway-config uses, and for the same reason: neither go-jsonschema nor cargo-typify can express a union. Here there are only two blocks, because modbus_tcp has no discovery -- see the response schema.
+ * The settings block is chosen by `protocol`, the same discriminated-sibling shape gateway-config uses, and for the same reason: neither go-jsonschema nor cargo-typify can express a union. modbus_tcp has no discovery -- see the response schema -- so its block is there for `connect` alone.
  */
 export interface DiscoveryRequest {
   /**
@@ -23,11 +23,16 @@ export interface DiscoveryRequest {
    */
   protocol: "opcua" | "modbus_tcp" | "mqtt";
   /**
+   * What is being asked. `browse` lists what the device offers. `connect` opens a connection, closes it and lists nothing: it answers whether the settings work, before anybody saves them.
+   */
+  mode?: "browse" | "connect";
+  /**
    * Where to browse from. An OPC UA node id, empty or absent for the Objects folder. Meaningless for the other protocols, which return a flat list.
    */
   path?: string;
   opcua?: OpcuaConnection;
   mqtt?: MqttConnection;
+  modbus_tcp?: ModbusTcpConnection;
 }
 /**
  * Enough of an OPC UA server to open a read-only session and browse it. The collection settings -- tags, sampling_interval_ms, queue_size -- are deliberately absent: nothing is being collected.
@@ -38,11 +43,11 @@ export interface OpcuaConnection {
    */
   endpoint: string;
   /**
-   * None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
+   * None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.
    */
   security_policy: "Basic256Sha256" | "None";
   /**
-   * None is accepted only when the gateway runs with GW_ALLOW_INSECURE=1.
+   * None is refused unless allow_unencrypted is set, or the gateway runs with GW_ALLOW_INSECURE=1.
    */
   security_mode: "SignAndEncrypt" | "None";
   /**
@@ -53,6 +58,14 @@ export interface OpcuaConnection {
    * Name of the environment variable holding that user's password. The password itself never appears in a request, which is also why a request may be published to a broker and logged.
    */
   password_env?: string;
+  /**
+   * That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password.
+   */
+  password_sealed?: string;
+  /**
+   * Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused.
+   */
+  allow_unencrypted?: boolean;
 }
 /**
  * A foreign broker to observe. Discovery here is observation, not enumeration: MQTT has no way to ask a broker what topics exist, so the gateway subscribes to the filter for a bounded window and reports what actually arrived. A topic that is quiet during the window is not discovered, which is a property of the protocol and is said plainly in the UI rather than worked around.
@@ -75,7 +88,28 @@ export interface MqttConnection {
    */
   password_env?: string;
   /**
+   * That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password.
+   */
+  password_sealed?: string;
+  /**
+   * Somebody accepted that this device is read without encryption. Without it, a connection that offers none is refused.
+   */
+  allow_unencrypted?: boolean;
+  /**
    * How long to listen. Bounded at both ends: too short discovers nothing on a slow line, and an unbounded window would let one request hold a subscription on a foreign broker indefinitely. The ceiling is set below the gateway's own discovery budget (discover.Budget) so that connecting and observing together still fit inside it, and that budget is in turn below the asker's timeout -- so the gateway answers, rather than the asker giving up on a browse that was still going to succeed.
    */
   observe_ms?: number;
+}
+/**
+ * Where a Modbus TCP device is. Only for `connect`: Modbus has no discovery, so there is nothing to browse.
+ */
+export interface ModbusTcpConnection {
+  /**
+   * Hostname or IP of the device.
+   */
+  host: string;
+  /**
+   * TCP port. 502 is the registered Modbus port.
+   */
+  port?: number;
 }

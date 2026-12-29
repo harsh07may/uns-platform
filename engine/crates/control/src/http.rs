@@ -29,7 +29,9 @@ use crate::store;
 use crate::write;
 
 pub struct AppState {
+    /// For single statements only; see `transactions`.
     pub db: Arc<Client>,
+    pub transactions: crate::transactions::Transactions,
     pub cache: Arc<RwLock<Cache>>,
     pub token: String,
     pub site: String,
@@ -62,6 +64,9 @@ pub struct AppState {
     /// here, between the handler that asked and the event loop that hears
     /// the reply.
     pub pending: Arc<crate::discover::Pending>,
+    /// Seals the device passwords people type. `None` when the install has no
+    /// key, and then a password is refused rather than stored in the clear.
+    pub sealer: Option<crate::seal::Sealer>,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -116,6 +121,23 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/v1/models/{revision}/activate",
             post(write::activate_model),
+        )
+        // Connections: what a person sets up. Each runtime's configuration is
+        // compiled from them; see `connections`.
+        .route(
+            "/v1/connections",
+            get(crate::connections::http::list).post(crate::connections::http::create),
+        )
+        .route("/v1/connections:test", post(crate::connections::http::test))
+        .route(
+            "/v1/connections:browse",
+            post(crate::connections::http::browse),
+        )
+        .route(
+            "/v1/connections/{id}",
+            get(crate::connections::http::get)
+                .put(crate::connections::http::update)
+                .delete(crate::connections::http::delete),
         )
         // The gateway half. `PUT` is the only write this service makes to the
         // broker; everything else here reads what the broker retains.

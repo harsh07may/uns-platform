@@ -143,11 +143,15 @@ type collector struct {
 	mu      sync.Mutex
 	samples []Sample
 	states  []bool
+	at      time.Time // when the last state began, as the supervisor keeps it
 }
 
-func (c *collector) state(_ string, connected bool, _ time.Time) {
+func (c *collector) state(_ string, connected bool, at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if n := len(c.states); n == 0 || c.states[n-1] != connected {
+		c.at = at
+	}
 	c.states = append(c.states, connected)
 }
 
@@ -162,7 +166,7 @@ func (c *collector) forNode(nodeID string) []Sample {
 	defer c.mu.Unlock()
 	var out []Sample
 	for _, s := range c.samples {
-		if s.NodeID == nodeID {
+		if s.Address == nodeID {
 			out = append(out, s)
 		}
 	}
@@ -197,7 +201,7 @@ func run(t *testing.T, cfg contracts.Source, allowInsecure bool) *collector {
 
 	go func() {
 		defer close(done)
-		if err := Run(ctx, cfg, allowInsecure, samples, c.state); err != nil {
+		if err := (Driver{AllowInsecure: allowInsecure}).Run(ctx, cfg, samples, c.state); err != nil {
 			t.Logf("source stopped: %v", err)
 		}
 	}()
@@ -350,11 +354,18 @@ func TestReconnectAfterServerRestart(t *testing.T) {
 	})
 	before := c.count()
 
+	stopped := time.Now()
 	server.stop()
 	waitFor(t, 30*time.Second, "the source to report itself disconnected", func() bool {
 		up, ok := c.lastState()
 		return ok && !up
 	})
+	c.mu.Lock()
+	since := c.at
+	c.mu.Unlock()
+	if since.Before(stopped) {
+		t.Errorf("disconnected since %s, which is before the server stopped at %s", since, stopped)
+	}
 
 	server.start()
 	waitFor(t, 35*time.Second, "the source to reconnect", func() bool {
@@ -424,6 +435,7 @@ func TestOneRejectedTagDoesNotStopTheOthers(t *testing.T) {
 	c := run(t, insecureConfig(server, []string{
 		"ns=2;s=Machine.Running",
 		"ns=9;s=Does.Not.Exist",
+		"ns=two;s=Not.A.Node.Id",
 		"ns=2;s=Machine.Temperature",
 	}, 0, 100), true)
 
@@ -446,7 +458,7 @@ func TestOneRejectedTagDoesNotStopTheOthers(t *testing.T) {
 // A source where nothing can be collected is a failure, not a quiet success.
 func TestEveryTagRejectedFailsTheSource(t *testing.T) {
 	server := startServer(t, "basic.json")
-	cfg := insecureConfig(server, []string{"ns=9;s=Nope.One", "ns=9;s=Nope.Two"}, 0, 100)
+	cfg := insecureConfig(server, []string{"ns=9;s=Nope.One", "ns=two;s=Nope.Two"}, 0, 100)
 	c := run(t, cfg, true)
 
 	// It must not report itself connected: there is nothing to collect, and an

@@ -1,23 +1,15 @@
 import { useCallback, useState } from "react";
 import { send, shouldRaiseGate, type Failure } from "./client";
-import { verdictAfterRefusal, verdictOf, verdictOfWrite, type Verdict } from "./verdict";
-import { blankDraft, fromDocument, type Draft } from "../lib/modelDraft";
+import { isTaken, nextStep, verdictAfterRefusal, verdictOf, verdictOfWrite, type Verdict } from "./verdict";
+import { blankDraft, fromDocument, nextRevision, toDocument, type Draft } from "../lib/modelDraft";
 
 /**
- * The model lifecycle, from the console.
+ * A line, from the console: read one, change it, start it.
  *
- * Four endpoints, which have existed since I6.4 and which only `curl` called:
- * `GET /v1/models/{revision}` to read one, `POST /v1/models:validate` to ask
- * without writing, `POST /v1/models` to write a draft, and
- * `POST /v1/models/{revision}/activate` to make it the line's.
- *
- * The order is deliberate and it is the whole of the screen's safety. A draft
- * publishes nothing, so writing one is cheap and reversible; activating is
- * what starts values flowing to a topic, and it is the only step the API can
- * refuse on grounds the editor cannot check -- another line already
- * publishing to a path this one claims. So validate is offered before draft,
- * the refusals a validate found are shown before activate is offered, and
- * activate is never the same click as save.
+ * Starting is one action for a person and three for the API, in an order that
+ * is the screen's safety. The document is checked first, which writes nothing.
+ * Only one with nothing to say about it is stored and made the line's; a
+ * refusal, or a warning nobody has accepted, stops before anything is written.
  */
 
 export type { Verdict };
@@ -35,18 +27,16 @@ export interface ModelEditor {
    * opened from one. `null` for a model started from nothing.
    */
   base: Draft | null;
-  /** Opening an existing revision to edit a copy of it. */
+  /** Opening what a line runs, to change it. */
   open: (revision: string) => void;
-  /** A new model for a line, with its root fixed. */
+  /** A new line, starting from where it probably belongs. */
   create: (root: string) => void;
   close: () => void;
   change: (draft: Draft) => void;
-  /** Ask the API without writing anything. */
-  check: (document: Record<string, unknown>) => void;
-  /** Write the draft. */
-  save: (document: Record<string, unknown>) => void;
-  /** Make a stored draft the line's active revision. */
-  activate: (revision: string) => void;
+  /** Check, store and run it. `anyway` accepts what the check warned about. */
+  start: (anyway?: boolean) => void;
+  /** Store it without running it. */
+  keep: () => void;
   loading: boolean;
   working: boolean;
   /** The last refusal, cleared when anything is edited or sent again. */
@@ -59,7 +49,8 @@ export interface ModelEditor {
   activated: string | null;
 }
 
-export function useModelEditor(onUnauthorised: () => void): ModelEditor {
+/** `revisions` are the names already taken, as far as the list of lines knows. */
+export function useModelEditor(onUnauthorised: () => void, revisions: string[]): ModelEditor {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [base, setBase] = useState<Draft | null>(null);
   const [loading, setLoading] = useState(false);
@@ -95,10 +86,9 @@ export function useModelEditor(onUnauthorised: () => void): ModelEditor {
         // activating would change. A copy, not the same object: the draft is
         // edited and the comparison must not move with it.
         setBase(fromDocument(result.data));
-        // A new revision, blank. Giving an edited model the revision it was
-        // read under does not replace the old one -- the row stays and both
-        // would publish to the same topics, which the engine refuses at boot.
-        setDraft({ ...loaded, revision: "" });
+        // Stored under a new revision, named when it is. What a revision means
+        // never changes, since every stored value carries the one it came from.
+        setDraft(loaded);
       })();
     },
     [onUnauthorised],
@@ -120,92 +110,75 @@ export function useModelEditor(onUnauthorised: () => void): ModelEditor {
     // A verdict is about the document that was sent, so it stops being true
     // the moment the document changes. Leaving it up would have somebody
     // activating on the strength of a check of something else.
-    setFailure(null);
-    setVerdict(null);
+    clear();
     setDraft(next);
   }, []);
 
-  const check = useCallback(
-    (document: Record<string, unknown>) => {
-      setFailure(null);
-      setVerdict(null);
-      setWorking(true);
-      void (async () => {
-        const result = await send<unknown>({
-          method: "POST",
-          path: "/v1/models:validate",
-          body: document,
-        });
-        setWorking(false);
-        if (!result.ok) {
-          if (shouldRaiseGate(result.failure)) onUnauthorised();
-          setFailure(result.failure);
-          return;
-        }
-        setVerdict(verdictOf(result.data));
-      })();
-    },
-    [onUnauthorised],
-  );
+  const failed = (f: Failure) => {
+    if (shouldRaiseGate(f)) onUnauthorised();
+    setFailure(f);
+  };
 
-  const save = useCallback(
-    (document: Record<string, unknown>) => {
-      const revision = String(document.revision ?? "");
-      clear();
-      setWorking(true);
-      void (async () => {
-        const result = await send<unknown>({
-          method: "POST",
-          path: "/v1/models",
-          body: document,
-        });
-        setWorking(false);
-        if (!result.ok) {
-          if (shouldRaiseGate(result.failure)) onUnauthorised();
-          setFailure(result.failure);
-          return;
-        }
-        const body = result.data as Record<string, unknown>;
-        setStored({
-          revision: typeof body.revision === "string" ? body.revision : revision,
-          state: typeof body.state === "string" ? body.state : "draft",
-        });
-        // A write answers with the same reachability it would have answered a
-        // validate with, including the refusals an activation would hit. Kept
-        // so the screen does not have to ask twice to know whether activating
-        // is going to work.
-        setVerdict(verdictOfWrite(result.data));
-      })();
-    },
-    [onUnauthorised],
-  );
+  /** Stores the draft under the next free name, and answers with it. */
+  const store = async (d: Draft): Promise<string | null> => {
+    const taken = [...revisions];
+    // Somebody else may have taken the name since the list was read. A few
+    // tries, and then it is said rather than tried for ever.
+    for (let left = 5; ; left -= 1) {
+      const revision = nextRevision(d.root, taken);
+      const r = await send<unknown>({ method: "POST", path: "/v1/models", body: toDocument(d, revision) });
+      if (r.ok) {
+        setStored({ revision, state: "draft" });
+        setVerdict(verdictOfWrite(r.data));
+        return revision;
+      }
+      if (left === 0 || !isTaken(r.failure.status, r.failure.body)) {
+        failed(r.failure);
+        return null;
+      }
+      taken.push(revision);
+    }
+  };
 
-  const activate = useCallback(
-    (revision: string) => {
-      setFailure(null);
-      setActivated(null);
-      setWorking(true);
-      void (async () => {
-        const result = await send<unknown>({
-          method: "POST",
-          path: `/v1/models/${encodeURIComponent(revision)}/activate`,
-          body: {},
-        });
-        setWorking(false);
-        if (!result.ok) {
-          if (shouldRaiseGate(result.failure)) onUnauthorised();
-          setFailure(result.failure);
-          // A 409 carries the collisions that stopped it. They belong beside
-          // the document, not only in the sentence.
-          setVerdict((v) => verdictAfterRefusal(v, result.failure.body));
-          return;
-        }
-        setActivated(revision);
-        setStored((s) => (s === null ? { revision, state: "active" } : { ...s, state: "active" }));
-      })();
-    },
-    [onUnauthorised],
-  );
+  const run = async (d: Draft, anyway: boolean) => {
+    const checked = await send<unknown>({
+      method: "POST",
+      path: "/v1/models:validate",
+      body: toDocument(d, stored?.revision ?? nextRevision(d.root, revisions)),
+    });
+    if (!checked.ok) return failed(checked.failure);
+    const said = verdictOf(checked.data);
+    setVerdict(said);
+    if (nextStep(said, anyway) !== "go") return;
+
+    // Already stored, and not changed since: `change` forgets it.
+    const revision = stored?.revision ?? (await store(d));
+    if (revision === null) return;
+    const r = await send<unknown>({
+      method: "POST",
+      path: `/v1/models/${encodeURIComponent(revision)}/activate`,
+      body: {},
+    });
+    if (!r.ok) {
+      failed(r.failure);
+      // A 409 carries the collisions that stopped it. They belong beside the
+      // document, not only in the sentence.
+      setVerdict((v) => verdictAfterRefusal(v, r.failure.body));
+      return;
+    }
+    setStored({ revision, state: "active" });
+    setActivated(revision);
+  };
+
+  const whileWorking = (what: (d: Draft) => Promise<unknown>) => {
+    if (draft === null || working) return;
+    setFailure(null);
+    setVerdict(null);
+    setWorking(true);
+    void what(draft).finally(() => setWorking(false));
+  };
+  const start = (anyway = false) => whileWorking((d) => run(d, anyway));
+  const keep = () => whileWorking(store);
 
   return {
     draft,
@@ -214,9 +187,8 @@ export function useModelEditor(onUnauthorised: () => void): ModelEditor {
     create,
     close,
     change,
-    check,
-    save,
-    activate,
+    start,
+    keep,
     loading,
     working,
     failure,

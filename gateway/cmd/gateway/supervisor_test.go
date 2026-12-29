@@ -3,18 +3,20 @@ package main
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"uns/gateway/internal/bootstrap"
 	"uns/gateway/internal/contracts"
+	"uns/gateway/internal/driver"
 	"uns/gateway/internal/modbus"
 	"uns/gateway/internal/mqttin"
 	"uns/gateway/internal/source"
 )
 
 // configFor builds a configuration whose single source points at a port
-// nothing answers on, so its sources can never come up.
+// nothing answers on.
 func configFor(revision int) *contracts.GatewayConfig {
 	return &contracts.GatewayConfig{
 		Revision:  revision,
@@ -52,103 +54,179 @@ func newTestSupervisor(t *testing.T) *supervisor {
 	)
 }
 
-// A configuration whose sources never come up must leave no configuration in
-// effect.
-//
-// It used to leave itself in effect: start set running before waiting for the
-// sources and never cleared it when the wait failed. The gateway then had a
-// revision in effect with nothing running, and HandleDesired ignores any
-// desired revision at or below the one in effect -- so the retained deploy
-// message, which carries exactly that revision, was dropped on every
-// reconnect. A gateway that restarted while its PLC was unreachable for more
-// than connectWait collected nothing until somebody published a higher
-// revision, and rolling back to an earlier one was impossible for the same
-// reason.
-func TestFailedApplyLeavesNoConfigurationInEffect(t *testing.T) {
-	sup := newTestSupervisor(t)
-	t.Cleanup(sup.Close)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 3*connectWait)
-	defer cancel()
-
-	if err := sup.Apply(ctx, configFor(7)); err == nil {
-		t.Fatal("Apply should fail when no source can connect")
-	}
-
-	if got := sup.Running(); got != nil {
-		t.Errorf("Running() is revision %d after a failed apply, want nil: the "+
-			"gateway would ignore the retained deploy of that same revision",
-			got.Revision)
-	}
-	if got := sup.Revision(); got != 0 {
-		t.Errorf("Revision() = %d after a failed apply, want 0", got)
-	}
+// plant is a driver whose devices are in the test's hands. It answers for
+// OPC UA, and a source's endpoint names its device.
+type plant struct {
+	mu      sync.Mutex
+	off     map[string]bool // devices that do not answer
+	starts  map[string]int
+	running map[string]int
+	overlap bool // two runs of one source at once
 }
 
-// A failed apply must not disturb the configuration that was working.
-func TestFailedApplyKeepsThePreviousRevisionInEffect(t *testing.T) {
-	sup := newTestSupervisor(t)
-	t.Cleanup(sup.Close)
+func (p *plant) Protocol() string { return "opcua" }
 
-	ctx, cancel := context.WithTimeout(context.Background(), 6*connectWait)
-	defer cancel()
-
-	// A configuration with no sources at all comes up trivially, which is
-	// enough to establish "something is running".
-	good := &contracts.GatewayConfig{Revision: 3, GatewayId: "gw1"}
-	if err := sup.Apply(ctx, good); err != nil {
-		t.Fatalf("a configuration with no sources should apply: %v", err)
+func (p *plant) Run(ctx context.Context, src contracts.Source, _ chan<- driver.Sample, state driver.StateFunc) error {
+	id := string(src.SourceId)
+	p.mu.Lock()
+	p.starts[id]++
+	p.running[id]++
+	p.overlap = p.overlap || p.running[id] > 1
+	up := !p.off[src.Opcua.Endpoint]
+	p.mu.Unlock()
+	if up {
+		state(id, true, time.Now())
 	}
-
-	if err := sup.Apply(ctx, configFor(4)); err == nil {
-		t.Fatal("Apply should fail when no source can connect")
-	}
-	if got := sup.Revision(); got != 3 {
-		t.Errorf("Revision() = %d after a failed apply, want 3: the working "+
-			"revision must stay in effect", got)
-	}
+	<-ctx.Done()
+	// A session takes a moment to close.
+	time.Sleep(20 * time.Millisecond)
+	p.mu.Lock()
+	p.running[id]--
+	p.mu.Unlock()
+	return nil
 }
 
-// The cached configuration must keep trying when its sources do not come up.
-//
-// This is the start-up case: a gateway restarting during a broker outage reads
-// its last-good configuration from disk because nothing can tell it anything.
-// Apply would roll that back after connectWait and leave the gateway idle with
-// a configuration it knew was good -- collecting nothing while its PLC was
-// perhaps still booting, and unable to be told anything because the broker was
-// the thing that was down.
-func TestCachedConfigurationKeepsTryingWhenSourcesAreDown(t *testing.T) {
-	sup := newTestSupervisor(t)
-	t.Cleanup(sup.Close)
+func (p *plant) started(id string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.starts[id]
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*connectWait)
-	defer cancel()
+func (p *plant) isRunning(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.running[id] > 0
+}
 
-	cfg := configFor(9)
-	err := sup.StartCached(ctx, cfg)
-	if err == nil {
-		t.Fatal("StartCached should report that the sources did not connect")
+func newPlant(t *testing.T, off ...string) (*supervisor, *plant) {
+	t.Helper()
+	p := &plant{off: map[string]bool{}, starts: map[string]int{}, running: map[string]int{}}
+	for _, device := range off {
+		p.off["opc.tcp://"+device] = true
 	}
+	s := newTestSupervisor(t)
+	s.drivers["opcua"] = p
+	t.Cleanup(s.Close)
+	return s, p
+}
 
-	running := sup.Running()
-	if running == nil {
-		t.Fatal("the cached configuration must stay in effect so its sources " +
-			"keep retrying")
+// reading is a configuration with one source per "source=device".
+func reading(revision int, sources ...string) *contracts.GatewayConfig {
+	cfg := &contracts.GatewayConfig{Revision: revision, GatewayId: "gw1", Sources: []contracts.Source{}}
+	for _, s := range sources {
+		id, device, _ := strings.Cut(s, "=")
+		src := configFor(revision).Sources[0]
+		src.SourceId = id
+		src.Opcua.Endpoint = "opc.tcp://" + device
+		cfg.Sources = append(cfg.Sources, src)
 	}
-	if running.Revision != 9 {
-		t.Errorf("Revision() = %d, want 9", running.Revision)
-	}
+	return cfg
+}
 
-	// The source is known and reporting itself down, which is what an
-	// operator needs to see, rather than the source being absent entirely.
-	states := sup.states.snapshot()
-	if len(states) == 0 {
-		t.Error("no source state reported; the sources were not left running")
-	}
-	for id, st := range states {
-		if st.Connected {
-			t.Errorf("source %s reports connected against a dead endpoint", id)
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !cond(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
 		}
+	}
+}
+
+func mustApply(t *testing.T, s *supervisor, cfg *contracts.GatewayConfig) {
+	t.Helper()
+	if err := s.Apply(context.Background(), cfg); err != nil {
+		t.Fatalf("apply revision %d: %v", cfg.Revision, err)
+	}
+}
+
+// A runtime reads many devices, and one of them being switched off is an
+// ordinary day. It used to refuse the whole configuration, so nobody could add
+// a device while another one was down.
+func TestADeviceThatIsOffDoesNotHoldBackTheOthers(t *testing.T) {
+	s, p := newPlant(t, "dead")
+	began := time.Now()
+	mustApply(t, s, reading(1, "press=alive", "oven=dead"))
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("applying took %s: it waited for a device", took)
+	}
+	if s.Revision() != 1 {
+		t.Errorf("Revision() = %d, want 1", s.Revision())
+	}
+	eventually(t, "both to be tried", func() bool { return p.isRunning("press") && p.isRunning("oven") })
+	eventually(t, "the press to be up", func() bool { return s.states.snapshot()["press"].Connected })
+
+	// It is reported down, not left out: left out, nothing would say so.
+	oven, known := s.states.snapshot()["oven"]
+	if !known || oven.Connected {
+		t.Errorf("oven: known=%v connected=%v, want it reported down", known, oven.Connected)
+	}
+}
+
+// Adding a device must not interrupt the ones already being read.
+func TestOnlyWhatChangedIsRestarted(t *testing.T) {
+	s, p := newPlant(t)
+	mustApply(t, s, reading(1, "press=a"))
+	eventually(t, "the press", func() bool { return p.isRunning("press") })
+
+	mustApply(t, s, reading(2, "press=a", "oven=b"))
+	eventually(t, "the oven", func() bool { return p.isRunning("oven") })
+	if n := p.started("press"); n != 1 {
+		t.Errorf("the press was started %d times, want 1: its settings did not change", n)
+	}
+
+	mustApply(t, s, reading(3, "press=c", "oven=b"))
+	eventually(t, "the press at its new address", func() bool { return p.started("press") == 2 })
+	if n := p.started("oven"); n != 1 {
+		t.Errorf("the oven was started %d times, want 1", n)
+	}
+	if p.overlap {
+		t.Error("the press ran twice at once: its readings would have been published twice")
+	}
+	if s.Revision() != 3 {
+		t.Errorf("Revision() = %d, want 3", s.Revision())
+	}
+}
+
+// A source given a new address is not connected until it says so.
+func TestAChangedSourceIsDownUntilItConnects(t *testing.T) {
+	s, _ := newPlant(t, "dead")
+	mustApply(t, s, reading(1, "press=alive"))
+	eventually(t, "the press to be up", func() bool { return s.states.snapshot()["press"].Connected })
+	mustApply(t, s, reading(2, "press=dead"))
+	if s.states.snapshot()["press"].Connected {
+		t.Error("the press is reported up at an address that does not answer")
+	}
+}
+
+// The last device can be taken away like any other.
+func TestRemovingEverySourceStopsThem(t *testing.T) {
+	s, p := newPlant(t)
+	mustApply(t, s, reading(1, "press=a", "oven=b"))
+	eventually(t, "both", func() bool { return p.isRunning("press") && p.isRunning("oven") })
+	mustApply(t, s, reading(2))
+	if p.isRunning("press") || p.isRunning("oven") {
+		t.Error("a source that was removed is still being read")
+	}
+	if s.Revision() != 2 {
+		t.Errorf("Revision() = %d, want 2", s.Revision())
+	}
+}
+
+// A configuration this gateway cannot run disturbs nothing.
+func TestARefusedConfigurationLeavesTheRunningOneAlone(t *testing.T) {
+	s, p := newPlant(t)
+	mustApply(t, s, reading(3, "press=a"))
+	eventually(t, "the press", func() bool { return p.isRunning("press") })
+
+	delete(s.drivers, "modbus_tcp")
+	bad := reading(4, "press=b")
+	bad.Sources = append(bad.Sources, modbusConfig(4).Sources[0])
+	if err := s.Apply(context.Background(), bad); err == nil {
+		t.Fatal("a source whose protocol has no driver must not be applied")
+	}
+	if s.Revision() != 3 || p.started("press") != 1 || !p.isRunning("press") {
+		t.Errorf("revision %d, press started %d times, running %v; want revision 3 and the press left alone",
+			s.Revision(), p.started("press"), p.isRunning("press"))
 	}
 }
 
@@ -255,15 +333,6 @@ func TestAConfigurationNamingAProtocolWithNoDriverIsRefused(t *testing.T) {
 		t.Error("nothing may be in effect after a refused configuration")
 	}
 
-	// The cached-configuration path takes the same refusal. It is the one path
-	// that deliberately leaves sources running when they do not connect, so it
-	// is the one that could leave an unrunnable configuration in effect.
-	if err := s.StartCached(ctx, modbusConfig(2)); err == nil {
-		t.Error("a cached configuration with no driver must be refused too")
-	}
-	if s.Running() != nil {
-		t.Error("nothing may be in effect after a refused cached configuration")
-	}
 }
 
 // A mixed configuration is refused whole. The OPC UA source in it is

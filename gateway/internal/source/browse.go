@@ -35,12 +35,61 @@ func (d Driver) Browse(
 		return nil, fmt.Errorf("source %s is not an opcua discovery request", req.SourceId)
 	}
 
-	c := connectionOfRequest(req)
+	client, err := d.open(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = client.Close(ctx) }()
 
-	// The gateway-wide refusal, before anything is dialled. A Refusal rather
-	// than a plain error: no retry will make an unencrypted session acceptable
-	// to a gateway started without the opt-in, and telling a person to try
-	// again would waste their afternoon.
+	root, err := browseRoot(req)
+	if err != nil {
+		return nil, err
+	}
+
+	refs, err := children(ctx, client, root)
+	if err != nil {
+		return nil, fmt.Errorf("source %s: browse %s: %w", req.SourceId, root, err)
+	}
+
+	nodes := make([]driver.Node, 0, len(refs))
+	for _, r := range refs {
+		if r == nil || r.NodeID == nil {
+			continue
+		}
+		nodes = append(nodes, driver.Node{
+			Address:     r.NodeID.NodeID.String(),
+			Name:        displayName(r),
+			HasChildren: r.NodeClass == ua.NodeClassObject,
+			Readable:    r.NodeClass == ua.NodeClassVariable,
+		})
+	}
+	// Types come from the DataType attribute, read in one request for every
+	// variable at once. See declaredTypes for why reading that attribute is
+	// not the value read a browse must avoid.
+	declaredTypes(ctx, client, refs, nodes)
+	return nodes, nil
+}
+
+// Check opens a session on the device a request describes and closes it again.
+func (d Driver) Check(ctx context.Context, req contracts.DiscoveryRequest) error {
+	if req.Protocol != contracts.DiscoveryRequestProtocolOpcua || req.Opcua == nil {
+		return fmt.Errorf("source %s is not an opcua discovery request", req.SourceId)
+	}
+	client, err := d.open(ctx, req)
+	if err != nil {
+		return err
+	}
+	return client.Close(ctx)
+}
+
+// open is a session of a request's own, on the terms collection has.
+func (d Driver) open(ctx context.Context, req contracts.DiscoveryRequest) (*opcua.Client, error) {
+	c := connectionOfRequest(req)
+	c.key = d.Passwords
+
+	// Before anything is dialled. A Refusal rather than a plain error: no
+	// retry will make an unencrypted session one that somebody accepted, and
+	// telling a person to try again would waste their afternoon.
 	if err := insecureRefusal(c, d.AllowInsecure); err != nil {
 		return nil, discover.Refuse("%s", err.Error())
 	}
@@ -68,35 +117,7 @@ func (d Driver) Browse(
 	if err := client.Connect(ctx); err != nil {
 		return nil, fmt.Errorf("source %s: connect: %w", c.sourceID, err)
 	}
-	defer func() { _ = client.Close(ctx) }()
-
-	root, err := browseRoot(req)
-	if err != nil {
-		return nil, err
-	}
-
-	refs, err := children(ctx, client, root)
-	if err != nil {
-		return nil, fmt.Errorf("source %s: browse %s: %w", c.sourceID, root, err)
-	}
-
-	nodes := make([]driver.Node, 0, len(refs))
-	for _, r := range refs {
-		if r == nil || r.NodeID == nil {
-			continue
-		}
-		nodes = append(nodes, driver.Node{
-			Address:     r.NodeID.NodeID.String(),
-			Name:        displayName(r),
-			HasChildren: r.NodeClass == ua.NodeClassObject,
-			Readable:    r.NodeClass == ua.NodeClassVariable,
-		})
-	}
-	// Types come from the DataType attribute, read in one request for every
-	// variable at once. See declaredTypes for why reading that attribute is
-	// not the value read a browse must avoid.
-	declaredTypes(ctx, client, refs, nodes)
-	return nodes, nil
+	return client, nil
 }
 
 // BrowseRootID is where a browse starts when the request names no path: the

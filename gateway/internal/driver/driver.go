@@ -75,9 +75,9 @@ type StateFunc func(sourceID string, connected bool, at time.Time)
 
 // Driver collects from one kind of source.
 //
-// Run returns only when ctx is done. Returning on a connection failure would
-// make every transient fault a configuration rollback; reconnection is the
-// driver's own business, with its own backoff.
+// Run returns only when ctx is done. Nothing starts a source again after it
+// returns, so returning on a connection failure would end the collection for
+// good; reconnection is the driver's own business, with its own backoff.
 type Driver interface {
 	// Protocol is the discriminator this driver answers to, matching the
 	// `protocol` field of gateway-config.schema.json.
@@ -103,6 +103,13 @@ type Driver interface {
 // that.
 type Browser interface {
 	Browse(ctx context.Context, req contracts.DiscoveryRequest) ([]Node, error)
+}
+
+// Checker is a driver that can say whether a device answers with these
+// settings, without listing or reading anything on it. It is what "Test
+// connection" asks, before the settings are saved.
+type Checker interface {
+	Check(ctx context.Context, req contracts.DiscoveryRequest) error
 }
 
 // Node is one entry in a source's address space.

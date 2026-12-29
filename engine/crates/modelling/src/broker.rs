@@ -98,9 +98,9 @@ pub fn metrics_topic() -> String {
 ///
 /// `revisions` is what the engine has actually loaded, and it is the only
 /// thing that answers "is the revision the database calls active the one
-/// running". The engine adopts models when it starts and the control API
-/// cannot restart it, so without this a console can show a revision as active
-/// for as long as the process lives while the previous one does the work.
+/// running". The engine takes up an activation a moment after it is made, and
+/// refuses one it cannot run, so without this a console could show a revision
+/// as active for good while another one does the work.
 ///
 /// `None` means the message does not answer the question, and the one message
 /// that must not answer it is the last will: the broker publishes it retained,

@@ -386,3 +386,66 @@ func TestTheBudgetOutlastsTheLongestObservationWindow(t *testing.T) {
 			Budget, longestObserveWindow)
 	}
 }
+
+// testable is a driver that can be asked whether a device answers.
+type testable struct {
+	browsing
+	check func(context.Context) error
+}
+
+func (d *testable) Check(ctx context.Context, _ contracts.DiscoveryRequest) error {
+	return d.check(ctx)
+}
+
+// "Test connection" answers yes, or no and why, and lists nothing.
+func TestAConnectionTestIsNotABrowse(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status contracts.DiscoveryResponseStatus
+	}{
+		{"it answers", nil, contracts.DiscoveryResponseStatusOk},
+		{"it does not", errors.New("connection refused"), contracts.DiscoveryResponseStatusFailed},
+		{"it never will", Refuse("unencrypted"), contracts.DiscoveryResponseStatusRefused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &testable{check: func(context.Context) error { return tc.err }}
+			d.protocol, d.nodes = "opcua", []driver.Node{{Address: "ns=2;s=A", Name: "A"}}
+			req := request(contracts.DiscoveryRequestProtocolOpcua)
+			req.Mode = contracts.DiscoveryRequestModeConnect
+			res := Answer(context.Background(), req, registryWith(d), clock)
+
+			eachAnswerIsPublishable(t, res)
+			if res.Status != tc.status || len(res.Nodes) != 0 || len(d.sawRequests) != 0 {
+				t.Errorf("status %q with %d nodes after %d browses, want %q and none",
+					res.Status, len(res.Nodes), len(d.sawRequests), tc.status)
+			}
+			if tc.err != nil && !strings.Contains(*res.Error, tc.err.Error()) {
+				t.Errorf("the reason was lost: %q", *res.Error)
+			}
+			if res.CorrelationId != req.CorrelationId {
+				t.Error("nobody can tell what this answers")
+			}
+		})
+	}
+}
+
+// Modbus has nothing to browse, and can be tested all the same.
+func TestAModbusDeviceIsNamedOnlyToTestIt(t *testing.T) {
+	modbus := request(contracts.DiscoveryRequestProtocolModbusTcp)
+	if err := contracts.ValidateDiscoveryRequest(modbus); err != nil {
+		t.Errorf("a browse, which is answered with a refusal: %v", err)
+	}
+	modbus.Mode = contracts.DiscoveryRequestModeConnect
+	if err := contracts.ValidateDiscoveryRequest(modbus); err == nil {
+		t.Error("a test that does not say where the device is was accepted")
+	}
+	modbus.ModbusTcp = &contracts.ModbusTcpConnection{Host: "10.0.0.5", Port: 502}
+	if err := contracts.ValidateDiscoveryRequest(modbus); err != nil {
+		t.Errorf("a connection test: %v", err)
+	}
+	modbus.Mode = contracts.DiscoveryRequestModeBrowse
+	if err := contracts.ValidateDiscoveryRequest(modbus); err == nil {
+		t.Error("a browse of a device that cannot be browsed was accepted")
+	}
+}

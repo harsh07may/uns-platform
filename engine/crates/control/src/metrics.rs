@@ -12,7 +12,7 @@
 //! [`crate::http::metrics_scrape`], rather than maintained by every handler
 //! that might change them -- a counter that each write path has to remember to
 //! adjust is a counter that drifts, and these move with nobody writing at all:
-//! a gateway catches up on its own, and an engine restart changes what is
+//! a gateway catches up on its own, and the engine changes what it is
 //! running without a request reaching this service.
 
 use modelling::figures;

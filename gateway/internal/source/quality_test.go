@@ -93,7 +93,7 @@ func TestTheDriverHonoursTheSettingItWasBuiltWith(t *testing.T) {
 	if err == nil {
 		t.Fatal("an unencrypted source must be refused without the opt-in")
 	}
-	if !strings.Contains(err.Error(), "GW_ALLOW_INSECURE") {
+	if !strings.Contains(err.Error(), "nobody has accepted") {
 		t.Errorf("the error must name the setting that would allow it, got: %v", err)
 	}
 

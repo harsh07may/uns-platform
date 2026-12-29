@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 
 	"uns/gateway/internal/contracts"
 	"uns/gateway/internal/driver"
+	"uns/gateway/internal/seal"
 )
 
 const (
@@ -31,11 +31,15 @@ const (
 
 // Driver collects from a foreign MQTT broker.
 //
-// AllowInsecure is the gateway-wide GW_ALLOW_INSECURE switch. An mqtt:// URL
-// is as unencrypted as OPC UA None -- the username and password go over the
-// wire in the CONNECT packet -- so the same switch governs both.
+// AllowInsecure permits any mqtt:// broker, for the test stack. Such a URL is as
+// unencrypted as OPC UA None -- the username and password go over the wire in
+// the CONNECT packet -- so otherwise somebody has to have accepted that for the
+// broker in question: `allow_unencrypted` in its own settings.
 type Driver struct {
 	AllowInsecure bool
+
+	// Passwords opens the ones people typed into the console.
+	Passwords seal.Key
 
 	// clientIDPrefix lets a test run two gateways against one broker without
 	// them closing each other's session. Empty means the default.
@@ -67,7 +71,7 @@ func (d Driver) Run(
 
 	// Before connecting, not inside the retry loop: it can never succeed, so
 	// retrying makes a refused configuration look like an unreachable broker.
-	if err := insecureRefusal(m.Broker, d.AllowInsecure); err != nil {
+	if err := insecureRefusal(m.Broker, d.AllowInsecure || m.AllowUnencrypted); err != nil {
 		return fmt.Errorf("source %s: %w", cfg.SourceId, err)
 	}
 
@@ -76,20 +80,13 @@ func (d Driver) Run(
 		return fmt.Errorf("source %s: broker url %q: %w", cfg.SourceId, m.Broker, err)
 	}
 
-	var password []byte
-	if m.PasswordEnv != nil && *m.PasswordEnv != "" {
-		v, ok := os.LookupEnv(*m.PasswordEnv)
-		if !ok {
-			return fmt.Errorf(
-				"source %s: %s is not set in the environment; the password itself "+
-					"never appears in configuration, so there is nothing to connect with",
-				cfg.SourceId, *m.PasswordEnv)
-		}
-		password = []byte(v)
+	password, err := d.Passwords.Password(m.PasswordSealed, m.PasswordEnv)
+	if err != nil {
+		return fmt.Errorf("source %s: %w", cfg.SourceId, err)
 	}
 
 	sourceID := string(cfg.SourceId)
-	cm, err := autopaho.NewConnection(ctx, d.clientConfig(ctx, u, cfg, out, state, password))
+	cm, err := autopaho.NewConnection(ctx, d.clientConfig(ctx, u, cfg, out, state, []byte(password)))
 	if err != nil {
 		return fmt.Errorf("source %s: connect to %s: %w", sourceID, m.Broker, err)
 	}
@@ -253,9 +250,7 @@ func (d Driver) clientID(cfg contracts.Source) string {
 func insecureRefusal(broker string, allowInsecure bool) error {
 	if strings.HasPrefix(broker, "mqtt://") && !allowInsecure {
 		return fmt.Errorf(
-			"broker %q is unencrypted, and the username and password are sent in "+
-				"the CONNECT packet; use mqtts://, or set GW_ALLOW_INSECURE=1 to "+
-				"allow it in test and development", broker)
+			"broker %q is unencrypted, and nobody has accepted that for it", broker)
 	}
 	return nil
 }

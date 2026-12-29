@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { ToneIcon } from "../lib/tone";
 
-export type IconName = ToneIcon | "tree" | "lines" | "gateways" | "admin" | "chevron" | "close";
+export type IconName = ToneIcon | "tree" | "lines" | "connections" | "admin" | "chevron" | "close";
 
 const PATHS: Record<IconName, ReactNode> = {
   check: <><circle cx="12" cy="12" r="9" /><path d="m8.5 12.2 2.4 2.4 4.6-5" /></>,
@@ -11,7 +11,7 @@ const PATHS: Record<IconName, ReactNode> = {
   dashed: <circle cx="12" cy="12" r="9" strokeDasharray="3.4 3.67" />,
   tree: <><path d="M5 4v14h5M5 10h5" /><rect x="11" y="7.5" width="9" height="5" rx="1" /><rect x="11" y="15.5" width="9" height="5" rx="1" /></>,
   lines: <><path d="m12 3 9 4.8-9 4.8-9-4.8L12 3Z" /><path d="m3 12.4 9 4.8 9-4.8M3 16.6l9 4.8 9-4.8" /></>,
-  gateways: <><rect x="3" y="13" width="18" height="7" rx="1.5" /><path d="M7 16.5h.1M11 16.5h.1M12 13V9M8.5 7.5a5 5 0 0 1 7 0M6 5a8.5 8.5 0 0 1 12 0" /></>,
+  connections: <><rect x="3" y="13" width="18" height="7" rx="1.5" /><path d="M7 16.5h.1M11 16.5h.1M12 13V9M8.5 7.5a5 5 0 0 1 7 0M6 5a8.5 8.5 0 0 1 12 0" /></>,
   admin: <path d="M12 3 4.5 6v5.5c0 4.5 3 7.8 7.5 9.5 4.5-1.7 7.5-5 7.5-9.5V6L12 3Z" />,
   chevron: <path d="m9 6 6 6-6 6" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,

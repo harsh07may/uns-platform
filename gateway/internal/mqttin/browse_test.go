@@ -51,14 +51,14 @@ func TestAnUnencryptedBrowseIsRefusedWithoutTheOptIn(t *testing.T) {
 
 	_, err := Driver{AllowInsecure: false}.Browse(t.Context(), req)
 	if err == nil {
-		t.Fatal("an unencrypted browse must be refused without GW_ALLOW_INSECURE")
+		t.Fatal("an unencrypted browse nobody accepted must be refused")
 	}
 	var r discover.Refusal
 	if !errors.As(err, &r) {
 		t.Fatalf("got %T, want a Refusal", err)
 	}
-	if !strings.Contains(r.Reason, "GW_ALLOW_INSECURE") {
-		t.Errorf("the refusal must name the switch that would allow it, got %q", r.Reason)
+	if !strings.Contains(r.Reason, "nobody has accepted") {
+		t.Errorf("the refusal must say what is missing, got %q", r.Reason)
 	}
 }
 
@@ -105,6 +105,13 @@ func TestABrowseUsesAClientIDOfItsOwn(t *testing.T) {
 	browsing := d.browseClientID(browseRequest("site-b/#"))
 	if collecting == browsing {
 		t.Fatalf("both are %q; a browse would close the collecting session", collecting)
+	}
+
+	// Nor may two people trying one broker close each other's.
+	other := browseRequest("site-b/#")
+	other.CorrelationId = "another-question"
+	if d.browseClientID(other) == browsing {
+		t.Fatalf("two browses are both %q", browsing)
 	}
 }
 

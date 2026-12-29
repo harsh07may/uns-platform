@@ -99,7 +99,8 @@ convention the people who will use this already read on panel lamps. A status
 is never colour alone: each tone has its own icon, and a word wherever there is
 room for one. `src/lib/tone.ts` decides which status gets which; draw it with
 `Pill`, or with `Lamp` where the word does not fit. Blue is for things you can
-do. Light and dark both ship and follow `prefers-color-scheme`.
+do. Light and dark both ship. The sidebar has the choice, and until somebody
+makes one the console follows `prefers-color-scheme`.
 
 Fonts (Inter, Poppins for headings, JetBrains Mono for codes) are bundled from
 npm rather than fetched: a plant network often has no way out to a font server.

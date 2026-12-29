@@ -26,7 +26,8 @@ use crate::transform::Quality;
 pub struct StaleState {
     /// Gateways whose last health message said `offline`.
     offline_gateways: HashSet<GatewayId>,
-    /// Sources whose last report said `connected: false`.
+    /// Sources an online gateway last reported as not connected, or did not
+    /// report: it is no longer collecting those.
     offline_sources: HashSet<(GatewayId, SourceId)>,
     /// Every attribute, grouped by the gateway that feeds it.
     by_gateway: HashMap<GatewayId, Vec<(AttrId, SourceId)>>,
@@ -77,14 +78,10 @@ impl StaleState {
 /// Apply one health message from `gw`, returning the attributes whose quality
 /// changed and only those, in id order, so the caller republishes exactly them.
 ///
-/// An `offline` message sets the gateway-level flag; an `online` message
-/// clears it. Either way, every source the message reports is recorded, so an
-/// `offline` message that carries source detail is not discarded.
-///
-/// A source the message omits keeps its last known state. An omitted source is
-/// one the gateway is no longer collecting (a deploy removed it), so marking
-/// its attributes good would publish a value nobody will ever update; stale is
-/// the honest answer, and it clears when the source is next reported connected.
+/// An `offline` message is about every source. An `online` one is about each: a
+/// gateway reports all it collects, so one it leaves out was turned off or
+/// deleted, and its last value is one nobody will update. That is stale until
+/// the source is reported connected again.
 pub fn on_health(state: &mut StaleState, gw: &GatewayId, health: &Health) -> Vec<AttrId> {
     let before = state.stale_set(gw);
 
@@ -94,14 +91,14 @@ pub fn on_health(state: &mut StaleState, gw: &GatewayId, health: &Health) -> Vec
         }
         HealthStatus::Online => {
             state.offline_gateways.remove(gw);
-        }
-    }
-    for (src, h) in &health.sources {
-        let key = (gw.clone(), SourceId(src.clone()));
-        if h.connected {
-            state.offline_sources.remove(&key);
-        } else {
-            state.offline_sources.insert(key);
+            for (_, src) in state.by_gateway.get(gw).into_iter().flatten() {
+                let key = (gw.clone(), src.clone());
+                if health.sources.get(&src.0).is_some_and(|h| h.connected) {
+                    state.offline_sources.remove(&key);
+                } else {
+                    state.offline_sources.insert(key);
+                }
+            }
         }
     }
 
@@ -200,8 +197,16 @@ mod tests {
         assert_eq!(st.quality(&model()[0]), Quality::Good);
 
         // Source-level recovery on its own.
-        on_health(&mut st, &gw1(), &msg("online", &[("s1", false)]));
-        let changed = on_health(&mut st, &gw1(), &msg("online", &[("s1", true)]));
+        on_health(
+            &mut st,
+            &gw1(),
+            &msg("online", &[("s1", false), ("s2", true)]),
+        );
+        let changed = on_health(
+            &mut st,
+            &gw1(),
+            &msg("online", &[("s1", true), ("s2", true)]),
+        );
         assert_eq!(changed, vec![AttrId(1), AttrId(2)]);
     }
 
@@ -209,7 +214,12 @@ mod tests {
     fn an_unchanged_health_message_changes_nothing() {
         let mut st = StaleState::new(&model());
         // Stale-and-unchanged must be empty, as must good-and-unchanged.
-        assert!(on_health(&mut st, &gw1(), &msg("online", &[("s1", true)])).is_empty());
+        assert!(on_health(
+            &mut st,
+            &gw1(),
+            &msg("online", &[("s1", true), ("s2", true)])
+        )
+        .is_empty());
         assert!(!on_health(&mut st, &gw1(), &msg("offline", &[])).is_empty());
         assert!(on_health(&mut st, &gw1(), &msg("offline", &[])).is_empty());
         on_health(&mut st, &gw1(), &msg("online", &[("s2", false)]));
@@ -219,7 +229,11 @@ mod tests {
     #[test]
     fn a_source_staying_down_through_a_gateway_outage_stays_stale_on_recovery() {
         let mut st = StaleState::new(&model());
-        on_health(&mut st, &gw1(), &msg("online", &[("s2", false)]));
+        on_health(
+            &mut st,
+            &gw1(),
+            &msg("online", &[("s1", true), ("s2", false)]),
+        );
         // Gateway drops: s1 attrs change, s2 attr was already stale.
         assert_eq!(
             on_health(&mut st, &gw1(), &msg("offline", &[])),
@@ -237,27 +251,24 @@ mod tests {
         assert_eq!(st.quality(&model()[2]), Quality::Stale);
     }
 
+    /// A device that is turned off or deleted leaves the gateway's
+    /// configuration, and then its health, from one message to the next.
     #[test]
-    fn an_omitted_source_keeps_its_last_state_rather_than_becoming_good() {
+    fn a_source_that_is_no_longer_collected_goes_stale() {
         let mut st = StaleState::new(&model());
-        on_health(&mut st, &gw1(), &msg("online", &[("s1", false)]));
-        // The gateway no longer reports s1 at all. It is not collecting it any
-        // more, so its attributes must not be republished as good: nothing
-        // will ever update them.
+        on_health(
+            &mut st,
+            &gw1(),
+            &msg("online", &[("s1", true), ("s2", true)]),
+        );
         let changed = on_health(&mut st, &gw1(), &msg("online", &[("s2", true)]));
-        assert!(changed.is_empty());
-        assert_eq!(st.quality(&model()[0]), Quality::Stale);
-    }
-
-    #[test]
-    fn an_offline_message_carrying_sources_records_them() {
-        let mut st = StaleState::new(&model());
-        on_health(&mut st, &gw1(), &msg("offline", &[("s1", false)]));
-        // Recovery that omits s1: it stays stale only if the offline message
-        // recorded it.
+        assert_eq!(changed, vec![AttrId(1), AttrId(2)]);
+        // The last one too, and then the gateway has none to speak of.
         let changed = on_health(&mut st, &gw1(), &msg("online", &[]));
         assert_eq!(changed, vec![AttrId(3)]);
-        assert_eq!(st.quality(&model()[0]), Quality::Stale);
+        // Turned on again.
+        let changed = on_health(&mut st, &gw1(), &msg("online", &[("s1", true)]));
+        assert_eq!(changed, vec![AttrId(1), AttrId(2)]);
     }
 
     #[test]

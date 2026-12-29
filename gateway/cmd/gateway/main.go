@@ -1,4 +1,4 @@
-// Command gateway reads OPC UA sources and publishes every value change to
+// Command gateway reads devices over OPC UA, Modbus TCP or MQTT and publishes every value change to
 // the broker, buffering to disk so nothing is lost when the broker, the
 // network or the gateway itself goes away.
 package main
@@ -229,12 +229,9 @@ func run() error {
 	// during a broker outage keeps collecting instead of waiting for a deploy
 	// it cannot receive.
 	if active != nil {
-		// StartCached, not Apply: the sources stay running even if they do not
-		// connect in time. The reason this path is being taken is that the
-		// broker is unreachable, so there is no deploy to wait for.
-		if err := sup.StartCached(ctx, active); err != nil {
-			slog.Error("cached configuration has not come up yet; its sources "+
-				"keep retrying", "revision", active.Revision, "error", err)
+		if err := sup.Apply(ctx, active); err != nil {
+			slog.Error("the cached configuration cannot be run",
+				"revision", active.Revision, "error", err)
 		}
 	}
 

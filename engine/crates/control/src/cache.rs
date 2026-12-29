@@ -55,6 +55,24 @@ pub fn classify(topic: &str) -> Option<Retained> {
     None
 }
 
+/// Takes the sealed device passwords out of a configuration. Everything this
+/// service shows of one comes from here, and a sealed password is for the
+/// runtime alone: whoever had it could have a runtime open it for them.
+fn forget_passwords(doc: &mut Value) {
+    let sources = doc.get_mut("sources").and_then(Value::as_array_mut);
+    for source in sources.into_iter().flatten() {
+        for settings in source
+            .as_object_mut()
+            .into_iter()
+            .flat_map(|s| s.values_mut())
+        {
+            if let Some(settings) = settings.as_object_mut() {
+                settings.remove("password_sealed");
+            }
+        }
+    }
+}
+
 /// The latest retained document per gateway, per namespace.
 #[derive(Debug, Default, Clone)]
 pub struct Cache {
@@ -87,7 +105,8 @@ impl Cache {
             return map.remove(&key).is_some();
         }
         match serde_json::from_slice::<Value>(payload) {
-            Ok(doc) => {
+            Ok(mut doc) => {
+                forget_passwords(&mut doc);
                 let changed = map.get(&key) != Some(&doc);
                 map.insert(key, doc);
                 changed

@@ -70,13 +70,14 @@ with zero KPIs.
 
 - **The UI writes.** `web/` shows the tree, the values arriving, one tag's
   stored history, each line's configured revision against the one the engine
-  reports running, and the gateways. Since I7.2 it configures a gateway on any
-  of the three protocols over `PUT /v1/gateways/{id}/config`, waiting for the
-  gateway's own report rather than calling a `202` applied; since I7.3 it asks
-  the gateway what a device has instead of requiring node ids typed from a
-  document; and since I7.4 it drafts, checks, saves and activates a line's
-  model, turning the tags a gateway collects into attributes with a suggested
-  path each. Neither a device nor a line is a JSON file any more. What it
+  reports running, and the gateways. Since Phase 2 a person adds a *device* (a connection) in four steps over
+  `/v1/connections`: kind, address with a test, signals picked from what the
+  device lists, name. The runtime's configuration is compiled from the
+  connections and never edited; `PUT /v1/gateways/{id}/config` is refused for a
+  runtime that has any. The console says "device" and never "gateway"; the
+  runtimes are a read-only table under Admin. A line is edited as signals with
+  a machine, a name, a unit and a type, and started with one button that checks
+  it first; the console numbers its revisions. Neither a device nor a line is a JSON file any more. What it
   still cannot draw is a line's event rules or its KPIs — the editor carries
   both through untouched rather than deleting what it cannot show.
 - **People sign in, and roles decide.** Since Phase 1, users with one of three
@@ -106,9 +107,9 @@ with zero KPIs.
 
 Device discovery closed with I7.3: a browse travels on
 `discover/<gw>/request` and `discover/<gw>/response` behind
-`POST /v1/gateways/{id}/discover`, and the console's gateway form has a panel
-that browses an OPC UA address space, listens for a foreign broker's topics,
-and shows the Modbus refusal as the reason it asks for a register map.
+`POST /v1/connections:browse`, and the console's device form browses an OPC UA
+address space, listens for a foreign broker's topics, and asks for a register
+map where Modbus has nothing to browse.
 
 ## Working agreements
 

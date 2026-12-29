@@ -72,26 +72,30 @@ func TestTheTwoSpellingsOfAnOpcuaConnectionAgree(t *testing.T) {
 // actually moves them, and a field it forgot would be a credential silently
 // dropped on the way to the server.
 func TestConnectionOfRequestCarriesEveryConnectionField(t *testing.T) {
-	user, env := "uns_reader", "GW_SITE_B_PASSWORD"
+	user, env, sealed := "uns_reader", "GW_SITE_B_PASSWORD", "v1.AAAA"
 	req := contracts.DiscoveryRequest{
 		SourceId: "line_plc",
 		Protocol: contracts.DiscoveryRequestProtocolOpcua,
 		Opcua: &contracts.OpcuaConnection{
-			Endpoint:       "opc.tcp://plc.site-b.example:4840",
-			SecurityPolicy: contracts.OpcuaConnectionSecurityPolicyBasic256Sha256,
-			SecurityMode:   contracts.OpcuaConnectionSecurityModeSignAndEncrypt,
-			Username:       &user,
-			PasswordEnv:    &env,
+			Endpoint:         "opc.tcp://plc.site-b.example:4840",
+			SecurityPolicy:   contracts.OpcuaConnectionSecurityPolicyBasic256Sha256,
+			SecurityMode:     contracts.OpcuaConnectionSecurityModeSignAndEncrypt,
+			Username:         &user,
+			PasswordEnv:      &env,
+			PasswordSealed:   &sealed,
+			AllowUnencrypted: true,
 		},
 	}
 	got := connectionOfRequest(req)
 	want := connection{
-		sourceID:    "line_plc",
-		endpoint:    "opc.tcp://plc.site-b.example:4840",
-		policy:      "Basic256Sha256",
-		mode:        "SignAndEncrypt",
-		username:    "uns_reader",
-		passwordEnv: "GW_SITE_B_PASSWORD",
+		sourceID:         "line_plc",
+		endpoint:         "opc.tcp://plc.site-b.example:4840",
+		policy:           "Basic256Sha256",
+		mode:             "SignAndEncrypt",
+		username:         "uns_reader",
+		passwordEnv:      &env,
+		sealed:           &sealed,
+		allowUnencrypted: true,
 	}
 	if got != want {
 		t.Errorf("connectionOfRequest = %+v, want %+v", got, want)
@@ -101,28 +105,32 @@ func TestConnectionOfRequestCarriesEveryConnectionField(t *testing.T) {
 // Collection and discovery must read the same connection out of their two
 // documents, or the same server would be reached two different ways.
 func TestBothConstructorsAgreeOnTheSameServer(t *testing.T) {
-	user, env := "uns_reader", "GW_SITE_B_PASSWORD"
+	user, env, sealed := "uns_reader", "GW_SITE_B_PASSWORD", "v1.AAAA"
 	fromSource := connectionOf(contracts.Source{
 		SourceId: "line_plc",
 		Protocol: contracts.SourceProtocolOpcua,
 		Opcua: &contracts.OpcuaSettings{
-			Endpoint:       "opc.tcp://plc.site-b.example:4840",
-			SecurityPolicy: contracts.OpcuaSettingsSecurityPolicyBasic256Sha256,
-			SecurityMode:   contracts.OpcuaSettingsSecurityModeSignAndEncrypt,
-			Username:       &user,
-			PasswordEnv:    &env,
-			Tags:           []string{"ns=2;s=A"},
+			Endpoint:         "opc.tcp://plc.site-b.example:4840",
+			SecurityPolicy:   contracts.OpcuaSettingsSecurityPolicyBasic256Sha256,
+			SecurityMode:     contracts.OpcuaSettingsSecurityModeSignAndEncrypt,
+			Username:         &user,
+			PasswordEnv:      &env,
+			PasswordSealed:   &sealed,
+			AllowUnencrypted: true,
+			Tags:             []string{"ns=2;s=A"},
 		},
 	})
 	fromRequest := connectionOfRequest(contracts.DiscoveryRequest{
 		SourceId: "line_plc",
 		Protocol: contracts.DiscoveryRequestProtocolOpcua,
 		Opcua: &contracts.OpcuaConnection{
-			Endpoint:       "opc.tcp://plc.site-b.example:4840",
-			SecurityPolicy: contracts.OpcuaConnectionSecurityPolicyBasic256Sha256,
-			SecurityMode:   contracts.OpcuaConnectionSecurityModeSignAndEncrypt,
-			Username:       &user,
-			PasswordEnv:    &env,
+			Endpoint:         "opc.tcp://plc.site-b.example:4840",
+			SecurityPolicy:   contracts.OpcuaConnectionSecurityPolicyBasic256Sha256,
+			SecurityMode:     contracts.OpcuaConnectionSecurityModeSignAndEncrypt,
+			Username:         &user,
+			PasswordEnv:      &env,
+			PasswordSealed:   &sealed,
+			AllowUnencrypted: true,
 		},
 	})
 	if fromSource != fromRequest {
@@ -131,9 +139,9 @@ func TestBothConstructorsAgreeOnTheSameServer(t *testing.T) {
 	}
 }
 
-// The gateway-wide switch governs a browse exactly as it governs collection.
-// If it did not, discovery would be a way to open the unencrypted session the
-// switch exists to refuse.
+// What governs collection governs a browse and a connection test. If it did
+// not, discovery would be a way to open an unencrypted session, with a password
+// in it, that nobody accepted.
 func TestAnUnencryptedBrowseIsRefusedWithoutTheOptIn(t *testing.T) {
 	req := contracts.DiscoveryRequest{
 		SourceId: "rig_plc",
@@ -144,9 +152,12 @@ func TestAnUnencryptedBrowseIsRefusedWithoutTheOptIn(t *testing.T) {
 			SecurityMode:   contracts.OpcuaConnectionSecurityModeNone,
 		},
 	}
+	if err := (Driver{}).Check(t.Context(), req); err == nil || !strings.Contains(err.Error(), "nobody has accepted") {
+		t.Errorf("a connection test must be refused too, got %v", err)
+	}
 	_, err := Driver{AllowInsecure: false}.Browse(t.Context(), req)
 	if err == nil {
-		t.Fatal("an unencrypted browse must be refused without GW_ALLOW_INSECURE")
+		t.Fatal("an unencrypted browse nobody accepted must be refused")
 	}
 	// A Refusal, not a plain error: no retry will help, and a person told to
 	// try again would waste their afternoon on a setting.
@@ -155,8 +166,36 @@ func TestAnUnencryptedBrowseIsRefusedWithoutTheOptIn(t *testing.T) {
 		t.Fatalf("it must be refused rather than failed, so the console stops "+
 			"offering a retry; got %T: %v", err, err)
 	}
-	if !strings.Contains(r.Reason, "GW_ALLOW_INSECURE") {
-		t.Errorf("the refusal must name the switch that would allow it, got %q", r.Reason)
+	if !strings.Contains(r.Reason, "nobody has accepted") {
+		t.Errorf("the refusal must say what is missing, got %q", r.Reason)
+	}
+
+	// Accepted for this device, it is tried. Nothing listens here, and that is
+	// then the answer.
+	req.Opcua.AllowUnencrypted, req.Opcua.Endpoint = true, "opc.tcp://127.0.0.1:1"
+	_, err = Driver{}.Browse(t.Context(), req)
+	if err == nil || errors.As(err, &r) {
+		t.Errorf("got %v, want a failure to connect", err)
+	}
+}
+
+// A password that cannot be opened stops the attempt with a reason. Trying
+// without it would look like a device that refuses a good password.
+func TestAPasswordThatCannotBeOpenedIsSaid(t *testing.T) {
+	user, sealed := "reader", "v1.AAAA"
+	err := Driver{AllowInsecure: true}.Check(t.Context(), contracts.DiscoveryRequest{
+		SourceId: "press",
+		Protocol: contracts.DiscoveryRequestProtocolOpcua,
+		Opcua: &contracts.OpcuaConnection{
+			Endpoint:       "opc.tcp://127.0.0.1:1",
+			SecurityPolicy: contracts.OpcuaConnectionSecurityPolicyNone,
+			SecurityMode:   contracts.OpcuaConnectionSecurityModeNone,
+			Username:       &user,
+			PasswordSealed: &sealed,
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "no key to open") {
+		t.Errorf("got %v, want the missing key named", err)
 	}
 }
 

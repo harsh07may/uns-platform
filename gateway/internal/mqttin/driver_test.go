@@ -3,6 +3,7 @@ package mqttin_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"uns/gateway/internal/driver"
 	"uns/gateway/internal/mqttin"
 	"uns/gateway/internal/raw"
+	"uns/gateway/internal/seal"
 )
 
 type stateChange struct {
@@ -426,5 +428,61 @@ func next(t *testing.T, out <-chan driver.Sample) driver.Sample {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no sample arrived")
 		return driver.Sample{}
+	}
+}
+
+// A password typed into the console is on this side of the broker only.
+func TestAStoredPasswordReachesTheBroker(t *testing.T) {
+	b, err := os.ReadFile("../../../testdata/seal-vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Key   string
+		Cases []struct{ Password, Sealed string }
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	key, err := seal.Parse(v.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	broker := newFakeBroker(t)
+	user := "reader"
+	src := source(t, broker.url(), "site-b/#", "json_value", "", "Double")
+	src.Mqtt.Username, src.Mqtt.PasswordSealed = &user, &v.Cases[0].Sealed
+	// Accepted for this broker, with the gateway's own switch off.
+	src.Mqtt.AllowUnencrypted = true
+	_, states, stop := run(t, mqttin.Driver{Passwords: key}, src)
+	defer stop()
+	waitFor(t, "the source to connect", states.sawConnected)
+
+	// The same to test it before it is saved.
+	req := contracts.DiscoveryRequest{
+		SourceId: "test", Protocol: contracts.DiscoveryRequestProtocolMqtt,
+		Mqtt: &contracts.MqttConnection{BrokerUrl: broker.url(), TopicFilter: "site-b/#",
+			Username: &user, PasswordSealed: &v.Cases[1].Sealed, AllowUnencrypted: true},
+	}
+	if err := (mqttin.Driver{Passwords: key}).Check(t.Context(), req); err != nil {
+		t.Errorf("the connection test failed: %v", err)
+	}
+	_, _, passwords := broker.credentials()
+	if len(passwords) != 2 || passwords[0] != v.Cases[0].Password || passwords[1] != v.Cases[1].Password {
+		t.Errorf("the broker was given %q", passwords)
+	}
+}
+
+// Why it did not work is what somebody testing a connection wants to know.
+func TestAConnectionTestSaysWhyItFailed(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	err := mqttin.Driver{AllowInsecure: true}.Check(ctx, contracts.DiscoveryRequest{
+		SourceId: "test", Protocol: contracts.DiscoveryRequestProtocolMqtt,
+		Mqtt: &contracts.MqttConnection{BrokerUrl: "mqtt://127.0.0.1:1", TopicFilter: "site-b/#"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Errorf("got %v, want connection refused", err)
 	}
 }

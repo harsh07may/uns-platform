@@ -1,0 +1,26 @@
+{
+  "comment": "Device passwords as engine/crates/control/src/seal.rs seals them and gateway/internal/seal opens them. The key and the passwords are made up.",
+  "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "cases": [
+    {
+      "password": "s3cret",
+      "nonce": "010101010101010101010101",
+      "sealed": "v1.AQEBAQEBAQEBAQEBBPCGRw3xTpLyfijeYFLT5U7VugsBxw=="
+    },
+    {
+      "password": "pässwörd with spaces",
+      "nonce": "020202020202020202020202",
+      "sealed": "v1.AgICAgICAgICAgIC6+u9yMqu8u254YKPWg2yM2+Zzg/xJ6KmeTE5hvyAPPZF0ls3/cE="
+    },
+    {
+      "password": "\"quotes\" & \\slashes\\",
+      "nonce": "030303030303030303030303",
+      "sealed": "v1.AwMDAwMDAwMDAwMDzDpJuX/3ITT+eyYivsY1dHIzhazB7quAOMyF/YKse26zmavW"
+    },
+    {
+      "password": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "nonce": "040404040404040404040404",
+      "sealed": "v1.BAQEBAQEBAQEBAQEHP+28FEt6eWyfSMTXYXZeOwhdRwK8R+Vb1dE2HVsE/PFDV4ZK0oBU9uZU2QFpiWZRp6t5uXSsr/M33W5aIOsdcwBg3gkH01gCeNq41F3t8FwtGLSJqkJHFvJPdrc9hiSZWsehbiO/I1jMXCcOjwjKCCdbi/eDz+uINbGbSMbNcqM5dXCqbnI0qq6jfyU+VaYpdqEqBq7WRgAx7qCiqYIfNwn457urhv/87xMFjPoLNng/pyZWqgyeN3xQfNQ/iZ+IrT4IYrCtpWGpghzpBytTfX2ZyJXVq1s"
+    }
+  ]
+}

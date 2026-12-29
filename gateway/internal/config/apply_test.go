@@ -88,7 +88,6 @@ func TestRejectsInvalidKeepsCurrent(t *testing.T) {
 		{"malformed json", []byte(`{"revision":`)},
 		{"unknown field", desired(t, 9, func(doc map[string]any) { doc["gatway_id"] = "gw1" })},
 		{"foreign gateway", desired(t, 9, func(doc map[string]any) { doc["gateway_id"] = "gw2" })},
-		{"no sources", desired(t, 9, func(doc map[string]any) { doc["sources"] = []any{} })},
 		{"unencrypted without the opt-in", desired(t, 9, func(doc map[string]any) {
 			o := opcuaOf(t, doc)
 			o["security_policy"] = "None"
@@ -156,6 +155,31 @@ func TestIgnoresOldRevision(t *testing.T) {
 				t.Errorf("an old revision must not be reported, got status %q", report.Status)
 			}
 		})
+	}
+}
+
+// Taking the last device away is a configuration like any other, and it has to
+// be cached, or a restart would bring the device back.
+func TestAppliesAConfigurationWithNothingToRead(t *testing.T) {
+	s := settings(t)
+	current := mustParse(t, desired(t, 7, nil))
+	payload := desired(t, 8, func(doc map[string]any) { doc["sources"] = []any{} })
+
+	next, report := HandleDesired(payload, current, s, applied)
+
+	checkReport(t, report)
+	if report.Status != contracts.ConfigReportedStatusApplied {
+		t.Fatalf("status = %q, want applied (error: %v)", report.Status, report.Error)
+	}
+	if next == nil || next.Revision != 8 || len(next.Sources) != 0 {
+		t.Errorf("next = %+v, want revision 8 with no sources", next)
+	}
+	cached, err := LoadLastGood(s.DataDir)
+	if err != nil {
+		t.Fatalf("LoadLastGood: %v", err)
+	}
+	if cached == nil || cached.Revision != 8 {
+		t.Errorf("last-good cache holds %+v, want revision 8", cached)
 	}
 }
 

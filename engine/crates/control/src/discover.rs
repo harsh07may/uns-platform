@@ -21,6 +21,9 @@
 //! wait is bounded, the status says which happened, and the console falls back
 //! to manual entry.
 
+// A refusal here is a whole reply, as in `identity`.
+#![allow(clippy::result_large_err)]
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -245,6 +248,24 @@ pub fn request_from(body: &Value, gateway: &str, correlation: &str) -> Result<Va
         return Err(problems);
     }
 
+    for settings in obj.values().filter_map(Value::as_object) {
+        if settings.contains_key(SEALED) {
+            return Err(vec![format!(
+                "{SEALED} is not the caller's to send: a runtime would open it for \
+                 whatever address came with it"
+            )]);
+        }
+    }
+    address(body, gateway, correlation)
+}
+
+const SEALED: &str = "password_sealed";
+
+/// Puts the addressing on a request and holds it to the contract.
+fn address(body: &Value, gateway: &str, correlation: &str) -> Result<Value, Vec<String>> {
+    let Some(obj) = body.as_object() else {
+        return Err(vec!["the body must be a JSON object".to_string()]);
+    };
     let mut out = obj.clone();
     out.insert("gateway_id".to_string(), json!(gateway));
     out.insert("correlation_id".to_string(), json!(correlation));
@@ -289,80 +310,119 @@ pub async fn post_discover(
     let correlation = correlation_id();
     let request = match request_from(&submitted, &gateway, &correlation) {
         Ok(r) => r,
-        Err(problems) => {
-            record(
-                &s,
-                &principal,
-                &gateway,
-                Outcome::Refused,
-                &problems.join("; "),
-                Some(&submitted),
-            )
-            .await;
-            return (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                axum::Json(json!({
-                    "error": "this is not a discovery request a gateway would answer",
-                    "gateway_id": gateway,
-                    "problems": problems,
-                })),
-            )
-                .into_response();
-        }
+        Err(problems) => return refuse(&s, &principal, &gateway, &submitted, problems).await,
     };
+    match answer(&s, &principal, &gateway, &correlation, request).await {
+        // The gateway's document, passed through whole. This service adds
+        // nothing to it: anything it computed here would be a second opinion
+        // about a device it cannot see.
+        Ok(doc) => (StatusCode::OK, axum::Json(doc)).into_response(),
+        Err(r) => r,
+    }
+}
 
+/// Asks a runtime about a connection this service put together itself, stored
+/// password included.
+pub(crate) async fn ask(
+    s: &AppState,
+    principal: &crate::identity::Principal,
+    gateway: &str,
+    body: &Value,
+) -> Result<Value, Response> {
+    metrics::inc(&s.figures, Id::DiscoveriesRequested);
+    let correlation = correlation_id();
+    match address(body, gateway, &correlation) {
+        Ok(request) => answer(s, principal, gateway, &correlation, request).await,
+        Err(problems) => Err(refuse(s, principal, gateway, body, problems).await),
+    }
+}
+
+async fn refuse(
+    s: &AppState,
+    principal: &crate::identity::Principal,
+    gateway: &str,
+    submitted: &Value,
+    problems: Vec<String>,
+) -> Response {
+    record(
+        s,
+        principal,
+        gateway,
+        Outcome::Refused,
+        &problems.join("; "),
+        Some(submitted),
+    )
+    .await;
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        axum::Json(json!({
+            "error": "this is not a discovery request a gateway would answer",
+            "gateway_id": gateway,
+            "problems": problems,
+        })),
+    )
+        .into_response()
+}
+
+async fn answer(
+    s: &AppState,
+    principal: &crate::identity::Principal,
+    gateway: &str,
+    correlation: &str,
+    request: Value,
+) -> Result<Value, Response> {
     // Registered before publishing, not after. A gateway on the same host can
     // answer in single-digit milliseconds, and a wait registered afterwards
     // would miss that answer and time out on a browse that had already
     // succeeded.
-    let Some(mut ticket) = s.pending.register(&correlation, &gateway).await else {
+    let Some(mut ticket) = s.pending.register(correlation, gateway).await else {
         // 128 random bits collided, or something is minting ids badly. Either
         // way this service will not hand one caller another's answer.
         record(
-            &s,
-            &principal,
-            &gateway,
+            s,
+            principal,
+            gateway,
             Outcome::Failed,
             "the correlation id is already outstanding",
             Some(&request),
         )
         .await;
-        return (
+        return Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             axum::Json(json!({ "error": "could not start a browse; try again" })),
         )
-            .into_response();
+            .into_response());
     };
 
-    let topic = request_topic(&gateway);
+    let topic = request_topic(gateway);
     let payload = serde_json::to_vec(&request).expect("a Value serialises");
     if let Err(e) = s.publisher.publish_unretained(&topic, payload).await {
         tracing::error!(topic = %topic, error = %e, "publishing the discovery request failed");
         record(
-            &s,
-            &principal,
-            &gateway,
+            s,
+            principal,
+            gateway,
             Outcome::Failed,
             &format!("the broker refused the publish: {e}"),
             Some(&request),
         )
         .await;
-        return (
+        return Err((
             StatusCode::SERVICE_UNAVAILABLE,
             axum::Json(json!({
                 "error": format!("the request was not published, so nothing was asked: {e}"),
                 "gateway_id": gateway,
             })),
         )
-            .into_response();
+            .into_response());
     }
 
     let Some(answer) = ticket.wait(ANSWER_WITHIN).await else {
         metrics::inc(&s.figures, Id::DiscoveriesUnanswered);
         record(
-            &s,
-            &principal,
-            &gateway,
+            s,
+            principal,
+            gateway,
             Outcome::Failed,
             "the gateway did not answer in time",
             Some(&request),
@@ -372,7 +432,7 @@ pub async fn post_discover(
         // The body says what to do about it, because for the person onboarding
         // a device this is an answer -- the gateway is offline or busy, and
         // the tags can still be entered by hand.
-        return (
+        return Err((
             StatusCode::GATEWAY_TIMEOUT,
             axum::Json(json!({
                 "error": format!(
@@ -384,7 +444,7 @@ pub async fn post_discover(
                 "answered": false,
             })),
         )
-            .into_response();
+            .into_response());
     };
 
     // The gateway's own document, checked against the contract before it is
@@ -398,9 +458,9 @@ pub async fn post_discover(
             "a gateway answered with a document the contract refuses"
         );
         record(
-            &s,
-            &principal,
-            &gateway,
+            s,
+            principal,
+            gateway,
             Outcome::Failed,
             &format!(
                 "the gateway's answer is not a valid response: {}",
@@ -409,7 +469,7 @@ pub async fn post_discover(
             Some(&answer),
         )
         .await;
-        return (
+        return Err((
             StatusCode::BAD_GATEWAY,
             axum::Json(json!({
                 "error": "the gateway answered with something this service cannot read",
@@ -417,7 +477,7 @@ pub async fn post_discover(
                 "problems": problems,
             })),
         )
-            .into_response();
+            .into_response());
     }
 
     let status = answer
@@ -436,19 +496,16 @@ pub async fn post_discover(
     // answered"; what the device said is the answer's content, and a Modbus
     // refusal is a correct, expected answer rather than a failed write.
     record(
-        &s,
-        &principal,
-        &gateway,
+        s,
+        principal,
+        gateway,
         Outcome::Accepted,
         &format!("discovery answered {status} with {found} node(s)"),
         Some(&request),
     )
     .await;
 
-    // The gateway's document, passed through whole. This service adds nothing
-    // to it: anything it computed here would be a second opinion about a
-    // device it cannot see.
-    (StatusCode::OK, axum::Json(answer)).into_response()
+    Ok(answer)
 }
 
 async fn record(
@@ -459,7 +516,17 @@ async fn record(
     detail: &str,
     document: Option<&Value>,
 ) {
-    let audit = actor(p, document);
+    // The trail says which device was asked, and not what it was told to
+    // prove who is asking.
+    let document = document.cloned().map(|mut d| {
+        for settings in d.as_object_mut().into_iter().flat_map(|d| d.values_mut()) {
+            if let Some(settings) = settings.as_object_mut() {
+                settings.remove(SEALED);
+            }
+        }
+        d
+    });
+    let audit = actor(p, document.as_ref());
     crate::write::record_attempt(s, Action::Discover, gateway, outcome, detail, Some(&audit)).await;
 }
 

@@ -135,7 +135,7 @@ jobs:
       # The integration-tagged gateway tests need the stack, which is up here,
       # and nothing else in CI ran them: the OPC UA pulse and reconnect tests
       # the plan's Review Focus points at, the secure-session test, the
-      # 12,000 msg/s replay gate and the two publisher tests that catch a
+      # replay drill (its rate is reported here, not judged) and the two publisher tests that catch a
       # duplicate publish were all hand-run only.
       - name: Gateway integration tests
         run: make test-integration

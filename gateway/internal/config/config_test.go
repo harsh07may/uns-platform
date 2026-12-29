@@ -185,6 +185,42 @@ func TestValidateRejectsInsecureUnlessAllowed(t *testing.T) {
 	if err := Validate(c, s); err != nil {
 		t.Errorf("security None must be accepted with GW_ALLOW_INSECURE: %v", err)
 	}
+
+	// Accepted for this one device, whatever the gateway's switch says.
+	s.AllowInsecure = false
+	c.Sources[0].Opcua.AllowUnencrypted = true
+	if err := Validate(c, s); err != nil {
+		t.Errorf("security None must be accepted for a device somebody accepted it for: %v", err)
+	}
+	broker := contracts.Source{SourceId: "b", Protocol: contracts.SourceProtocolMqtt,
+		Mqtt: &contracts.MqttSettings{Broker: "mqtt://b:1883", TopicFilter: "x/#"}}
+	c.Sources = append(c.Sources, broker)
+	if err := Validate(c, s); err == nil {
+		t.Error("accepting it for one device must not accept it for another")
+	}
+	c.Sources[1].Mqtt.AllowUnencrypted = true
+	if err := Validate(c, s); err != nil {
+		t.Errorf("an mqtt:// broker somebody accepted: %v", err)
+	}
+}
+
+// A password that cannot be had stops the device it is for, when it is needed.
+// Refusing the configuration for it would stop every other device as well.
+func TestValidateLeavesAPasswordItCannotOpenToItsDevice(t *testing.T) {
+	user, sealed, unset := "reader", "v1.AAAA", "PLC1_PW_THAT_IS_NOT_SET"
+	c := mustParse(t, secureConfig())
+	c.Sources[0].Opcua.Username, c.Sources[0].Opcua.PasswordSealed = &user, &sealed
+	if err := Validate(c, settings(t)); err != nil {
+		t.Errorf("one that cannot be opened refused the whole configuration: %v", err)
+	}
+	c.Sources[0].Opcua.PasswordSealed, c.Sources[0].Opcua.PasswordEnv = nil, &unset
+	if err := Validate(c, settings(t)); err != nil {
+		t.Errorf("one that is not set refused the whole configuration: %v", err)
+	}
+	c.Sources[0].Opcua.Username = nil
+	if err := Validate(c, settings(t)); err == nil || !strings.Contains(err.Error(), "username") {
+		t.Errorf("got %v, want the missing username named", err)
+	}
 }
 
 // Half-insecure is still insecure: a policy and a mode that disagree must not
@@ -206,31 +242,6 @@ func TestValidateRejectsMixedSecurity(t *testing.T) {
 					tc.policy, tc.mode)
 			}
 		})
-	}
-}
-
-// The password itself never appears in configuration, so a configuration that
-// names an unset variable would fail at connect time. Catching it here means
-// the revision is reported rejected instead of the source flapping.
-func TestValidateRequiresPasswordEnvSet(t *testing.T) {
-	b := withJSON(t, func(doc map[string]any) {
-		o := opcuaOf(t, doc)
-		o["username"] = "uns_reader"
-		o["password_env"] = "PLC1_PW"
-	})
-	c := mustParse(t, b)
-
-	err := Validate(c, settings(t))
-	if err == nil {
-		t.Fatal("an unset password_env must be rejected")
-	}
-	if !strings.Contains(err.Error(), "PLC1_PW") {
-		t.Errorf("error should name the variable, got: %v", err)
-	}
-
-	t.Setenv("PLC1_PW", "secret")
-	if err := Validate(c, settings(t)); err != nil {
-		t.Errorf("with PLC1_PW set the config should validate: %v", err)
 	}
 }
 

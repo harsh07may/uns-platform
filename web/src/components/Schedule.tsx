@@ -57,9 +57,8 @@ export function Schedule({
   if (readings.length === 0 && root === "") {
     return (
       <p className="empty">
-        There is nothing in the tree yet. Under <b>Gateways</b>, configure <code>edge</code>, the
-        gateway a new install comes with, to read a device. Then turn its tags into a line under{" "}
-        <b>Lines</b>.
+        There is nothing in the tree yet. Add a device under <b>Devices</b>, then turn its signals
+        into a line under <b>Lines</b>.
       </p>
     );
   }
@@ -68,7 +67,7 @@ export function Schedule({
     return (
       <p className="empty">
         Nothing is published under this branch yet. Pick another branch, or check
-        that the gateway feeding it is collecting.
+        that the device feeding it is connected.
       </p>
     );
   }
