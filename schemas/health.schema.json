@@ -26,6 +26,11 @@
       "description": "Per-source connection state, keyed by source id. A map, so additionalProperties carries the value schema.",
       "additionalProperties": { "$ref": "#/$defs/sourceHealth" }
     },
+    "routes": {
+      "type": "object",
+      "description": "What the sending service has to say about each of its routes, keyed by route key.",
+      "additionalProperties": { "$ref": "#/$defs/routeHealth" }
+    },
     "clock_skew_ms": {
       "type": "integer",
       "description": "Largest absolute difference between gateway time and source timestamp observed in the last 10 s."
@@ -42,6 +47,49 @@
     }
   },
   "$defs": {
+    "routeHealth": {
+      "title": "RouteHealth",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["waiting", "set_aside", "dropped"],
+      "properties": {
+        "waiting": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Messages on disk that the destination has not accepted yet."
+        },
+        "oldest": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the oldest of them arrived here. Absent when none waits."
+        },
+        "delivered_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the destination last accepted something, since this service started."
+        },
+        "failing_since": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the attempts began to fail. Absent while they succeed."
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "What the destination or the network said on the last attempt. Never holds a password or a webhook's address."
+        },
+        "set_aside": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Messages the destination refused while accepting others. They are not sent again."
+        },
+        "dropped": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Messages lost because the queue reached its limit."
+        }
+      }
+    },
     "sourceHealth": {
       "title": "SourceHealth",
       "type": "object",

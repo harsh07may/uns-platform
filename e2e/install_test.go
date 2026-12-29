@@ -58,6 +58,17 @@ func TestCleanInstall(t *testing.T) {
 		t.Errorf("edge can see %v, want only what is its own", got)
 	}
 
+	// egress connects to addresses people type in, so what it can reach by
+	// itself is the broker and nothing else of ours.
+	if got := strings.Fields(install(t, "exec", "-T", "egress", "ls", "-A", "/secrets")); strings.Join(got, " ") != "ca.crt password-key tls.crt tls.key" {
+		t.Errorf("egress can see %v, want only what is its own", got)
+	}
+	finds := install(t, "exec", "-T", "egress", "sh", "-c",
+		"for h in mosquitto timescale control edge web; do getent hosts $h >/dev/null && echo $h; done; true")
+	if got := strings.Fields(finds); strings.Join(got, " ") != "mosquitto" {
+		t.Errorf("egress finds %v by name, want only the broker", got)
+	}
+
 	jar, _ := cookiejar.New(nil)
 	person := &http.Client{Jar: jar, Timeout: 20 * time.Second}
 	call := func(c *http.Client, method, path, body string, want int) []byte {

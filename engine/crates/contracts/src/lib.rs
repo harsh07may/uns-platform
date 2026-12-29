@@ -4,6 +4,7 @@
 pub mod config_reported;
 pub mod discovery_request;
 pub mod discovery_response;
+pub mod egress_config;
 pub mod gateway_config;
 pub mod health;
 pub mod metrics;

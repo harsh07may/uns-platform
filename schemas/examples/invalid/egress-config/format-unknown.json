@@ -1,0 +1,1 @@
+{ "revision": 1, "destinations": [{ "key": "d1", "kind": "webhook", "webhook": { "url": "https://a.example.com" } }], "routes": [{ "key": "r1", "destination": "d1", "filter": "a/#", "format": "csv", "batch_size": 10, "interval_ms": 0, "enabled": true }] }

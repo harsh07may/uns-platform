@@ -21,6 +21,12 @@ export interface Health {
     [k: string]: SourceHealth;
   };
   /**
+   * What the sending service has to say about each of its routes, keyed by route key.
+   */
+  routes?: {
+    [k: string]: RouteHealth;
+  };
+  /**
    * Largest absolute difference between gateway time and source timestamp observed in the last 10 s.
    */
   clock_skew_ms?: number;
@@ -46,4 +52,34 @@ export interface SourceHealth {
    * Why the source is not connected, as the device or the network said it on the last attempt. Never holds a password. Absent while it is connected, and before the first attempt has ended.
    */
   error?: string;
+}
+export interface RouteHealth {
+  /**
+   * Messages on disk that the destination has not accepted yet.
+   */
+  waiting: number;
+  /**
+   * When the oldest of them arrived here. Absent when none waits.
+   */
+  oldest?: string;
+  /**
+   * When the destination last accepted something, since this service started.
+   */
+  delivered_at?: string;
+  /**
+   * When the attempts began to fail. Absent while they succeed.
+   */
+  failing_since?: string;
+  /**
+   * What the destination or the network said on the last attempt. Never holds a password or a webhook's address.
+   */
+  error?: string;
+  /**
+   * Messages the destination refused while accepting others. They are not sent again.
+   */
+  set_aside: number;
+  /**
+   * Messages lost because the queue reached its limit.
+   */
+  dropped: number;
 }

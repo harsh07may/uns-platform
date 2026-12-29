@@ -55,7 +55,7 @@ secret() {
 # The users the images run as.
 root=0 postgres=70 grafana=472 mosquitto=1883
 
-clients=${CLIENTS:-edge historian modelling control broker}
+clients=${CLIENTS:-edge egress historian modelling control broker}
 mkdir -p "$state/pki"
 OUT="$state/pki" CLIENTS="$clients" bash "$here/make-certs.sh"
 
@@ -86,24 +86,24 @@ put grafana/db-password $grafana < "$state/db/db-password"
 secret grafana/admin-password $grafana ""
 secret control/bootstrap-token $root "${CONTROL_TOKEN:-}"
 
-# Device passwords are sealed with this. control seals and a runtime opens, so
-# those two have it and nobody else does. As with the database's, a second key
+# Passwords of devices and destinations are sealed with this. control seals, and
+# a runtime or egress opens, so those have it and nobody else does. As with the database's, a second key
 # would leave every stored password unreadable, so a lost one is put back from
 # whoever still has it.
-runtimes=()
+openers=()
 for c in $clients; do
     case $c in
     historian | modelling | control | broker | tester) ;;
-    *) runtimes+=("$c") ;;
+    *) openers+=("$c") ;;
     esac
 done
-for r in "${runtimes[@]}"; do
+for r in "${openers[@]}"; do
     if [[ ! -s "$state/control/password-key" && -s "$state/$r/password-key" ]]; then
         put control/password-key $root < "$state/$r/password-key"
     fi
 done
 [[ -s "$state/control/password-key" ]] || openssl rand -hex 32 | put control/password-key $root
-for r in "${runtimes[@]}"; do
+for r in "${openers[@]}"; do
     put "$r/password-key" $root < "$state/control/password-key"
 done
 

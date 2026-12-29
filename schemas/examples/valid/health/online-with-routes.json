@@ -1,0 +1,18 @@
+{
+  "status": "online",
+  "ts": "2026-12-29T10:00:00Z",
+  "version": "0.1.0",
+  "config_revision": 4,
+  "routes": {
+    "r1": { "waiting": 0, "delivered_at": "2026-12-29T09:59:59Z", "set_aside": 0, "dropped": 0 },
+    "r2": {
+      "waiting": 1312,
+      "oldest": "2026-12-29T09:41:07Z",
+      "delivered_at": "2026-12-29T09:41:06Z",
+      "failing_since": "2026-12-29T09:41:08Z",
+      "error": "dial tcp 192.0.2.10:443: connect: connection refused",
+      "set_aside": 2,
+      "dropped": 0
+    }
+  }
+}

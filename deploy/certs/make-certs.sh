@@ -21,7 +21,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 out=${OUT:-out}
 days=3650
-read -ra clients <<< "${CLIENTS:-gw1 gw_lab_1 historian modelling control broker tester}"
+read -ra clients <<< "${CLIENTS:-gw1 gw_lab_1 egress historian modelling control broker tester}"
 
 have() { [[ -s "$out/$1.crt" && -s "$out/$1.key" ]]; }
 

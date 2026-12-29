@@ -70,7 +70,7 @@ set `CONTROL_SECURE_COOKIES=true`, before people sign in across a network.
 | Path | What it is |
 | --- | --- |
 | `schemas/` | The contracts. Edited by hand. The six message schemas generate the Go and Rust types; `model.schema.json` does not, and says why. |
-| `gateway/` | Go. Reads OPC UA, buffers to disk, publishes to MQTT. |
+| `gateway/` | Go. Two programs: `gateway` reads devices, buffers to disk and publishes to MQTT; `egress` sends part of the tree to other systems. |
 | `engine/crates/historian/` | Rust. Subscribes to the tree, writes to TimescaleDB. |
 | `engine/crates/modelling/` | Rust. The modelling engine: raw tags in, the ISA-95 tree of states and events out. It can also compute KPIs over shift windows; no shipped fixture configures any, and `CLAUDE.md` says why. |
 | `engine/crates/control/` | Rust. The API the console calls. Reads the plant, and writes lines and connections behind a sign-in or a token, with every write recorded in `control_audit`. **Admin → API** in the console lists what it offers. Has its own README. |
