@@ -205,7 +205,7 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
 ### Phase 3 — Integrations: UI onboarding for northbound (≈ 3 weeks) — *plan written*
 
 - Integration connections in the same table: **MQTT** (external broker),
-  **HTTP webhook**, **PostgreSQL**, then **Kafka**. Each with Test.
+  **HTTP webhook**, **PostgreSQL**. Each with Test. Kafka is left for Phase 7.
 - Routes: topic filter on the UNS tree, payload format (our envelope, or flat
   `{path, value, ts}`), batch size and interval.
 - `egress` service (Go, beside the gateway so it reuses `internal/buffer`):

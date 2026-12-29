@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A person sends part of the tree to a webhook, a PostgreSQL database, another MQTT broker or Kafka, from the browser, and an outage at the other end loses nothing.
+**Goal:** A person sends part of the tree to a webhook, a PostgreSQL database or another MQTT broker, from the browser, and an outage at the other end loses nothing.
 
-**Architecture:** Four parts, each its own pull request. **A** closes what Phase 2 left open. **B** is a new Go service, `egress`, beside the runtime: it subscribes to the tree, keeps one queue on disk per route, and delivers. Control stores destinations and routes in Postgres and compiles egress's configuration from them, as it does for a runtime. **C** is the console. **D** adds Kafka.
+**Architecture:** Three parts. **A** closes what Phase 2 left open. **B** is a new Go service, `egress`, beside the runtime: it subscribes to the tree, keeps one queue on disk per route, and delivers. Control stores destinations and routes in Postgres and compiles egress's configuration from them, as it does for a runtime. **C** is the console. A is a pull request of its own; B and C ship together.
 
-**Tech stack:** Go 1.26 (egress, runtime), Rust (control), React, Postgres, MQTT 5, bbolt. New Go modules: `jackc/pgx/v5`, `twmb/franz-go`.
+**Tech stack:** Go 1.26 (egress, runtime), Rust (control), React, Postgres, MQTT 5, bbolt. New Go module: `jackc/pgx/v5`.
 
 **Spec:** `docs/strategy/2026-12-21-platform-parity.md`, Phase 3 and decisions 3 and 4.
 
@@ -31,7 +31,7 @@ A **destination** is somewhere data can be sent: a kind, an address, a password.
 1. **Destinations do not fit in the `connections` table.** The strategy says "in the same table". Every row there has a runtime, signals and a key that is part of raw topics, and everything that reads the table compiles it into a runtime's document. A destination has none of those. They get tables of their own and share the code that matters: sealing, versions, audit, publishing.
 2. **Control would treat `egress` as a runtime.** Anything under `config/` is listed as one, and `connections::store::unpublished` would send it an empty runtime document. Task B5.
 3. **An engine restart can lose event messages** ([ADR 0004](../../decisions/0004-events-are-not-replayed.md)), and that record says it must be fixed before a webhook depends on events. See D7.
-4. **Go 1.24 no longer gets security fixes,** and the current releases of both new modules need 1.25 or 1.26. Task B1 moves to 1.26, which the Go project supports today.
+4. **Go 1.24 no longer gets security fixes,** and the current release of the new module needs 1.25. Task B1 moves to 1.26, which the Go project supports today.
 5. **Flat `{path, value, ts}` would make a stale value look live.** It gets a fourth field, `quality`.
 
 ## Decisions
@@ -102,7 +102,7 @@ New Go code is in the `gateway` module, because it uses `internal/buffer` and `i
 | `gateway/internal/egress/route.go` | One route: its queue, its worker, retry and setting aside |
 | `gateway/internal/egress/format.go` | Our envelope, flat, and which topics are values |
 | `gateway/internal/egress/service.go` | Applying a configuration, taking messages in, acknowledging |
-| `gateway/internal/egress/dest/{mqtt,webhook,postgres,kafka}.go` | One destination each |
+| `gateway/internal/egress/dest/{mqtt,webhook,postgres}.go` | One destination each |
 | `engine/crates/control/src/integrations/{mod,store,http}.rs` | Destinations and routes: rules, tables, API |
 
 ### Task B1: an empty egress in every install
@@ -156,7 +156,7 @@ A worker sends when `batch_size` messages wait or the oldest has waited `interva
 | Webhook | `POST` of a JSON list, even for one value. Any 2xx is accepted. Redirects are not followed | 400, 413, 422 | address, no sign-in, basic, or bearer token |
 | PostgreSQL | one transaction per batch into one table | SQLSTATE class 22 or 23 | host, port, database, table (`uns_values`), username, password |
 
-Envelope is our message, with its `topic` added where the destination does not already carry it (webhook, Kafka). Flat is `{path, value, ts, quality}`. PostgreSQL has columns, so it has no format:
+Envelope is our message, with its `topic` added where the destination does not already carry it (webhook). Flat is `{path, value, ts, quality}`. PostgreSQL has columns, so it has no format:
 
 ```sql
 CREATE TABLE IF NOT EXISTS uns_values (
@@ -212,8 +212,6 @@ A route's status is one of `off`, `pending`, `refused`, `not_running` (egress is
 
 ## Part C: the console
 
-B and C ship together: B alone has no screen.
-
 ### Task C1: Integrations
 
 **Files:** create `web/src/lib/integration.ts` and its test, `web/src/data/useIntegrations.ts`, `web/src/components/integrations/{Integrations,NewRoute,RoutePage,DestinationPage,DestinationForm,WhatToSend}.tsx`; modify `route.ts`, `Sidebar.tsx`, `App.tsx`, `lib/api.ts`.
@@ -233,22 +231,9 @@ Addresses: `/integrations`, `/integrations/new`, `/integrations/routes/{id}`, `/
 - [ ] `README.md`, `CLAUDE.md` (known gaps) and the strategy's Phase 3 say what is now true
 - [ ] Commit; show the screens to Harsh before the pull request
 
-## Part D: Kafka
-
-### Task D1: a fourth kind
-
-**Files:** create `gateway/internal/egress/dest/kafka.go` and its test; modify `egress-config.schema.json`, `integrations/mod.rs`, `web/src/lib/integration.ts`.
-
-Settings: brokers, topic, encryption, and sign-in with PLAIN or SCRAM-SHA-256 or -512. The record's key is the path, so one tag stays in order within a partition; the value is the chosen format, one record per tag value. `RECORD_TOO_LARGE` and `INVALID_RECORD` are `Refused`. Test looks the topic up and sends nothing.
-
-- [ ] Failing tests against franz-go's `kfake`: key and value; a broker that goes away and comes back; a record that is too large is set aside; a missing topic is the destination's trouble
-- [ ] Implement; the console's form gains the kind from `integration.ts` alone
-- [ ] Once by hand against a real broker, with encryption and sign-in, and the result written in the pull request
-- [ ] Commit
-
 ## Not in this plan
 
 - Slack and Teams messages, and alarms: Phase 4, which reuses the webhook destination.
 - Sending stored history again, and transforms on the way out.
 - Events in routes (D7).
-- S3, Parquet and Snowflake: Phase 7.
+- Kafka: not needed for now (Harsh, 29 December 2026). It is in Phase 7 with S3, Parquet and Snowflake.
