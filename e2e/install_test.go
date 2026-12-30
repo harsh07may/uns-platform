@@ -225,4 +225,21 @@ func TestCleanInstall(t *testing.T) {
 			t.Fatalf("the console never came back after the database did: %v %v", resp, err)
 		}
 	}
+
+	// The whole of it goes into one file, and an empty install becomes it: the
+	// people with their passwords, the device and the line, running.
+	file := call(person, "POST", "/v1/backup", `{"passphrase":"a long passphrase"}`, 200)
+	remove()
+	install(t, "up", "-d", "--wait")
+	jar, _ = cookiejar.New(nil)
+	person = &http.Client{Jar: jar, Timeout: 20 * time.Second}
+	call(person, "POST", "/v1/backup:restore",
+		`{"passphrase":"a long passphrase","backup":`+string(file)+`}`, 200)
+	call(person, "POST", "/v1/session", `{"email":"first@example.com","password":"correct horse battery"}`, 204)
+	for deadline := time.Now().Add(time.Minute); press() != "not_connected" || line() != "line1-a"; time.Sleep(500 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("what was restored does not run: %s %s",
+				call(person, "GET", "/v1/connections", "", 200), call(person, "GET", "/v1/lines", "", 200))
+		}
+	}
 }

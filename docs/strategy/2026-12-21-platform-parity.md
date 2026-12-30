@@ -217,7 +217,7 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
 - Done when: a user routes `demo/lab/#` to a webhook and to Postgres from the
   UI, kills the webhook, restores it, and loses nothing.
 
-### Phase 4 — Operability and alarms — *4a built, 4b planned*
+### Phase 4 — Operability and alarms — *4a built; export, import and backup built; OPC UA alarms later*
 
 In two halves: [4a](../superpowers/plans/2026-12-29-phase-4a-alarms.md) is alerts,
 alarms on tags, codes to text and each device's connection history;
