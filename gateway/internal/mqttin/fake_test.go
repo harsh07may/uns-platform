@@ -80,6 +80,10 @@ func (b *fakeBroker) serve(c net.Conn) {
 			b.usernames = append(b.usernames, content.Username)
 			b.passwords = append(b.passwords, string(content.Password))
 			reason := b.connAckReason
+			if reason == 0 {
+				// Before the answer: whoever gets it may look at once.
+				b.connected++
+			}
 			b.mu.Unlock()
 
 			ack := packets.NewControlPacket(packets.CONNACK)
@@ -92,7 +96,6 @@ func (b *fakeBroker) serve(c net.Conn) {
 			}
 			b.mu.Lock()
 			b.conns = append(b.conns, c)
-			b.connected++
 			b.mu.Unlock()
 
 		case *packets.Subscribe:

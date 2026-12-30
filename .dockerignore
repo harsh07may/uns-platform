@@ -21,3 +21,4 @@ deploy/.env
 !engine/target/release/historian
 !engine/target/release/modelling
 !engine/target/release/control
+!engine/target/release/alarms
