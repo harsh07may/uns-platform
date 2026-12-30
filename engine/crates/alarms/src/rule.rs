@@ -212,3 +212,35 @@ pub fn tag_name(tag: &str) -> String {
         [] => String::new(),
     }
 }
+
+/// Why a device is not connected, for somebody who reads it on a phone. What
+/// the network said word for word is on the page of the device.
+pub fn away(error: &str) -> String {
+    const WORDS: [(&[&str], &str); 6] = [
+        (&["connection refused"], "it refuses the connection"),
+        (&["no such host"], "there is no device by that name"),
+        (&["no route to host", "unreachable"], "it cannot be reached"),
+        (
+            &["connection reset", "eof", "broken pipe"],
+            "it ended the connection",
+        ),
+        (
+            &[
+                "identitytoken",
+                "accessdenied",
+                "not authorized",
+                "bad user",
+            ],
+            "it does not accept the username or password",
+        ),
+        (
+            &["timeout", "deadline exceeded", "no answer"],
+            "it does not answer",
+        ),
+    ];
+    let said = error.to_lowercase();
+    WORDS
+        .iter()
+        .find(|(parts, _)| parts.iter().any(|p| said.contains(p)))
+        .map_or_else(|| error.to_string(), |(_, words)| words.to_string())
+}

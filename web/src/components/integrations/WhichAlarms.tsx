@@ -11,7 +11,7 @@ const LEAST: [Severity, string, string][] = [
 export function WhichAlarms({ draft: d, change }: { draft: RouteDraft; change: (d: RouteDraft) => void }) {
   return (
     <div className="step">
-      <fieldset className="choice">
+      <fieldset className="choice choice--three">
         <legend>How serious</legend>
         {LEAST.map(([least, name, about]) => (
           <label key={least}>

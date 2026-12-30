@@ -58,7 +58,7 @@ export function NewRoute({
 
   /** On to the last question, with what follows from the first two filled in. */
   const named = (d: typeof draft, of: DestinationDraft["kind"], address: string, to: string) =>
-    setDraft({ ...suited(d, of, address, kind?.chat), name: alarms ? `Alarms to ${to}` : suggestRoute(d.filter, to) });
+    setDraft({ ...suited(d, of, address, kind?.chat), name: alarms ? `Alarms: ${to}` : suggestRoute(d.filter, to) });
   const choose = (d: Destination) => {
     setFresh(null);
     named({ ...draft, destination: d.id }, d.kind, destinationAddress(d), d.name);

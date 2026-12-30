@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useAlarmHistory } from "../../data/useAlarms";
-import { lasted, severityWord, tagName, valueOf, type Rule } from "../../lib/alarms";
+import { lasted, severityWord, tagName, valueOf, whoSaw, type Rule } from "../../lib/alarms";
 import type { Connection } from "../../lib/connection";
 import { when } from "../../lib/when";
 import { Pill } from "../Pill";
@@ -76,7 +76,7 @@ export function History({
                   <tr key={a.id}>
                     <td data-label="Severity"><Pill tone={tone}>{word}</Pill></td>
                     <td data-label="What" className="table__long">{a.message}<Subject alarm={a} onTag={onTag} onDevice={onDevice} /></td>
-                    <td data-label="Value">{valueOf(a)}</td>
+                    <td data-label="Value" className="alarms__value">{valueOf(a)}</td>
                     <td data-label="Began" title={a.began_at}>
                       {when(a.began_at)}
                       {a.late ? <div className="lines__detail">arrived late</div> : null}
@@ -86,7 +86,7 @@ export function History({
                       {a.end_reason ? <div className="lines__detail">ended because {a.end_reason}</div> : null}
                     </td>
                     <td data-label="Acknowledged" className="table__long">
-                      {a.acked_by ?? <span className="lines__unknown">{a.severity === "info" ? "not needed" : "nobody"}</span>}
+                      {a.acked_by ? whoSaw(a.acked_by) : <span className="lines__unknown">{a.severity === "info" ? "not needed" : "nobody"}</span>}
                       {a.acked_at ? <div className="lines__detail">{when(a.acked_at)}{a.comment ? `: ${a.comment}` : ""}</div> : null}
                     </td>
                   </tr>

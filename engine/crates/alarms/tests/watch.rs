@@ -322,8 +322,10 @@ fn health(ts: i64, sources: Value) -> contracts::health::Health {
 #[test]
 fn a_device_that_is_away_for_a_minute_is_an_alarm() {
     let mut w = with_a_device(vec![]);
-    let away =
-        |since: i64| json!({"connected": false, "since": at(since), "error": "no route to host"});
+    let away = |since: i64| {
+        let error = "modbus: dial meter:502: dial tcp: lookup meter: i/o timeout";
+        json!({"connected": false, "since": at(since), "error": error})
+    };
     let back = |since: i64| json!({"connected": true, "since": at(since)});
     let mut hear = |ts: i64, s: Value| {
         let out = w.health("edge", health(ts, s), at(ts));
@@ -339,7 +341,7 @@ fn a_device_that_is_away_for_a_minute_is_an_alarm() {
     hear(100, away(100));
     let (began, message) = hear(160, away(100));
     assert_eq!(began, "+device/3@100 !device/3");
-    assert_eq!(message, "Press is not connected: no route to host");
+    assert_eq!(message, "Press is not connected: it does not answer");
     assert_eq!(hear(200, back(195)).0, "-device/3@195");
     // Nobody heard anything between the two.
     hear(300, away(300));
@@ -369,6 +371,28 @@ fn a_runtime_that_is_gone_is_one_alarm_and_not_one_for_each_device() {
     assert_eq!(said(&w.tick(at(500))), "");
     w.connected(at(500));
     assert_eq!(said(&w.tick(at(506))), "");
+}
+
+/// What the broker says for a service that is cut off was written when that
+/// service connected.
+#[test]
+fn a_service_is_gone_since_it_was_last_heard() {
+    let there = || json!({"connected": true, "since": at(0)});
+    // It is being replaced, just as this one is.
+    let mut w = with_a_device(vec![]);
+    w.health("edge", health(0, Value::Null), at(5000));
+    assert_eq!(said(&w.tick(at(5059))), "");
+    let mut late = with_a_device(vec![]);
+    late.health("edge", health(0, Value::Null), at(5000));
+    assert_eq!(said(&w.health("edge", health(5059, there()), at(5059))), "");
+    let began = "+service/edge@5000 !service/edge";
+    assert_eq!(said(&late.tick(at(5060))), began);
+
+    let mut w = with_a_device(vec![]);
+    w.health("edge", health(100, there()), at(100));
+    w.health("edge", health(0, Value::Null), at(105));
+    assert_eq!(said(&w.tick(at(159))), "");
+    assert_eq!(said(&w.tick(at(160))), "+service/edge@100 !service/edge");
 }
 
 #[test]

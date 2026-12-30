@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   attention, blankRule, inOrder, kindsFor, lasted, nothing, readCodes, readMinutes, ruleBody, ruleDraft, ruleProblems, sentence,
-  tagName, wouldBe, writeCodes, type Alarm, type CodeTable, type Rule,
+  tagName, whoSaw, wouldBe, writeCodes, type Alarm, type CodeTable, type Rule,
 } from "./alarms.ts";
 
 const alarm = (over: Partial<Alarm>): Alarm => ({
@@ -98,4 +98,10 @@ test("minutes without data", () => {
   assert.equal(readMinutes("10"), 600);
   assert.equal(readMinutes("0,5"), null);
   assert.equal(readMinutes(""), null);
+});
+
+test("who saw it is a name, and a script says that it is one", () => {
+  assert.equal(whoSaw("user:1:ann@example.com"), "ann@example.com");
+  assert.equal(whoSaw("token:4:shift report"), "shift report (API token)");
+  assert.equal(whoSaw("bootstrap"), "bootstrap");
 });

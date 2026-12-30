@@ -1214,6 +1214,7 @@ button { color: inherit; }
 .door__field input[aria-invalid="true"], .chosen input[aria-invalid="true"] { border-color: var(--bad); }
 
 .choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.choice--three { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 .choice legend { padding: 0 0 6px; font-size: 13px; font-weight: 500; }
 .choice label { display: flex; gap: 10px; padding: 11px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-ctl); cursor: pointer; }
 .choice label:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
@@ -1421,6 +1422,7 @@ td.api__call { font-family: var(--mono); font-size: 13px; overflow-wrap: anywher
 /* --- alarms --------------------------------------------------------------- */
 
 .alarms td { vertical-align: top; }
+.alarms__value { white-space: nowrap; }
 .link--quiet { font-weight: 400; color: inherit; overflow-wrap: anywhere; }
 .alarms__about { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .alarms__about select { max-width: min(420px, 70vw); }

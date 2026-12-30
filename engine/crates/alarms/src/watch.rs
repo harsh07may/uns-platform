@@ -499,9 +499,16 @@ impl Watch {
 
     /// What a service says about itself and the devices it reads. A message
     /// the broker held back for us counts for the time it was sent at.
-    pub fn health(&mut self, service: &str, h: Health, now: Time) -> Vec<Change> {
+    ///
+    /// That a service is gone may be the broker's word for it, which was written
+    /// when that service connected. So it is gone since it was last heard, or as
+    /// of now when it never was.
+    pub fn health(&mut self, service: &str, mut h: Health, now: Time) -> Vec<Change> {
         let known = self.services.get(service);
         let before = known.and_then(|s| s.health.as_ref()).map(|h| h.ts);
+        if h.status == HealthStatus::Offline {
+            h.ts = before.map_or(now, |ts| ts.max(h.ts));
+        }
         if before.is_some_and(|ts| h.ts < ts) {
             return Vec::new();
         }
@@ -562,7 +569,7 @@ impl Watch {
             .iter()
             .find(|(s, _)| *s == id)
             .map(|(_, m)| m.to_string())
-            .unwrap_or_else(|| format!("{id} is not running: its devices are not read"));
+            .unwrap_or_else(|| format!("The service that reads the devices ({id}) is not running: their values are not updated"));
         let alarm = |since| Alarm {
             rule: None,
             about: About::Service,
@@ -603,7 +610,7 @@ impl Watch {
                 began_at,
                 late: now - h.ts > LATE,
             };
-            let error = source.error.as_ref().map(|e| e.to_string());
+            let error = source.error.as_ref().map(|e| rule::away(e));
             let message = match error {
                 Some(why) => format!("{} is not connected: {why}", d.name),
                 None => format!("{} is not connected", d.name),

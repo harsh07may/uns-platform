@@ -19,7 +19,8 @@ export function Acknowledge({ alarms, acknowledge, onClose }: { alarms: Alarm[];
         if (said.length === 0) onClose();
         else setWrong(said);
       }}>
-        <p className="door__lede">{one ? alarms[0].message : "This says that you have seen them."} It stays here until it is over.</p>
+        <p className="door__lede">{one ? <b>{alarms[0].message}</b> : "This says that you have seen them."}{" "}
+          {alarms.every((a) => a.ended_at !== null) ? "What is over goes to the history." : "What is still wrong stays here until it is over."}</p>
         <label className="door__field">
           Comment
           <input autoFocus maxLength={500} value={comment} onChange={(e) => setComment(e.target.value)} />

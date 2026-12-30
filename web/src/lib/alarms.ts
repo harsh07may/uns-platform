@@ -334,3 +334,10 @@ export const writeCodes = (entries: Entry[]): string =>
       return e.severity === undefined ? `${e.code}; ${text}` : `${e.code}; ${text}; ${e.severity}`;
     })
     .join("\n");
+
+/** Who saw an alarm. The API says it the way the audit trail does: what kind
+ *  of caller, its number, and its name. */
+export function whoSaw(by: string): string {
+  const [, kind, name] = /^(user|token):\d+:(.*)$/.exec(by) ?? [];
+  return kind === undefined ? by : kind === "token" ? `${name} (API token)` : name;
+}

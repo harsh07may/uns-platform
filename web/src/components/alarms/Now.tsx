@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Alarms } from "../../data/useAlarms";
-import { inOrder, lasted, needsSomebody, nothing, severityWord, valueOf, type Alarm } from "../../lib/alarms";
+import { inOrder, lasted, needsSomebody, nothing, severityWord, valueOf, whoSaw, type Alarm } from "../../lib/alarms";
 import { when } from "../../lib/when";
 import type { Reading } from "../../types/api";
 import { Pill } from "../Pill";
@@ -88,7 +88,10 @@ export function Now({
                 const now = a.about === "tag" ? readings.find((r) => r.path === a.subject) : undefined;
                 return (
                   <tr key={a.id} className={needsSomebody(a) ? "table__row--attention" : undefined}>
-                    <td data-label="Severity"><Pill tone={tone}>{word}</Pill></td>
+                    <td data-label="Severity">
+                      {a.ended_at === null ? <Pill tone={tone}>{word}</Pill>
+                        : <><Pill tone="ok">Over</Pill><div className="lines__detail">was {word.toLowerCase()}</div></>}
+                    </td>
                     <td data-label="What" className="table__long">
                       <b>{a.message}</b>
                       <Subject alarm={a} onTag={onTag} onDevice={onDevice} />
@@ -96,7 +99,7 @@ export function Now({
                         <div className="lines__detail">Its value is not known since {when(now.ts)}, so this may be over.</div>
                       ) : null}
                     </td>
-                    <td data-label="Value">{valueOf(a)}</td>
+                    <td data-label="Value" className="alarms__value">{valueOf(a)}</td>
                     <td data-label="Since" title={a.began_at}>
                       {when(a.began_at)}
                       <div className="lines__detail">
@@ -107,7 +110,7 @@ export function Now({
                     <td data-label="Acknowledged" className="table__long">
                       {a.acked_at !== null ? (
                         <>
-                          {a.acked_by}
+                          {whoSaw(a.acked_by ?? "")}
                           <div className="lines__detail">{when(a.acked_at)}{a.comment ? `: ${a.comment}` : ""}</div>
                         </>
                       ) : needsSomebody(a) && canAcknowledge ? (
