@@ -111,6 +111,10 @@ struct Import {
     bundle: Bundle,
     /// The ids of the items to bring in, as `:check` gave them.
     chosen: BTreeSet<String>,
+    /// Those of them that `:check` called new: one that has been added here
+    /// since is refused and not written over.
+    #[serde(default)]
+    as_new: BTreeSet<String>,
 }
 
 pub async fn import(
@@ -119,7 +123,11 @@ pub async fn import(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
-    let Import { bundle, chosen } = match body(&headers, &bytes) {
+    let Import {
+        bundle,
+        chosen,
+        as_new,
+    } = match body(&headers, &bytes) {
         Ok(b) => b,
         Err(refused) => return refused,
     };
@@ -157,7 +165,7 @@ pub async fn import(
         tokio::spawn(async move {
             let plan = s
                 .transactions
-                .import_bundle(&bundle, &s.site, &chosen, &by)
+                .import_bundle(&bundle, &s.site, &chosen, &as_new, &by)
                 .await;
             plan.map(|plan| (plan, bundle.site, chosen))
         })

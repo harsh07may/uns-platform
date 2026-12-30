@@ -121,6 +121,83 @@ async fn every_table_is_in_the_backup_or_left_out_for_a_reason() {
     a.t.drop_schema().await;
 }
 
+/// What a restore finds in an install that has been in use.
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn a_restore_of_an_install_that_was_in_use() {
+    let (a, b) = (install("0f").await, install("a1").await);
+    let admin =
+        json!({"email": "first@example.com", "name": "First", "password": "the old password"});
+    a.made("/v1/setup", admin).await;
+    a.made(
+        "/v1/connections",
+        json!({"name": "Oven", "protocol": "opcua", "password": "hunter2",
+               "settings": {"endpoint": "opc.tcp://oven:4840", "security_policy": "Basic256Sha256",
+                            "security_mode": "SignAndEncrypt", "username": "uns"}}),
+    )
+    .await;
+    // Sealed with a key this install no longer has, an alarm that is on, and
+    // years of audit trail.
+    let lost = Sealer::parse(&"77".repeat(32)).unwrap().seal("gone");
+    a.t.db
+        .execute("UPDATE connections SET sealed_password = $1", &[&lost])
+        .await
+        .unwrap();
+    a.t.db
+        .batch_execute(
+            "INSERT INTO alarms (key, about, subject, severity, message, began_at, late)
+               VALUES ('a', 'service', 'historian', 'critical', 'gone', now(), false);
+             INSERT INTO control_audit (actor, action, subject, outcome)
+               SELECT 'x', 'sign_in', 'x', 'accepted' FROM generate_series(1, 20050);",
+        )
+        .await
+        .unwrap();
+    let (status, file) = a
+        .call("POST", "/v1/backup", json!({ "passphrase": PASSPHRASE }))
+        .await;
+    assert_eq!(status, 200, "{file}");
+
+    // Something is here that a restore would delete.
+    b.made(
+        "/v1/code-tables",
+        json!({"name": "Faults", "reads": "number", "entries": [{"code": 1, "text": "Stop"}]}),
+    )
+    .await;
+    let (status, said) = b.restore(PASSPHRASE, &file).await;
+    assert_eq!(status, 409, "{said}");
+    b.t.db
+        .batch_execute("DELETE FROM code_tables")
+        .await
+        .unwrap();
+
+    let (status, said) = b.restore(PASSPHRASE, &file).await;
+    assert_eq!(status, 200, "{said}");
+    assert!(said["todo"].to_string().contains("Oven"), "{said}");
+    let enabled: bool =
+        b.t.db
+            .query_one(
+                "SELECT enabled FROM connections WHERE sealed_password IS NULL",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+    assert!(!enabled);
+    let on: i64 =
+        b.t.db
+            .query_one("SELECT count(*) FROM alarms WHERE ended_at IS NULL", &[])
+            .await
+            .unwrap()
+            .get(0);
+    assert_eq!(on, 0, "nobody would ever end it");
+    assert_eq!(b.count("alarms").await, 1);
+    let audit = b.count("control_audit").await;
+    assert!((20_000..20_020).contains(&audit), "{audit}");
+
+    a.t.drop_schema().await;
+    b.t.drop_schema().await;
+}
+
 #[tokio::test]
 #[ignore = "needs a database"]
 async fn an_install_is_set_up_again_from_its_backup() {

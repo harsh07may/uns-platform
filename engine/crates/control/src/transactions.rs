@@ -64,7 +64,7 @@ impl Transactions {
         let client = self.0.lock().await;
         in_one(&client, async {
             let here = bundle::store::here(&client).await?;
-            Ok(bundle::plan(b, &here, site, None))
+            Ok(bundle::plan(b, &here, site, None, &BTreeSet::new()))
         })
         .await
     }
@@ -75,12 +75,13 @@ impl Transactions {
         b: &Bundle,
         site: &str,
         chosen: &BTreeSet<String>,
+        as_new: &BTreeSet<String>,
         by: &str,
     ) -> Result<Plan, String> {
         let client = self.0.lock().await;
         in_one(&client, async {
             let here = bundle::store::here(&client).await?;
-            let plan = bundle::plan(b, &here, site, Some(chosen));
+            let plan = bundle::plan(b, &here, site, Some(chosen), as_new);
             bundle::store::write(&client, &plan, &here, by).await?;
             Ok(plan)
         })
@@ -102,12 +103,19 @@ impl Transactions {
     }
 
     /// Writes a backup into an empty install: all of it or none.
-    pub async fn restore(&self, contents: Contents, key: Option<&Sealer>) -> Result<(), Refused> {
+    pub async fn restore(
+        &self,
+        contents: Contents,
+        key: Option<&Sealer>,
+    ) -> Result<Vec<String>, Refused> {
         let client = self.0.lock().await;
         // Read committed: what another has just written must be seen.
         client.batch_execute("BEGIN").await?;
         match backup::restore(&client, contents, key).await {
-            Ok(()) => Ok(client.batch_execute("COMMIT").await?),
+            Ok(todo) => {
+                client.batch_execute("COMMIT").await?;
+                Ok(todo)
+            }
             Err(e) => {
                 let _ = client.batch_execute("ROLLBACK").await;
                 Err(e)

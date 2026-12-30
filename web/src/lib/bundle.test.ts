@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkedOf, chosenAtFirst, fileOf, outcome, type Item } from "./bundle.ts";
+import { asNew, checkedOf, chosenAtFirst, fileOf, notes, outcome, type Item } from "./bundle.ts";
 
 const item = (id: string, status: Item["status"], todo: string[] = []): Item => ({
   id,
@@ -10,6 +10,7 @@ const item = (id: string, status: Item["status"], todo: string[] = []): Item => 
   fields: [],
   why: status === "refused" ? ["no"] : [],
   todo,
+  warns: [],
 });
 
 test("only what is new is ticked: nothing is replaced unasked", () => {
@@ -33,4 +34,15 @@ test("after an import, what is left to do is of what was brought in", () => {
   assert.equal(done.brought, 1);
   assert.deepEqual(done.todo, ["type a"]);
   assert.deepEqual(done.failed.map((i) => i.id), ["d"]);
+});
+
+test("what an import will do is said before it, and not of what cannot be chosen", () => {
+  const changed = { ...item("a", "different", ["type it"]), warns: ["lines lose"] };
+  assert.deepEqual(notes(changed), ["lines lose", "type it"]);
+  assert.deepEqual(notes(item("b", "same", ["type it"])), []);
+});
+
+test("what was looked at as new is sent as such", () => {
+  const items = [item("a", "new"), item("b", "different"), item("c", "new")];
+  assert.deepEqual(asNew(items, new Set(["a", "b"])), ["a"]);
 });

@@ -18,6 +18,8 @@ export interface Item {
   why: string[];
   /** What is left to do by hand once it is here. */
   todo: string[];
+  /** What bringing it in does to what runs now. */
+  warns: string[];
 }
 
 export interface Checked {
@@ -83,6 +85,17 @@ export function words(item: Item): string {
     case "refused":
       return item.why.join("; ");
   }
+}
+
+/** What a person should know before ticking it, and not only afterwards. */
+export function notes(item: Item): string[] {
+  return choosable(item) ? [...(item.warns ?? []), ...item.todo] : [];
+}
+
+/** Of what is chosen, what is new here. The server refuses one that somebody
+ *  has added since, instead of writing over it. */
+export function asNew(items: Item[], chosen: Set<string>): string[] {
+  return items.filter((i) => i.status === "new" && chosen.has(i.id)).map((i) => i.id);
 }
 
 /** What an import did, and what it leaves to a person. Of what was not chosen

@@ -116,6 +116,15 @@ pub async fn create(
         Ok(file) => file,
         Err(e) => return failed(e.to_string()),
     };
+    // Said now, and not on the day it is needed. The margin is for what a
+    // restore sends around the file.
+    let size = serde_json::to_vec(&file).map_or(usize::MAX, |f| f.len());
+    if size > LARGEST - 1024 * 1024 {
+        return unfit(&format!(
+            "the backup would be {} MB, and a restore takes at most 200 MB",
+            size / (1024 * 1024)
+        ));
+    }
     metrics::inc(&s.figures, Id::WritesAccepted);
     record(
         &s,
@@ -205,24 +214,23 @@ pub async fn restore(State(s): State<Arc<AppState>>, request: Request) -> Respon
         let s = Arc::clone(&s);
         tokio::spawn(async move { s.transactions.restore(contents, s.sealer.as_ref()).await })
     };
-    match task.await {
-        Ok(Ok(())) => {}
+    let mut todo = match task.await {
+        Ok(Ok(todo)) => todo,
         Ok(Err(Refused::Occupied)) => return taken(),
         Ok(Err(Refused::File(why))) => return unfit(&why),
         Ok(Err(Refused::Failed(why))) => return failed(why),
         Err(e) => return failed(e.to_string()),
-    }
+    };
     let by = "restore";
     // After the rest, and by itself: a setting of the database, not a row.
     let audit = Audit {
         actor: by,
         document: None,
     };
-    let mut todo = Vec::new();
     if keep_days.is_some() {
         if let Err(e) = s.transactions.keep_readings(keep_days, &audit).await {
             tracing::error!(error = %e, "how long readings are kept could not be restored");
-            todo.push("set how long readings are kept, under Admin");
+            todo.push("set how long readings are kept, under Admin".to_string());
         }
     }
     metrics::inc(&s.figures, Id::WritesAccepted);

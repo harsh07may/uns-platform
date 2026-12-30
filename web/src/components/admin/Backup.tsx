@@ -25,7 +25,7 @@ export function Backup({ onUnauthorised }: { onUnauthorised: () => void }) {
       <h2 className="transfer__title">Backup</h2>
       <p className="page__hint">
         Devices and their passwords, lines, integrations, alarms, people, API tokens and the audit
-        trail, encrypted with a passphrase. Not the stored values: those are backed up with the
+        trail (its newest 20,000 entries), encrypted with a passphrase. Not the stored values: those are backed up with the
         database. To restore, start an empty install and choose the file on its first screen.
       </p>
       {last === undefined ? null : (

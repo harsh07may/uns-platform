@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTransfer } from "../../data/useTransfer";
-import { choosable, groupsOf, outcome, words, type Checked } from "../../lib/bundle";
+import { choosable, groupsOf, notes, outcome, words, type Checked } from "../../lib/bundle";
 
 const WHAT = [
   { key: "connections", title: "Devices" },
@@ -107,7 +107,12 @@ function Import({ onUnauthorised }: { onUnauthorised: () => void }) {
                           {item.name}
                         </label>
                       </td>
-                      <td data-label="Here it is" className="table__long">{words(item)}</td>
+                      <td data-label="Here it is" className="table__long">
+                        {words(item)}
+                        {notes(item).map((n) => (
+                          <div key={n} className="lines__detail">{n}</div>
+                        ))}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

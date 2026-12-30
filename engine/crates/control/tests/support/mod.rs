@@ -232,7 +232,7 @@ pub async fn call(
     let res = app.clone().oneshot(req).await.expect("the router answered");
     let status = res.status();
     let headers = res.headers().clone();
-    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+    let bytes = axum::body::to_bytes(res.into_body(), 64 << 20)
         .await
         .expect("the body");
     Reply {

@@ -19,10 +19,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::alarms::{code_table_problems, rule_problems, Around, TagType};
-use crate::connections::{password_goes_elsewhere, problems, Connection, Signal, DEFAULT_RUNTIME};
+use crate::connections::{
+    compile, password_goes_elsewhere, problems, Connection, Signal, DEFAULT_RUNTIME,
+};
 use crate::integrations::{
     self, destination_problems, route_problems, Destination, Route, ALARMS, NOTICES,
 };
+use crate::runtimes::model_warnings;
 
 /// The form of the file. A later one is refused rather than half understood.
 pub const FORMAT: u32 = 1;
@@ -412,6 +415,8 @@ pub struct Item {
     pub why: Vec<String>,
     /// What is left to do by hand once it is here.
     pub todo: Vec<String>,
+    /// What bringing it in does to what runs now.
+    pub warns: Vec<String>,
 }
 
 /// One thing to write. `id` 0 is a new one. What refers to another thing names
@@ -463,6 +468,7 @@ fn item(part: Part, id: String, name: String) -> Item {
         fields: Vec::new(),
         why: Vec::new(),
         todo: Vec::new(),
+        warns: Vec::new(),
     }
 }
 
@@ -480,6 +486,7 @@ impl Item {
         self.status = Status::Refused;
         self.why = why;
         self.todo.clear();
+        self.warns.clear();
     }
 }
 
@@ -492,6 +499,15 @@ fn rule_identity(r: &AlarmRule) -> String {
         kind.as_str().unwrap_or(""),
         r.severity.as_str()
     )
+}
+
+/// What tells one rule from another where they are listed.
+fn rule_name(r: &AlarmRule) -> String {
+    let about = r.tag.as_deref().or(r.device.as_deref()).unwrap_or("");
+    let kind = json!(r.kind).as_str().unwrap_or("").replace('_', " ");
+    let limit = r.limit_value.map(|v| format!(" {v}")).unwrap_or_default();
+    let bit = r.bit.map(|b| format!(" {b}")).unwrap_or_default();
+    format!("{about}: {kind}{limit}{bit}")
 }
 
 /// `site/...` under the name this install has.
@@ -559,6 +575,8 @@ struct Planner<'a> {
     site: &'a str,
     from: &'a str,
     chosen: Option<&'a BTreeSet<String>>,
+    /// Of those chosen, the ones that were not here when they were looked at.
+    as_new: &'a BTreeSet<String>,
     plan: Plan,
     /// The bundle's (runtime, key) of a device to the one it has here.
     devices: BTreeMap<(String, String), (String, String)>,
@@ -574,6 +592,12 @@ impl Planner<'_> {
         // Two of one would be written over each other.
         if self.plan.items.iter().any(|i| i.id == item.id) {
             item.refuse(vec!["the file holds two of these".to_string()]);
+        }
+        // What was looked at as new must not replace what somebody added since.
+        if item.status == Status::Different && self.as_new.contains(&item.id) {
+            item.refuse(vec![
+                "it was added here while you were looking; choose the file again".to_string(),
+            ]);
         }
         let writes = matches!(item.status, Status::New | Status::Different) && self.wanted(&item);
         self.plan.items.push(item);
@@ -687,16 +711,24 @@ impl Planner<'_> {
                     )]);
                 }
             }
-            // A stored password stays, unless it would now go somewhere it was
-            // not typed for.
+            // A password stays, stored or in the runtime's environment, unless
+            // it would now go somewhere it was not given for.
             if c.sealed_password.is_some() && password_goes_elsewhere(&c.settings, &d.settings) {
                 c.sealed_password = None;
             }
+            let keeps_env = stored.is_some_and(|s| {
+                s.settings.get("password_env").is_some()
+                    && !password_goes_elsewhere(&s.settings, &d.settings)
+            });
+            let wants_password = d.has_password || d.settings.get("password_env").is_some();
             c.settings = d.settings.clone();
+            if !keeps_env {
+                c.forget_password_env();
+            }
             c.signals = d.signals.clone();
             c.enabled = d.enabled;
             c.protocol = d.protocol.clone();
-            let missing = d.has_password && c.sealed_password.is_none();
+            let missing = wants_password && !c.has_password();
             if it.status != Status::Refused {
                 let mut checked = c.clone();
                 if missing {
@@ -713,8 +745,17 @@ impl Planner<'_> {
                     .push(format!("type the password of {} and turn it on", d.name));
             }
             let at = (c.runtime.clone(), c.key.clone());
-            let here_already = stored.is_some();
+            let here_already = stored.is_some() && it.status != Status::Refused;
             let name = d.name.clone();
+            if let (Status::Different, Some(before)) = (it.status, stored) {
+                let lines = self.lines_that_lose(before, &c);
+                if !lines.is_empty() {
+                    it.warns.push(format!(
+                        "running lines lose data from this: {}",
+                        lines.join(", ")
+                    ));
+                }
+            }
             let writes = self.keep(it, Some(Write::Connection(Box::new(c))));
             if writes || here_already {
                 self.devices
@@ -724,6 +765,35 @@ impl Planner<'_> {
             }
         }
         there
+    }
+
+    /// The running lines that would no longer be fed if `before` became
+    /// `after`: what the form asks to have confirmed.
+    fn lines_that_lose(&self, before: &Connection, after: &Connection) -> Vec<String> {
+        let active: Vec<Model> = self
+            .here
+            .lines
+            .iter()
+            .filter(|(_, running)| *running)
+            .map(|(m, _)| m.clone())
+            .collect();
+        let changed: Vec<Connection> = self
+            .here
+            .connections
+            .iter()
+            .map(|c| if c.id == before.id { after } else { c }.clone())
+            .collect();
+        let warnings = |connections: &[Connection]| {
+            let doc = compile(&before.runtime, connections, 1);
+            model_warnings(&doc, &before.runtime, &active, &Default::default(), &[])
+        };
+        let already = warnings(&self.here.connections);
+        let roots: BTreeSet<String> = warnings(&changed)
+            .into_iter()
+            .filter(|w| !already.contains(w))
+            .filter_map(|w| w["root"].as_str().map(str::to_string))
+            .collect();
+        roots.into_iter().collect()
     }
 
     /// Points a line at its devices under the names they have here.
@@ -742,9 +812,36 @@ impl Planner<'_> {
         }
     }
 
+    /// A line that reads a device of the file must not be left to read whatever
+    /// else has that name here.
+    fn all_coming(&self, m: &Model, theirs: &[Device]) -> Result<(), Vec<String>> {
+        let left: BTreeSet<&str> = m
+            .attributes
+            .iter()
+            .filter(|a| {
+                !self
+                    .devices
+                    .contains_key(&(a.gateway.clone(), a.source.clone()))
+            })
+            .filter_map(|a| {
+                theirs
+                    .iter()
+                    .find(|d| d.runtime == a.gateway && d.key == a.source)
+            })
+            .map(|d| d.name.as_str())
+            .collect();
+        if left.is_empty() {
+            return Ok(());
+        }
+        Err(left
+            .into_iter()
+            .map(|name| format!("it reads {name}, which is not coming: bring that in with it"))
+            .collect())
+    }
+
     /// The types of the tags there are once this is done: of the lines that
     /// run, and of the lines that arrive and wait to be started.
-    fn lines(&mut self, documents: &[Value]) -> BTreeMap<String, TagType> {
+    fn lines(&mut self, documents: &[Value], theirs: &[Device]) -> BTreeMap<String, TagType> {
         let mut tags = BTreeMap::new();
         let types = |tags: &mut BTreeMap<String, TagType>, m: &Model| {
             for a in &m.attributes {
@@ -774,6 +871,7 @@ impl Planner<'_> {
             let model = Model::from_json(&document.to_string())
                 .map_err(|e| vec![e.to_string()])
                 .and_then(|mut m| {
+                    self.all_coming(&m, theirs)?;
                     self.repoint(&mut m);
                     modelling::model::validate(&m)?;
                     Ok(m)
@@ -914,6 +1012,7 @@ impl Planner<'_> {
     }
 
     fn routes(&mut self, routes: &[Sent], destinations: &BTreeMap<String, (String, bool)>) {
+        self.turn_off(routes, destinations);
         for s in routes {
             let mut s = s.clone();
             if s.carries == ALARMS {
@@ -984,6 +1083,89 @@ impl Planner<'_> {
         }
     }
 
+    /// A destination that is left incomplete must not go on being sent to by a
+    /// route that was here before. A route the file changes is seen to below.
+    fn turn_off(&mut self, theirs: &[Sent], destinations: &BTreeMap<String, (String, bool)>) {
+        for (route, name) in self.here.routes.iter().zip(self.names.routes.clone()) {
+            let Some(at) = self
+                .here
+                .destinations
+                .iter()
+                .position(|d| d.id == route.destination_id)
+            else {
+                continue;
+            };
+            let to = self.names.destinations[at].clone();
+            if !route.enabled || !destinations.get(&to).is_some_and(|(_, left)| *left) {
+                continue;
+            }
+            let id = format!("route:{name}");
+            let replaced = theirs.iter().any(|s| s.name == name)
+                && self.chosen.is_none_or(|c| c.contains(&id))
+                && sent(route, &name, self.here, &self.names).is_some_and(|mine| {
+                    theirs.iter().any(|s| {
+                        let mut s = s.clone();
+                        if s.carries != ALARMS {
+                            s.filter = moved(&s.filter, self.from, self.site);
+                        } else {
+                            s.filter = NOTICES.to_string();
+                        }
+                        s.name == name && !differs(&mine, &s).is_empty()
+                    })
+                });
+            if replaced {
+                continue;
+            }
+            let mut off = route.clone();
+            off.enabled = false;
+            let destination = format!("destination:{to}");
+            if let Some(it) = self.plan.items.iter_mut().find(|i| i.id == destination) {
+                it.todo
+                    .push(format!("turn on {name} again once {to} is complete"));
+            }
+            self.plan.writes.push(Write::Route(Box::new(off), to));
+        }
+    }
+
+    /// Which rule here each of the file's is: the one that says the same, and of
+    /// what is left, those on the same thing with the nearest limits.
+    fn pair(&self, theirs: &[AlarmRule]) -> Vec<Option<usize>> {
+        let mine: Vec<AlarmRule> = self
+            .here
+            .rules
+            .iter()
+            .map(|r| alarm_rule(r, self.here, &self.names))
+            .collect();
+        let mut pairs: Vec<Option<usize>> = vec![None; theirs.len()];
+        let mut used = BTreeSet::new();
+        for (i, rule) in theirs.iter().enumerate() {
+            let same = (0..mine.len())
+                .find(|at| !used.contains(at) && differs(&mine[*at], rule).is_empty());
+            if let Some(at) = same {
+                pairs[i] = Some(at);
+                used.insert(at);
+            }
+        }
+        let mut near: Vec<(f64, usize, usize)> = Vec::new();
+        for (i, rule) in theirs.iter().enumerate() {
+            for (at, here) in mine.iter().enumerate() {
+                if rule_identity(rule) == rule_identity(here) {
+                    let apart =
+                        (rule.limit_value.unwrap_or(0.0) - here.limit_value.unwrap_or(0.0)).abs();
+                    near.push((apart, i, at));
+                }
+            }
+        }
+        near.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        for (_, i, at) in near {
+            if pairs[i].is_none() && !used.contains(&at) {
+                pairs[i] = Some(at);
+                used.insert(at);
+            }
+        }
+        pairs
+    }
+
     fn rules(
         &mut self,
         rules: &[AlarmRule],
@@ -999,22 +1181,29 @@ impl Planner<'_> {
                 r
             })
             .collect();
-        let ids = labels(moved.iter().map(rule_identity));
-        for (theirs, id) in moved.into_iter().zip(ids) {
-            let name = theirs
-                .tag
-                .clone()
-                .or_else(|| theirs.device.clone())
-                .unwrap_or_default();
-            let mut it = item(Part::AlarmRule, id.clone(), name);
-            let stored = self.names.rules.iter().position(|n| *n == id).map(|at| {
-                let r = &self.here.rules[at];
-                (r, alarm_rule(r, self.here, &self.names))
-            });
-            if let Some((_, mine)) = &stored {
-                it.compared(differs(mine, &theirs));
+        let pairs = self.pair(&moved);
+        let mut taken: BTreeSet<String> = self.names.rules.iter().cloned().collect();
+        for (theirs, pair) in moved.into_iter().zip(pairs) {
+            let id = match pair {
+                Some(at) => self.names.rules[at].clone(),
+                None => {
+                    let wanted = rule_identity(&theirs);
+                    let id = (1..)
+                        .map(|n| match n {
+                            1 => wanted.clone(),
+                            n => format!("{wanted} ({n})"),
+                        })
+                        .find(|id| !taken.contains(id))
+                        .expect("a number that is not taken");
+                    taken.insert(id.clone());
+                    id
+                }
+            };
+            let mut it = item(Part::AlarmRule, id, rule_name(&theirs));
+            let stored = pair.map(|at| &self.here.rules[at]);
+            if let Some(r) = stored {
+                it.compared(differs(&alarm_rule(r, self.here, &self.names), &theirs));
             }
-            let stored = stored.map(|(r, _)| r);
             let rule = Rule {
                 id: stored.map_or(0, |r| r.id),
                 kind: theirs.kind,
@@ -1062,19 +1251,26 @@ impl Planner<'_> {
 
 /// What `bundle` would do to what is `here`. With `chosen`, only those are
 /// written, and what needs one that was not chosen and is not here is refused.
-pub fn plan(bundle: &Bundle, here: &Here, site: &str, chosen: Option<&BTreeSet<String>>) -> Plan {
+pub fn plan(
+    bundle: &Bundle,
+    here: &Here,
+    site: &str,
+    chosen: Option<&BTreeSet<String>>,
+    as_new: &BTreeSet<String>,
+) -> Plan {
     let mut p = Planner {
         here,
         names: Names::of(here),
         site,
         from: &bundle.site,
         chosen,
+        as_new,
         plan: Plan::default(),
         devices: BTreeMap::new(),
     };
     let tables = p.code_tables(&bundle.code_tables);
     let devices = p.connections(&bundle.connections);
-    let tags = p.lines(&bundle.lines);
+    let tags = p.lines(&bundle.lines, &bundle.connections);
     let destinations = p.destinations(&bundle.destinations);
     p.routes(&bundle.routes, &destinations);
     p.rules(&bundle.alarm_rules, &tags, &devices, &tables);

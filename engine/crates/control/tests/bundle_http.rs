@@ -334,6 +334,126 @@ async fn importing_over_a_setup_keeps_its_secrets() {
     a.t.drop_schema().await;
 }
 
+/// What the forms would refuse or ask about first, an import does too.
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn an_import_does_nothing_the_forms_would_not() {
+    let a = install("plant-1").await;
+    a.set_up().await;
+    a.made(
+        "/v1/connections",
+        json!({"name": "Kiln", "protocol": "opcua",
+               "settings": {"endpoint": "opc.tcp://kiln:4840", "security_policy": "Basic256Sha256",
+                            "security_mode": "SignAndEncrypt", "username": "uns", "password_env": "KILN"},
+               "signals": [{"address": "ns=2;s=T", "name": "T"}]}),
+    )
+    .await;
+    let mut file = a.export().await;
+    let at = |file: &Value, list: &str, name: &str| {
+        let all = file[list].as_array().unwrap();
+        all.iter().position(|i| i["name"] == name).unwrap()
+    };
+    let kiln = at(&file, "connections", "Kiln");
+    file["connections"][kiln]["settings"]["endpoint"] = json!("opc.tcp://elsewhere:4840");
+    let press = at(&file, "connections", "Press 1");
+    file["connections"][press]["enabled"] = json!(false);
+    let hook = at(&file, "destinations", "Chat");
+    file["destinations"][hook]["settings"]["url"] = json!("https://other.example.com");
+    // A second limit on the tag, below the one that is there.
+    let mut lower = file["alarm_rules"][0].clone();
+    for (key, value) in [("kind", json!("above")), ("code_table", Value::Null)] {
+        lower[key] = value;
+    }
+    lower["limit_value"] = json!(70.0);
+    let mut upper = lower.clone();
+    upper["limit_value"] = json!(90.0);
+    a.made(
+        "/v1/alarm-rules",
+        json!({"kind": "above", "limit_value": 90, "severity": "warning",
+               "tag": "plant-1/hall/line1/press/state/tonnage"}),
+    )
+    .await;
+    file["alarm_rules"] = json!([lower, upper]);
+
+    // It is all said before anything is done.
+    let (_, check) = a.call("POST", "/v1/bundle:check", file.clone()).await;
+    let said = check.to_string();
+    let press = item(&check, "connection:edge/Press 1");
+    assert!(
+        press["warns"].to_string().contains("plant-1/hall/line1"),
+        "a running line loses its device: {press}"
+    );
+    assert!(said.contains("type the password of Kiln"), "{said}");
+    let rules: Vec<(&str, bool)> = check["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["part"] == "alarm_rule")
+        .map(|i| {
+            (
+                i["status"].as_str().unwrap(),
+                i["name"].as_str().unwrap().contains("70"),
+            )
+        })
+        .collect();
+    assert_eq!(rules, [("new", true), ("same", false)], "{check}");
+
+    a.import(&file).await;
+    let (_, after) = a.call("GET", "/v1/connections", Value::Null).await;
+    let kiln = after["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "Kiln")
+        .unwrap();
+    assert!(kiln["settings"]["password_env"].is_null(), "{kiln}");
+    assert_eq!(kiln["enabled"], false);
+    let (_, routes) = a.call("GET", "/v1/routes", Value::Null).await;
+    let alarms = routes["routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "Alarms")
+        .unwrap();
+    assert_eq!(
+        alarms["enabled"], false,
+        "it would send to half an address: {routes}"
+    );
+
+    a.t.drop_schema().await;
+}
+
+/// A line whose device is not coming must not end up reading another one.
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn a_line_without_its_device_is_not_brought_in() {
+    let (a, b) = (install("plant-1").await, install("plant-1").await);
+    a.set_up().await;
+    // The same key here, for another machine.
+    b.made(
+        "/v1/connections",
+        json!({"name": "Press-1", "protocol": "modbus_tcp",
+               "settings": {"host": "other", "port": 502, "unit_id": 1}}),
+    )
+    .await;
+    let file = a.export().await;
+    let (_, done) = b
+        .call(
+            "POST",
+            "/v1/bundle:import",
+            json!({"bundle": file, "chosen": ["line:plant-1/hall/line1"]}),
+        )
+        .await;
+    assert_eq!(
+        item(&done, "line:plant-1/hall/line1")["status"],
+        "refused",
+        "{done}"
+    );
+
+    a.t.drop_schema().await;
+    b.t.drop_schema().await;
+}
+
 /// Names are not unique: the console proposes one from the address.
 #[tokio::test]
 #[ignore = "needs a database"]

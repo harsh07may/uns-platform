@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { checkedOf, chosenAtFirst, fileOf, type Checked } from "../lib/bundle";
+import { asNew, checkedOf, chosenAtFirst, fileOf, type Checked } from "../lib/bundle";
 import { lines, send, shouldRaiseGate } from "./client";
 
 /** A file on its way in: what was chosen from it, and what came of it. */
@@ -47,7 +47,11 @@ export function useTransfer(onUnauthorised: () => void) {
         return next;
       }),
     bringIn: async () => {
-      const done = await ask("/v1/bundle:import", { bundle: file, chosen: [...chosen] });
+      const done = await ask("/v1/bundle:import", {
+        bundle: file,
+        chosen: [...chosen],
+        as_new: asNew(checked?.items ?? [], chosen),
+      });
       if (done) setChecked(done);
     },
   };

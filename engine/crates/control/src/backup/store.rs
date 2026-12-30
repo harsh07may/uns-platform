@@ -24,8 +24,15 @@ const NUMBERED: [&str; 9] = [
     "control_audit",
 ];
 
-/// Where a password lies sealed.
-const SEALED: [&str; 2] = ["connections", "destinations"];
+/// The most a backup takes of what only grows, so that the file stays one that
+/// can be restored.
+const NEWEST: [(&str, &str); 2] = [
+    ("control_audit", "ORDER BY t.id DESC LIMIT 20000"),
+    (
+        "alarms",
+        "ORDER BY t.ended_at IS NULL DESC, t.id DESC LIMIT 20000",
+    ),
+];
 
 #[derive(Debug)]
 pub enum Refused {
@@ -48,8 +55,12 @@ pub async fn dump(db: &Client) -> Result<(Tables, BTreeMap<String, i64>), String
     let words = |e: tokio_postgres::Error| e.to_string();
     let mut tables = Tables::new();
     for table in TABLES {
+        let which = NEWEST
+            .iter()
+            .find(|(t, _)| *t == table)
+            .map_or("", |(_, which)| which);
         let rows = db
-            .query(&format!("SELECT to_jsonb(t) FROM {table} t"), &[])
+            .query(&format!("SELECT to_jsonb(t) FROM {table} t {which}"), &[])
             .await
             .map_err(words)?;
         tables.insert(table.to_string(), rows.iter().map(|r| r.get(0)).collect());
@@ -77,7 +88,8 @@ pub async fn dump(db: &Client) -> Result<(Tables, BTreeMap<String, i64>), String
 /// can come between.
 async fn claim(db: &Client) -> Result<(), Refused> {
     db.batch_execute(
-        "LOCK TABLE users, connections, destinations, models, alarm_rules IN EXCLUSIVE MODE",
+        "LOCK TABLE users, api_tokens, connections, destinations, routes, models, code_tables,
+             alarm_rules IN EXCLUSIVE MODE",
     )
     .await?;
     let marked = db
@@ -100,7 +112,8 @@ pub async fn occupied(db: &Client) -> Result<bool, tokio_postgres::Error> {
         .query_one(
             "SELECT EXISTS (SELECT 1 FROM users) OR EXISTS (SELECT 1 FROM connections)
                  OR EXISTS (SELECT 1 FROM destinations) OR EXISTS (SELECT 1 FROM models)
-                 OR EXISTS (SELECT 1 FROM alarm_rules)",
+                 OR EXISTS (SELECT 1 FROM alarm_rules) OR EXISTS (SELECT 1 FROM code_tables)
+                 OR EXISTS (SELECT 1 FROM api_tokens) OR EXISTS (SELECT 1 FROM routes)",
             &[],
         )
         .await?;
@@ -148,21 +161,41 @@ async fn insert(db: &Client, table: &str, rows: Vec<Value>) -> Result<(), Refuse
     Ok(())
 }
 
-/// Seals again, under this install's key, what was sealed under the other's.
-fn reseal(rows: &mut [Value], was: Option<&Sealer>, is: Option<&Sealer>) -> Result<(), Refused> {
+/// Seals again, under this install's key, what was sealed under the other's. A
+/// password that no key opens is left out, and what it was for is named.
+fn reseal(
+    table: &str,
+    rows: &mut [Value],
+    was: Option<&Sealer>,
+    is: Option<&Sealer>,
+) -> Result<Vec<String>, Refused> {
+    let mut lost = Vec::new();
     for row in rows {
         let Some(sealed) = row.get("sealed_password").and_then(Value::as_str) else {
             continue;
         };
-        let password = was
-            .and_then(|key| key.open(sealed))
-            .ok_or_else(|| Refused::File("a password in this backup cannot be opened".into()))?;
+        let Some(password) = was.and_then(|key| key.open(sealed)) else {
+            let name = row
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_string();
+            row["sealed_password"] = Value::Null;
+            // A device that cannot log in is not left trying.
+            if table == "connections" {
+                lost.push(format!("type the password of {name} and turn it on"));
+                row["enabled"] = Value::Bool(false);
+            } else {
+                lost.push(format!("type the password of {name}"));
+            }
+            continue;
+        };
         let key = is.ok_or_else(|| {
             Refused::Failed("this install has no key to store a password with".into())
         })?;
         row["sealed_password"] = Value::String(key.seal(&password));
     }
-    Ok(())
+    Ok(lost)
 }
 
 /// Writes all of `contents` into an empty install.
@@ -170,7 +203,7 @@ pub async fn restore(
     db: &Client,
     mut contents: Contents,
     key: Option<&Sealer>,
-) -> Result<(), Refused> {
+) -> Result<Vec<String>, Refused> {
     claim(db).await?;
     if let Some(unknown) = contents
         .tables
@@ -185,9 +218,10 @@ pub async fn restore(
         Some(text) => Some(Sealer::parse(text).map_err(Refused::File)?),
         None => None,
     };
-    for table in SEALED {
+    let mut todo = Vec::new();
+    for table in ["connections", "destinations"] {
         if let Some(rows) = contents.tables.get_mut(table) {
-            reseal(rows, was.as_ref(), key)?;
+            todo.extend(reseal(table, rows, was.as_ref(), key)?);
         }
     }
     // What a new install has written about itself gives way. Its few lines of
@@ -217,6 +251,14 @@ pub async fn restore(
         )
         .await?;
     }
+    // What was on when the backup was made is judged afresh: the service that
+    // judges ends only what it saw begin.
+    db.batch_execute(
+        "UPDATE alarms SET ended_at = greatest(now(), began_at),
+                           end_reason = 'the backup was restored'
+          WHERE ended_at IS NULL;",
+    )
+    .await?;
     db.batch_execute(
         "INSERT INTO control_audit (at, actor, action, subject, document, outcome, detail)
          SELECT at, actor, action, subject, document, outcome, detail FROM kept_audit ORDER BY id;
@@ -225,5 +267,5 @@ pub async fn restore(
          UPDATE integrations_document SET wanted = wanted + 1;",
     )
     .await?;
-    Ok(())
+    Ok(todo)
 }
