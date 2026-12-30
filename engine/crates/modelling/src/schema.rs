@@ -866,6 +866,8 @@ pub enum Action {
     /// The setup was taken out of this install as a file, or one brought in.
     BundleExport,
     BundleImport,
+    BackupCreate,
+    BackupRestore,
 }
 
 impl Action {
@@ -902,6 +904,8 @@ impl Action {
             Action::CodeTableDelete => "code_table_delete",
             Action::BundleExport => "bundle_export",
             Action::BundleImport => "bundle_import",
+            Action::BackupCreate => "backup_create",
+            Action::BackupRestore => "backup_restore",
         }
     }
 }

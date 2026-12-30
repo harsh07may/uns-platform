@@ -46,10 +46,12 @@ pub enum Permission {
     AuditRead,
     StorageWrite,
     AlarmAcknowledge,
+    /// A file with everything in it, the passwords of devices too.
+    BackupAdmin,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 8] = [
+    pub const ALL: [Permission; 9] = [
         Permission::DataRead,
         Permission::LineWrite,
         Permission::ConnectionWrite,
@@ -58,6 +60,7 @@ impl Permission {
         Permission::AuditRead,
         Permission::StorageWrite,
         Permission::AlarmAcknowledge,
+        Permission::BackupAdmin,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -70,6 +73,7 @@ impl Permission {
             Permission::AuditRead => "audit:read",
             Permission::StorageWrite => "storage:write",
             Permission::AlarmAcknowledge => "alarm:acknowledge",
+            Permission::BackupAdmin => "backup:admin",
         }
     }
 }
@@ -82,15 +86,15 @@ pub fn grants(role: Role, p: Permission) -> bool {
         (
             Role::Admin,
             DataRead | LineWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead
-            | StorageWrite | AlarmAcknowledge,
+            | StorageWrite | AlarmAcknowledge | BackupAdmin,
         ) => true,
         (Role::Editor, DataRead | LineWrite | ConnectionWrite | AlarmAcknowledge) => true,
-        (Role::Editor, UserAdmin | TokenAdmin | AuditRead | StorageWrite) => false,
+        (Role::Editor, UserAdmin | TokenAdmin | AuditRead | StorageWrite | BackupAdmin) => false,
         (Role::Viewer, DataRead) => true,
         (
             Role::Viewer,
             LineWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead | StorageWrite
-            | AlarmAcknowledge,
+            | AlarmAcknowledge | BackupAdmin,
         ) => false,
     }
 }
@@ -119,6 +123,7 @@ mod tests {
             AuditRead,
             StorageWrite,
             AlarmAcknowledge,
+            BackupAdmin,
         ];
         let want = |r: Role| -> Vec<Permission> {
             match r {

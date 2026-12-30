@@ -10,9 +10,12 @@ use modelling::schema::{self, Activated, Audit};
 use tokio::sync::Mutex;
 use tokio_postgres::Client;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::backup::store::{self as backup, Refused};
+use crate::backup::Contents;
 use crate::bundle::{self, Bundle, Parts, Plan};
+use crate::seal::Sealer;
 use crate::storage;
 
 pub struct Transactions(Mutex<Client>);
@@ -82,6 +85,34 @@ impl Transactions {
             Ok(plan)
         })
         .await
+    }
+
+    /// Every table that a backup holds, of one moment.
+    pub async fn dump(
+        &self,
+    ) -> Result<
+        (
+            BTreeMap<String, Vec<serde_json::Value>>,
+            BTreeMap<String, i64>,
+        ),
+        String,
+    > {
+        let client = self.0.lock().await;
+        in_one(&client, backup::dump(&client)).await
+    }
+
+    /// Writes a backup into an empty install: all of it or none.
+    pub async fn restore(&self, contents: Contents, key: Option<&Sealer>) -> Result<(), Refused> {
+        let client = self.0.lock().await;
+        // Read committed: what another has just written must be seen.
+        client.batch_execute("BEGIN").await?;
+        match backup::restore(&client, contents, key).await {
+            Ok(()) => Ok(client.batch_execute("COMMIT").await?),
+            Err(e) => {
+                let _ = client.batch_execute("ROLLBACK").await;
+                Err(e)
+            }
+        }
     }
 
     pub async fn keep_readings(&self, days: Option<i32>, by: &Audit<'_>) -> Result<(), ModelError> {

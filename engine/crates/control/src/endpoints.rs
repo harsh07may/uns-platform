@@ -14,6 +14,7 @@ use axum::routing::{self, MethodRouter};
 use axum::Router;
 
 use crate::alarms::http as alarms;
+use crate::backup::http as backup;
 use crate::bundle::http as bundle;
 use crate::connections::http as connections;
 use crate::http::{self as data, AppState};
@@ -142,8 +143,8 @@ pub fn all() -> Vec<Endpoint> {
     use Access::{Needs, Open, SignedIn};
     use Label::{Access as People, Alarms, Connections, Data, Integrations, Lines, System};
     use Permission::{
-        AlarmAcknowledge, AuditRead, ConnectionWrite, DataRead, LineWrite, StorageWrite,
-        TokenAdmin, UserAdmin,
+        AlarmAcknowledge, AuditRead, BackupAdmin, ConnectionWrite, DataRead, LineWrite,
+        StorageWrite, TokenAdmin, UserAdmin,
     };
 
     const CONFIRM: &[(&str, &str)] = &[(
@@ -267,6 +268,10 @@ pub fn all() -> Vec<Endpoint> {
             .example(r#"{"name": "reporting", "role": "viewer"}"#),
         delete(People, "/v1/tokens/{id}", Needs(TokenAdmin), "Revoke an API token", admin::revoke_token),
 
+        get(System, "/v1/backup", Needs(BackupAdmin), "When the last backup was made", backup::last),
+        post(System, "/v1/backup", Needs(BackupAdmin), "Make a backup: the whole install but the stored values, encrypted", backup::create)
+            .example(r#"{"passphrase": "at least twelve characters"}"#),
+        post(System, "/v1/backup:restore", Open, "Put a backup into an install with nothing in it", backup::restore),
         get(System, "/v1/bundle", Needs(ConnectionWrite), "Take the setup out as one file, without any password", bundle::export)
             .query(&[("what", "any of `connections`, `lines`, `integrations` and `alarms`, with commas; all when left out")]),
         post(System, "/v1/bundle:check", Needs(ConnectionWrite), "Say what a file of a setup would change here", bundle::check)
