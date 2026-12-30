@@ -1449,3 +1449,10 @@ td.api__call { font-family: var(--mono); font-size: 13px; overflow-wrap: anywher
 .tagalarms h2 { font-family: var(--display); font-size: 15px; font-weight: 600; color: var(--heading); }
 .tagalarms ul { flex: 1 1 300px; display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .mailto { font-family: var(--font) !important; font-size: 14px !important; }
+
+/* Admin: the setup out and in. */
+.transfer { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+.transfer__title { margin: 0; font-size: 1rem; }
+.transfer__what { display: flex; flex-wrap: wrap; gap: 16px; }
+.transfer__what label, .transfer__pick { display: inline-flex; align-items: center; gap: 8px; }
+.transfer__go { align-self: flex-start; text-decoration: none; }

@@ -5,6 +5,7 @@ import { Audit } from "./Audit";
 import { Runtimes } from "./Runtimes";
 import { Storage } from "./Storage";
 import { Tokens } from "./Tokens";
+import { Transfer } from "./Transfer";
 import { Users } from "./Users";
 
 const TITLES: Record<Section, string> = {
@@ -12,6 +13,7 @@ const TITLES: Record<Section, string> = {
   tokens: "API tokens",
   runtimes: "Runtimes",
   storage: "Storage",
+  transfer: "Export and import",
   audit: "Audit trail",
   api: "API",
 };
@@ -33,6 +35,7 @@ export function Admin({
     ...(can(me, "token:admin") ? (["tokens"] as const) : []),
     "runtimes",
     ...(can(me, "storage:write") ? (["storage"] as const) : []),
+    ...(can(me, "connection:write") ? (["transfer"] as const) : []),
     ...(can(me, "audit:read") ? (["audit"] as const) : []),
     "api",
   ];
@@ -68,6 +71,13 @@ export function Admin({
       {section === "runtimes" ? <Runtimes onUnauthorised={onUnauthorised} /> : null}
 
       {section === "storage" ? <Storage onUnauthorised={onUnauthorised} /> : null}
+
+      {/* Kept, like the tokens: a list half chosen is not to be lost. */}
+      {sections.includes("transfer") ? (
+        <div hidden={section !== "transfer"}>
+          <Transfer onUnauthorised={onUnauthorised} />
+        </div>
+      ) : null}
 
       {section === "api" ? <Api onUnauthorised={onUnauthorised} /> : null}
 
