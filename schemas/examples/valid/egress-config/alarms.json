@@ -1,0 +1,23 @@
+{
+  "revision": 9,
+  "destinations": [
+    {
+      "key": "d1",
+      "kind": "email",
+      "email": {
+        "host": "mail.example.com",
+        "port": 465,
+        "security": "tls",
+        "from": "UNS <uns@example.com>",
+        "to": ["maintenance@example.com", "shift@example.com"],
+        "username": "uns",
+        "password_sealed": "v1.AAAA"
+      }
+    },
+    { "key": "d2", "kind": "webhook", "webhook": { "url": "https://hooks.slack.com/services/T0/B0/x" } }
+  ],
+  "routes": [
+    { "key": "r1", "destination": "d1", "filter": "_alarm/notice", "format": "envelope", "batch_size": 100, "interval_ms": 10000, "enabled": true, "carries": "alarms", "least_severity": "critical", "began_only": true },
+    { "key": "r2", "destination": "d2", "filter": "_alarm/notice", "format": "slack", "batch_size": 100, "interval_ms": 2000, "enabled": true, "carries": "alarms", "least_severity": "warning" }
+  ]
+}

@@ -20,18 +20,28 @@ use crate::overview::health_is_current;
 /// The program that sends, as the broker knows it.
 pub const EGRESS: &str = "egress";
 
-pub const KINDS: [&str; 3] = ["mqtt", "webhook", "postgres"];
+pub const KINDS: [&str; 4] = ["mqtt", "webhook", "postgres", "email"];
+
+/// What a route carries: part of the tree, or notices of alarms.
+pub const VALUES: &str = "values";
+pub const ALARMS: &str = "alarms";
+
+/// Where the alarms service says that one began or is over.
+pub const NOTICES: &str = "_alarm/notice";
 
 /// Every setting a destination can have, of any kind.
-const SETTINGS: [&str; 11] = [
+const SETTINGS: [&str; 14] = [
     "allow_unencrypted",
     "broker",
     "ca_certificate",
     "database",
+    "from",
     "host",
     "port",
+    "security",
     "sign_in",
     "table",
+    "to",
     "topic_prefix",
     "url",
     "username",
@@ -65,6 +75,10 @@ pub struct Route {
     pub batch_size: i32,
     pub interval_ms: i32,
     pub enabled: bool,
+    pub carries: String,
+    /// Of alarms: those at least this serious, and whether only their beginning.
+    pub least_severity: String,
+    pub began_only: bool,
     pub version: i64,
     pub created_at: DateTime<Utc>,
     pub created_by: String,
@@ -99,37 +113,46 @@ impl Destination {
     /// this also leaves out what should not have been sent: a password in an
     /// address, and settings there are none of.
     pub fn settings_without_secrets(&self) -> Value {
-        let Some(settings) = self.settings.as_object() else {
-            return Value::Null;
-        };
-        let bare = |address: &Value| {
-            let address = Url::parse(address.as_str()?).ok()?;
-            Some(format!("{}://{}", address.scheme(), host(&address)?))
-        };
-        settings
-            .iter()
-            .filter(|(key, _)| SETTINGS.contains(&key.as_str()))
-            .map(|(key, value)| {
-                let value = match key.as_str() {
-                    "url" | "broker" => json!(bare(value).unwrap_or_default()),
-                    "host" if !is_host(value) => json!(""),
-                    _ => value.clone(),
-                };
-                (key.clone(), value)
-            })
-            .collect::<Map<_, _>>()
-            .into()
+        without_secrets(&self.settings, &SETTINGS, |address| {
+            Some(format!("{}://{}", address.scheme(), host(address)?))
+        })
     }
 }
 
+/// Settings as they may be stored and shown: those that are `known`, with as
+/// much of each address as `shown` gives.
+pub(crate) fn without_secrets(
+    settings: &Value,
+    known: &[&str],
+    shown: impl Fn(&Url) -> Option<String>,
+) -> Value {
+    let Some(settings) = settings.as_object() else {
+        return Value::Null;
+    };
+    let address = |value: &Value| shown(&Url::parse(value.as_str()?).ok()?);
+    settings
+        .iter()
+        .filter(|(key, _)| known.contains(&key.as_str()))
+        .map(|(key, value)| {
+            let value = match key.as_str() {
+                "url" | "broker" | "endpoint" => json!(address(value).unwrap_or_default()),
+                "host" if !is_host(value) => json!(""),
+                _ => value.clone(),
+            };
+            (key.clone(), value)
+        })
+        .collect::<Map<_, _>>()
+        .into()
+}
+
 /// A name or a number by itself, with nothing before or after it.
-fn is_host(value: &Value) -> bool {
+pub(crate) fn is_host(value: &Value) -> bool {
     value
         .as_str()
         .is_some_and(|h| !h.contains(['/', '@']) && !h.contains(char::is_whitespace))
 }
 
-fn host(address: &Url) -> Option<String> {
+pub(crate) fn host(address: &Url) -> Option<String> {
     let host = address.host_str().filter(|h| !h.is_empty())?;
     Some(match address.port() {
         Some(port) => format!("{host}:{port}"),
@@ -166,7 +189,8 @@ pub fn compile(destinations: &[Destination], routes: &[Route], revision: i64) ->
             json!({
                 "key": r.key(), "destination": format!("d{}", r.destination_id),
                 "filter": r.filter, "format": r.format, "batch_size": r.batch_size,
-                "interval_ms": r.interval_ms, "enabled": r.enabled,
+                "interval_ms": r.interval_ms, "enabled": r.enabled, "carries": r.carries,
+                "least_severity": r.least_severity, "began_only": r.began_only,
             })
         })
         .collect();
@@ -181,6 +205,8 @@ pub fn password_goes_elsewhere(before: &Value, after: &Value) -> bool {
         if let Some(settings) = settings.as_object_mut() {
             settings.remove("topic_prefix");
             settings.remove("table");
+            settings.remove("from");
+            settings.remove("to");
         }
         settings
     };
@@ -239,6 +265,37 @@ pub fn destination_problems(d: &Destination) -> Vec<String> {
                 _ => {}
             }
         }
+        "email" => {
+            for (key, what) in [
+                ("host", "the mail server"),
+                ("from", "an address it comes from"),
+            ] {
+                if text(key).is_empty() {
+                    out.push(format!("email needs {what}"));
+                }
+            }
+            if settings.get("host").is_some_and(|h| !is_host(h)) {
+                out.push("the mail server is a name or an IP address by itself".to_string());
+            }
+            if !text("from").is_empty() && !is_mail_address(text("from")) {
+                out.push(format!("{} is not an email address", text("from")));
+            }
+            let to = settings.get("to").and_then(Value::as_array);
+            let to = to.map(Vec::as_slice).unwrap_or_default();
+            if to.is_empty() {
+                out.push("email needs somebody to send to".to_string());
+            }
+            for address in to.iter().map(|a| a.as_str().unwrap_or("")) {
+                if !is_mail_address(address) {
+                    out.push(format!("{address:?} is not an email address"));
+                }
+            }
+            if has_password == text("username").is_empty() {
+                out.push("signing in needs a username and a password".to_string());
+            } else if has_password && settings.get("allow_unencrypted") == Some(&json!(true)) {
+                out.push("a password is not sent without encryption".to_string());
+            }
+        }
         _ => {
             for (key, what) in [
                 ("host", "a host"),
@@ -273,6 +330,25 @@ pub fn destination_problems(d: &Destination) -> Vec<String> {
         );
     }
     out
+}
+
+/// Close enough to tell a typing mistake; the mail server knows the rest. A name
+/// in front of it, as in `Plant <uns@example.com>`, is fine.
+fn is_mail_address(typed: &str) -> bool {
+    let address = match typed.split_once('<') {
+        Some((_, rest)) => match rest.strip_suffix('>') {
+            Some(address) => address,
+            None => return false,
+        },
+        None => typed,
+    };
+    let odd = |c: char| c.is_whitespace() || c.is_control() || ",;<>".contains(c);
+    !typed.chars().any(char::is_control)
+        && !address.contains(odd)
+        && address.split_once('@').is_some_and(|(who, at)| {
+            // An empty part has two dots in a row, or one at an end.
+            !at.contains('@') && ![who, at].iter().any(|s| s.split('.').any(str::is_empty))
+        })
 }
 
 fn address_problem(
@@ -316,20 +392,40 @@ fn address_problem(
     None
 }
 
-/// What stops this route from being saved.
-pub fn route_problems(r: &Route, site: &str) -> Vec<String> {
+/// What stops this route from being saved. `to` is the kind of its destination,
+/// when there is one.
+pub fn route_problems(r: &Route, to: Option<&str>, site: &str) -> Vec<String> {
     let mut out = Vec::new();
     if r.name.trim().is_empty() {
         out.push("a route needs a name".to_string());
     }
-    if !["envelope", "flat"].contains(&r.format.as_str()) {
-        out.push("the format is envelope or flat".to_string());
+    let formats: &[&str] = match (r.carries.as_str(), to) {
+        (ALARMS, Some("webhook")) => &["envelope", "slack", "teams"],
+        (ALARMS, _) => &["envelope"],
+        _ => &["envelope", "flat"],
+    };
+    if !formats.contains(&r.format.as_str()) {
+        out.push(format!("the format here is one of {}", formats.join(", ")));
+    }
+    if ![VALUES, ALARMS].contains(&r.carries.as_str()) {
+        out.push("a route carries values or alarms".to_string());
+    }
+    if !["info", "warning", "critical"].contains(&r.least_severity.as_str()) {
+        out.push("the least severity is info, warning or critical".to_string());
+    }
+    match (r.carries.as_str(), to) {
+        (VALUES, Some("email")) => out.push("values cannot be sent by email".to_string()),
+        (ALARMS, Some("postgres")) => out.push("alarms cannot be sent to a database".to_string()),
+        _ => {}
     }
     if !(1..=1000).contains(&r.batch_size) {
         out.push("between 1 and 1000 values can be sent together".to_string());
     }
     if !(0..=3_600_000).contains(&r.interval_ms) {
         out.push("a value can wait up to an hour to be sent".to_string());
+    }
+    if r.carries == ALARMS {
+        return out;
     }
     let levels: Vec<&str> = r.filter.split('/').collect();
     if levels.len() < 2 || levels[0] != site {
@@ -464,6 +560,9 @@ mod tests {
             batch_size: 100,
             interval_ms: 1000,
             enabled: true,
+            carries: VALUES.into(),
+            least_severity: "info".into(),
+            began_only: false,
             version: 1,
             created_at: at,
             created_by: String::new(),
@@ -624,7 +723,10 @@ mod tests {
     #[test]
     fn a_route_stays_below_the_site() {
         for ok in ["plant-1/#", "plant-1/+/press/temp", "plant-1/hall"] {
-            assert!(route_problems(&route(ok), "plant-1").is_empty(), "{ok}");
+            assert!(
+                route_problems(&route(ok), Some("webhook"), "plant-1").is_empty(),
+                "{ok}"
+            );
         }
         for wrong in [
             "#",
@@ -636,7 +738,7 @@ mod tests {
             "plant-1/a+/b",
         ] {
             assert!(
-                !route_problems(&route(wrong), "plant-1").is_empty(),
+                !route_problems(&route(wrong), Some("webhook"), "plant-1").is_empty(),
                 "{wrong}"
             );
         }
@@ -695,5 +797,79 @@ mod tests {
         );
         let s = status(&r, sent, said(&fine, None), now, horizon);
         assert_eq!((s.status.state, s.set_aside, s.delay_s), ("sending", 1, 0));
+    }
+
+    #[test]
+    fn alarms_go_where_they_can_be_read() {
+        let of = |to: &str, carries: &str, format: &str| {
+            let r = Route {
+                carries: carries.into(),
+                format: format.into(),
+                filter: if carries == ALARMS {
+                    NOTICES
+                } else {
+                    "plant-1/#"
+                }
+                .into(),
+                ..route("")
+            };
+            route_problems(&r, Some(to), "plant-1").is_empty()
+        };
+        for (to, carries, format, fine) in [
+            ("webhook", ALARMS, "slack", true),
+            ("webhook", ALARMS, "teams", true),
+            ("mqtt", ALARMS, "envelope", true),
+            ("email", ALARMS, "envelope", true),
+            ("mqtt", ALARMS, "slack", false),
+            ("postgres", ALARMS, "envelope", false),
+            ("email", VALUES, "envelope", false),
+            ("webhook", VALUES, "slack", false),
+            ("webhook", "events", "envelope", false),
+        ] {
+            assert_eq!(
+                of(to, carries, format),
+                fine,
+                "{carries} to {to} as {format}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mail_server_is_not_told_a_password_in_the_open() {
+        let mut settings = json!({"host": "mail.example.com", "from": "Plant <uns@example.com>",
+                                  "to": ["ann@example.com"], "username": "uns"});
+        let d = |settings: &Value, password| {
+            destination_problems(&destination("email", settings.clone(), password))
+        };
+        assert_eq!(d(&settings, true), Vec::<String>::new());
+        assert!(
+            !d(&settings, false).is_empty(),
+            "a username without a password"
+        );
+        settings["to"] = json!([
+            "ann@example.com",
+            "bob example.com",
+            "a@b.c>\r\nBcc: <x@y.z"
+        ]);
+        assert_eq!(d(&settings, true).len(), 2);
+        for odd in [
+            "bob@example.com.",
+            "ann..smith@example.com",
+            ".ann@example.com",
+        ] {
+            assert!(!is_mail_address(odd), "{odd}");
+        }
+        settings["to"] = json!(["ann@example.com"]);
+        settings["allow_unencrypted"] = json!(true);
+        assert_eq!(
+            d(&settings, true),
+            ["a password is not sent without encryption"]
+        );
+        // Another person to tell needs no password. Another server does.
+        let mut other = settings.clone();
+        other["to"] = json!(["bob@example.com"]);
+        assert!(!password_goes_elsewhere(&settings, &other));
+        other["host"] = json!("mail.evil.example");
+        assert!(password_goes_elsewhere(&settings, &other));
     }
 }

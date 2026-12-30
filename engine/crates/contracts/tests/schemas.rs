@@ -146,6 +146,7 @@ fn round_trip(name: &str, raw: &str) -> Result<String, String> {
     match name {
         "raw-envelope" => rt::<contracts::raw_envelope::RawEnvelope>(raw),
         "uns-envelope" => rt::<contracts::uns_envelope::UnsEnvelope>(raw),
+        "alarm-notice" => rt::<contracts::alarm_notice::AlarmNotice>(raw),
         "health" => rt::<contracts::health::Health>(raw),
         "metrics" => rt::<contracts::metrics::Metrics>(raw),
         "gateway-config" => rt::<contracts::gateway_config::GatewayConfig>(raw),

@@ -1214,6 +1214,7 @@ button { color: inherit; }
 .door__field input[aria-invalid="true"], .chosen input[aria-invalid="true"] { border-color: var(--bad); }
 
 .choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.choice--three { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 .choice legend { padding: 0 0 6px; font-size: 13px; font-weight: 500; }
 .choice label { display: flex; gap: 10px; padding: 11px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-ctl); cursor: pointer; }
 .choice label:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
@@ -1400,7 +1401,7 @@ button { color: inherit; }
     font-size: 13px;
     color: var(--muted);
   }
-  .table td:last-child:has(> button) { width: auto; padding: 8px 0 0; text-align: left; }
+  .table td:last-child:not([data-label]):has(> button) { width: auto; padding: 8px 0 0; text-align: left; }
 }
 
 /* ---------- the API page ---------- */
@@ -1417,3 +1418,34 @@ button { color: inherit; }
 .api__about { padding: 12px 16px 4px; }
 th.api__call { width: 46%; }
 td.api__call { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+
+/* --- alarms --------------------------------------------------------------- */
+
+.alarms td { vertical-align: top; }
+.alarms__value { white-space: nowrap; }
+.link--quiet { font-weight: 400; color: inherit; overflow-wrap: anywhere; }
+.alarms__about { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.alarms__about select { max-width: min(420px, 70vw); }
+
+.dialog:has(.ruleform) { width: min(640px, calc(100vw - 32px)); }
+.ruleform__fields { display: flex; flex-direction: column; gap: 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ruleform__tag { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: var(--radius-ctl); background: var(--surface-2); }
+.ruleform__tag b { display: block; }
+.ruleform__tag code, .ruleform__list code { display: block; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.ruleform__list { max-height: 240px; }
+.ruleform .choice { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.ruleform .advanced .door__field { margin-top: 12px; }
+.ruleform .advanced .step__pair .door__field { margin-top: 0; }
+.ruleform .form__remove-source { margin-top: 0; }
+.ruleform__gap { flex: 1 1 auto; }
+.ruleform__wrong { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--bad); overflow-wrap: anywhere; }
+
+.silent label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.silent { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.silent input { width: 72px; height: 32px; padding: 0 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-ctl); background: var(--surface); color: var(--fg); }
+.silent p { flex: 1 1 100%; }
+
+.tagalarms { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; margin-top: 16px; padding: 12px 16px; }
+.tagalarms h2 { font-family: var(--display); font-size: 15px; font-weight: 600; color: var(--heading); }
+.tagalarms ul { flex: 1 1 300px; display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.mailto { font-family: var(--font) !important; font-size: 14px !important; }

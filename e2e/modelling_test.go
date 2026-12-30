@@ -669,6 +669,21 @@ func diffEdges(engine []time.Time, stored []time.Time, before time.Time) string 
 	return strings.Join(out, "; ")
 }
 
+// absent are the instants of want before `before` that got does not have.
+func absent(want, got []time.Time, before time.Time) []time.Time {
+	have := map[int64]bool{}
+	for _, ts := range got {
+		have[ts.UnixMilli()] = true
+	}
+	var out []time.Time
+	for _, ts := range want {
+		if ts.Before(before) && !have[ts.UnixMilli()] {
+			out = append(out, ts)
+		}
+	}
+	return out
+}
+
 // publication is one row the historian stored for a KPI topic: a publication of
 // the engine, with its sequence number and the window end it is stamped with.
 type publication struct {
@@ -1792,16 +1807,25 @@ func TestModellingRestartResumesAShift(t *testing.T) {
 	}
 	// Counted from zero, because the engine restarted inside this drill: it is
 	// the redeliveries the replay caused. Each one is a row the replay folded
-	// and the live stream then offered again -- and an `events/*` emission
-	// that was never published, since `emit` is false for a replay and events
-	// have no `pending_state` to flush. That is an open defect with its own
-	// plan item, so this is a log line and not an assertion; it was only in
-	// the failure path before, so a green run never showed the one figure
-	// that points at it.
+	// and the live stream then offered again.
 	dupes, dupesOK := modellingMetric(t, "duplicates_dropped_total")
 	t.Logf("%d cycle events were published before the window ended, %d stored edges; "+
 		"%.0f redeliveries dropped as duplicates since the restart (read %v); differences: %s",
 		len(published), len(edgeTimes), dupes, dupesOK, diffEdges(published, edgeTimes, b))
+	// An alarm watches the tree, so what happened during the restart has to
+	// reach it: the events, and every value and not only the last.
+	if diff := diffEdges(published, edgeTimes, b); diff != "none" {
+		t.Errorf("the events are not the stored edges: %s", diff)
+	}
+	var on []time.Time
+	for _, m := range stateMessages(w, drillState) {
+		if m.env(t).Quality == "good" && string(m.env(t).Value) == "true" {
+			on = append(on, m.env(t).TS)
+		}
+	}
+	if missing := absent(edgeTimes, on, b); len(missing) > 0 {
+		t.Errorf("%d of %d values never reached the tree, the first at %s", len(missing), len(edgeTimes), missing[0])
+	}
 	pubs := forWindow(storedPublications(t, drillCycles), b)
 	t.Logf("the shift was published as: %s; the stored rows hold %d rising edges in it", describe(pubs), oracle)
 	got := int64(pubs[len(pubs)-1].value)

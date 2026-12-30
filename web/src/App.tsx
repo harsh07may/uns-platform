@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useAlarms } from "./data/useAlarms";
 import { useConnections } from "./data/useConnections";
 import { deviceOf } from "./data/useDevice";
 import { useIntegrations } from "./data/useIntegrations";
@@ -10,6 +11,7 @@ import { can } from "./data/session";
 import { LiveData } from "./components/live/LiveData";
 import { Admin } from "./components/admin/Admin";
 import { useSession, type Session } from "./data/useSession";
+import { attention as alarming } from "./lib/alarms";
 import { causes, sourcesOf } from "./lib/cause";
 import { statusWord } from "./lib/connection";
 import { troubled } from "./lib/integration";
@@ -17,6 +19,8 @@ import { brought, opened, type View } from "./lib/live";
 import { pathOf, type Page, type Route } from "./lib/route";
 import { when } from "./lib/when";
 import { branchToShow, buildTree, leavesUnder, nodeAt } from "./lib/tree";
+import { Alarms } from "./components/alarms/Alarms";
+import { TagAlarms } from "./components/alarms/TagAlarms";
 import { ConnectionList } from "./components/connections/ConnectionList";
 import { ConnectionPage } from "./components/connections/ConnectionPage";
 import { NewConnection } from "./components/connections/NewConnection";
@@ -39,6 +43,7 @@ const TITLES: Record<Page, string> = {
   integrations: "Integrations",
   monitor: "Data Catalog",
   live: "Live Data",
+  alarms: "Alarms",
   admin: "Admin",
 };
 
@@ -71,6 +76,7 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
   const connections = useConnections(lost);
   const devices = connections.list ?? [];
   const integrations = useIntegrations(lost);
+  const alarms = useAlarms(lost);
   const device = useMemo(() => deviceOf(lost), [lost]);
   // In the order a plant is set up: a line is made from the signals of a
   // device, and its values are there to look at after that.
@@ -80,10 +86,12 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
     { page: "integrations", at: "list" },
     { page: "monitor", path: "" },
     { page: "live" },
+    { page: "alarms", section: "now" },
     ...(can(session.me, "user:admin") ? ([{ page: "admin", section: "people" }] as const) : []),
   ];
   const attention: Partial<Record<Page, number>> = {
     lines: lines.view?.attention,
+    alarms: alarms.open ? alarming(alarms.open.alarms, alarms.open.watching) : 0,
     integrations: troubled(integrations.routes ?? []),
     devices: devices.filter((c) => statusWord(c.status.state)[0] === "bad").length,
   };
@@ -185,6 +193,7 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
           key={route.at}
           id={route.at}
           connections={connections}
+          alarms={alarms}
           canWrite={can(session.me, "connection:write")}
           onUnauthorised={lost}
           onGone={() => go({ page: "devices", at: "list" })}
@@ -207,6 +216,24 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
           me={session.me}
           section={route.section}
           onGo={(section) => go({ page: "admin", section })}
+          onUnauthorised={lost}
+        />
+      ) : null}
+
+      {route.page === "alarms" ? (
+        <Alarms
+          section={route.section}
+          go={go}
+          alarms={alarms}
+          integrations={integrations}
+          site={snapshot.site}
+          readings={snapshot.readings}
+          devices={devices}
+          may={{
+            acknowledge: can(session.me, "alarm:acknowledge"),
+            rules: can(session.me, "line:write"),
+            notify: can(session.me, "connection:write"),
+          }}
           onUnauthorised={lost}
         />
       ) : null}
@@ -278,6 +305,7 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
             ))}
 
             {tag ? (
+              <>
               <TagDetail
                 key={tag.path}
                 reading={tag}
@@ -287,6 +315,8 @@ function Console({ session, snapshot }: { session: Session; snapshot: Snapshot }
                 }}
                 onUnauthorised={lost}
               />
+              <TagAlarms reading={tag} readings={snapshot.readings} alarms={alarms} canWrite={can(session.me, "line:write")} />
+              </>
             ) : (
               <Schedule readings={readings} root={selected} onSelect={browse} />
             )}

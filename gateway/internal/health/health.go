@@ -55,6 +55,9 @@ type SourceState struct {
 	Since     time.Time
 	// Error is why it is not connected, if that is known.
 	Error string
+	// LastValue is when it last sent something, if it has since this service
+	// started. It is in the next report and is no reason to make one.
+	LastValue time.Time
 }
 
 // Metrics collects what the gateway reports about itself.
@@ -350,6 +353,9 @@ func OnlinePayload(
 		source := contracts.SourceHealth{Connected: st.Connected, Since: st.Since.UTC()}
 		if st.Error != "" {
 			source.Error = &st.Error
+		}
+		if !st.LastValue.IsZero() {
+			source.LastValue = &st.LastValue
 		}
 		h.Sources[id] = source
 	}

@@ -14,10 +14,11 @@ export interface EgressConfig {
  */
 export interface Destination {
   key: string;
-  kind: "mqtt" | "webhook" | "postgres";
+  kind: "mqtt" | "webhook" | "postgres" | "email";
   mqtt?: MqttDestination;
   webhook?: WebhookDestination;
   postgres?: PostgresDestination;
+  email?: EmailDestination;
 }
 /**
  * Another MQTT broker. Each value is published there retained, at QoS 1.
@@ -97,7 +98,45 @@ export interface PostgresDestination {
   allow_unencrypted?: boolean;
 }
 /**
- * Which part of the tree goes to which destination, and how. Everything is required: an optional `enabled` that is false, or an interval of 0, is left out when Go writes the document and would be read back as the default.
+ * People, by way of a mail server. It takes alarms and no values.
+ */
+export interface EmailDestination {
+  /**
+   * The mail server.
+   */
+  host: string;
+  port?: number;
+  /**
+   * starttls begins in the open and is encrypted before anything is said, or ends. tls is encrypted from the start, usually on port 465.
+   */
+  security?: "starttls" | "tls";
+  /**
+   * The address it comes from.
+   */
+  from: string;
+  /**
+   * Who gets it. Each gets a mail of their own.
+   *
+   * @minItems 1
+   * @maxItems 50
+   */
+  to: [string, ...string[]];
+  username?: string;
+  /**
+   * The password, encrypted with a key only the control API and this service hold.
+   */
+  password_sealed?: string;
+  /**
+   * PEM of the authority that signed its certificate, when that is a private one.
+   */
+  ca_certificate?: string;
+  /**
+   * Somebody accepted that this is sent without encryption, whatever security says. There is no signing in then.
+   */
+  allow_unencrypted?: boolean;
+}
+/**
+ * Which part of the tree goes to which destination, and how. Everything is required: an optional `enabled` that is false, or an interval of 0, is left out when Go writes the document and would be read back as the default. The three about alarms came later and may be absent: their defaults are what Go leaves out.
  */
 export interface Route {
   /**
@@ -109,13 +148,13 @@ export interface Route {
    */
   destination: string;
   /**
-   * An MQTT topic filter below the site.
+   * An MQTT topic filter below the site. For a route that carries alarms it is _alarm/notice.
    */
   filter: string;
   /**
-   * envelope is this platform's own message. flat is path, value, ts and quality. A PostgreSQL destination has columns and ignores it.
+   * envelope is this platform's own message. flat is path, value, ts and quality. A PostgreSQL destination has columns and ignores it. slack and teams are for alarms to a webhook, in words.
    */
-  format: "envelope" | "flat";
+  format: "envelope" | "flat" | "slack" | "teams";
   /**
    * Send as soon as this many values wait.
    */
@@ -128,4 +167,16 @@ export interface Route {
    * Off, it takes nothing new and keeps what already waits.
    */
   enabled: boolean;
+  /**
+   * What it takes: part of the tree, or notices of alarms.
+   */
+  carries?: "values" | "alarms";
+  /**
+   * Of alarms: those that are at least this serious.
+   */
+  least_severity?: "info" | "warning" | "critical";
+  /**
+   * Of alarms: not when they are over.
+   */
+  began_only?: boolean;
 }

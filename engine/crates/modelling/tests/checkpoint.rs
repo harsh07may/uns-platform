@@ -246,6 +246,7 @@ async fn a_restored_publisher_still_drops_an_older_window_and_keeps_event_time()
         &Value::Text("run".into()),
         Quality::Good,
         t(50),
+        None,
         "m",
     )
     .unwrap();
@@ -272,6 +273,7 @@ async fn a_restored_publisher_still_drops_an_older_window_and_keeps_event_time()
         &Value::Text("idle".into()),
         Quality::Good,
         t(49),
+        None,
         "m"
     )
     .is_none());

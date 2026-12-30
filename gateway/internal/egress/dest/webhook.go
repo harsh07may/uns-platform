@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ type webhook struct {
 	settings *contracts.WebhookDestination
 	password string
 	encode   func(egress.Message) ([]byte, error)
+	format   contracts.RouteFormat
 	client   *http.Client
 	// secrets are what an answer may repeat and an error may not.
 	secrets []string
@@ -38,7 +40,7 @@ func openWebhook(s *contracts.WebhookDestination, password string, format contra
 		encode = egress.Flat
 	}
 	w := &webhook{
-		settings: s, password: password, encode: encode,
+		settings: s, password: password, encode: encode, format: format,
 		client: &http.Client{
 			Transport: &http.Transport{
 				Proxy:               http.ProxyFromEnvironment,
@@ -63,13 +65,59 @@ func openWebhook(s *contracts.WebhookDestination, password string, format contra
 func (w *webhook) Close() { w.client.CloseIdleConnections() }
 
 func (w *webhook) Check(ctx context.Context) error {
-	return w.post(ctx, []byte("[]"), http.Header{"Uns-Test": {"true"}})
+	body := []byte("[]")
+	const text = "This is a test. Alarms can be sent here."
+	// Slack and Teams refuse an empty list, and take what somebody can read.
+	switch chat(w.settings.Url) {
+	case contracts.RouteFormatSlack:
+		body, _ = egress.SlackText(text)
+	case contracts.RouteFormatTeams:
+		body, _ = egress.TeamsText(text)
+	}
+	return w.post(ctx, body, http.Header{"Uns-Test": {"true"}})
+}
+
+// chat is the format an address takes, when it is a chat service's.
+func chat(address string) contracts.RouteFormat {
+	u, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	switch {
+	case host == "hooks.slack.com":
+		return contracts.RouteFormatSlack
+	case strings.HasSuffix(host, ".logic.azure.com"), strings.HasSuffix(host, ".powerplatform.com"),
+		strings.HasSuffix(host, ".webhook.office.com"):
+		return contracts.RouteFormatTeams
+	}
+	return ""
 }
 
 func (w *webhook) Send(ctx context.Context, batch []egress.Message) error {
+	switch w.format {
+	case contracts.RouteFormatSlack, contracts.RouteFormatTeams:
+		notices, err := egress.ReadNotices(batch)
+		if err != nil {
+			return err
+		}
+		write := egress.Slack
+		if w.format == contracts.RouteFormatTeams {
+			write = egress.Teams
+		}
+		body, err := write(notices)
+		if err != nil {
+			return err
+		}
+		return w.post(ctx, body, nil)
+	}
 	body := []byte("[")
 	for i, m := range batch {
-		b, err := w.encode(m)
+		encode := w.encode
+		if m.Topic == egress.AlarmTopic {
+			encode = asItIs
+		}
+		b, err := encode(m)
 		if err != nil {
 			return egress.Refused{Err: err}
 		}
@@ -79,6 +127,11 @@ func (w *webhook) Send(ctx context.Context, batch []egress.Message) error {
 		body = append(body, b...)
 	}
 	return w.post(ctx, append(body, ']'), nil)
+}
+
+func asItIs(m egress.Message) ([]byte, error) {
+	_, err := egress.ReadNotice(m)
+	return m.Payload, err
 }
 
 func (w *webhook) post(ctx context.Context, body []byte, header http.Header) error {
@@ -126,8 +179,21 @@ func (w *webhook) post(ctx context.Context, body []byte, header http.Header) err
 	switch resp.StatusCode {
 	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
 		return egress.Refused{Err: err}
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		return egress.Later{Err: err, After: retryAfter(resp.Header.Get("Retry-After"))}
 	}
 	return err
+}
+
+// retryAfter reads both ways of saying it: seconds, or a time.
+func retryAfter(said string) time.Duration {
+	if seconds, err := strconv.Atoi(said); err == nil {
+		return time.Duration(min(max(seconds, 0), 86400)) * time.Second
+	}
+	if at, err := http.ParseTime(said); err == nil {
+		return time.Until(at)
+	}
+	return 0
 }
 
 // quiet takes out what must not be published: an answer often repeats the

@@ -126,6 +126,9 @@ async fn main() -> Result<()> {
     control::connections::store::ensure_schema(&db)
         .await
         .context("ensuring the connections schema")?;
+    alarms::store::ensure_schema(&db)
+        .await
+        .context("alarm tables")?;
     control::integrations::store::ensure_schema(&db)
         .await
         .context("ensuring the integrations schema")?;

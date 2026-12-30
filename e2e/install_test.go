@@ -63,6 +63,11 @@ func TestCleanInstall(t *testing.T) {
 	if got := strings.Fields(install(t, "exec", "-T", "egress", "ls", "-A", "/secrets")); strings.Join(got, " ") != "ca.crt password-key tls.crt tls.key" {
 		t.Errorf("egress can see %v, want only what is its own", got)
 	}
+	// alarms makes no connection of its own out of the plant and opens no
+	// stored password.
+	if got := strings.Fields(install(t, "exec", "-T", "alarms", "ls", "-A", "/secrets")); strings.Join(got, " ") != "ca.crt db-password tls.crt tls.key" {
+		t.Errorf("alarms can see %v, want only what is its own", got)
+	}
 	finds := install(t, "exec", "-T", "egress", "sh", "-c",
 		"for h in mosquitto timescale control edge web; do getent hosts $h >/dev/null && echo $h; done; true")
 	if got := strings.Fields(finds); strings.Join(got, " ") != "mosquitto" {

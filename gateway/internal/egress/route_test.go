@@ -193,8 +193,12 @@ func TestWaitingMessagesAndCountsSurviveARestart(t *testing.T) {
 	eventually(t, "it fails", func() bool { return r.Health().FailingSince != nil })
 	r.Close()
 
-	second := &other{}
+	second := &other{answer: down}
 	again := open(t, path, settingsOf(10, 0), second)
+	if again.Health().DeliveredAt == nil {
+		t.Error("it says that nothing was ever sent")
+	}
+	second.set(nil)
 	arrives(t, second, names(4, 9))
 	if h := again.Health(); h.SetAside != 1 || h.Waiting != 0 {
 		t.Errorf("after a restart: %+v", h)

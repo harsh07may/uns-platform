@@ -15,6 +15,10 @@ export interface UnsEnvelope {
    */
   ts: string;
   /**
+   * When the runtime read the value, by the clock of this side. ts is the device's own clock, which can be wrong, so this and not ts says whether a value is late. For a value the engine read back from history it is when it was stored. Absent where nothing was read, as for a KPI.
+   */
+  gw_ts?: string;
+  /**
    * The raw topic this value was derived from.
    */
   source: string;

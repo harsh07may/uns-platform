@@ -46,6 +46,11 @@
       "format": "date-time",
       "description": "Event time of the value, carried through from the source."
     },
+    "gw_ts": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the runtime read the value, by the clock of this side. ts is the device's own clock, which can be wrong, so this and not ts says whether a value is late. For a value the engine read back from history it is when it was stored. Absent where nothing was read, as for a KPI."
+    },
     "source": {
       "type": "string",
       "minLength": 1,

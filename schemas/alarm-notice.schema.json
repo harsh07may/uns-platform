@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "alarm-notice.schema.json",
+  "title": "AlarmNotice",
+  "description": "That an alarm began, or that it is over. Published by the alarms service on _alarm/notice, not retained, and sent on as it is to webhooks and brokers. It can come twice: id and state together tell a repeat.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "state", "site", "about", "subject", "severity", "message", "began_at", "late"],
+  "properties": {
+    "id": { "type": "integer", "minimum": 1, "description": "The alarm. Its beginning and its end have the same." },
+    "state": { "enum": ["began", "ended"] },
+    "site": { "type": "string", "description": "The first level of the tree the alarm is from." },
+    "about": { "enum": ["tag", "device", "service"] },
+    "subject": { "type": "string", "description": "The tag's topic, the device's name or the service." },
+    "severity": { "enum": ["info", "warning", "critical"] },
+    "message": { "type": "string", "description": "What is wrong, in words." },
+    "value": { "description": "What the tag was when it began. Absent for a device or a service." },
+    "unit": { "type": "string" },
+    "began_at": { "type": "string", "format": "date-time", "description": "By the clock of the device, for an alarm about a tag." },
+    "ended_at": { "type": "string", "format": "date-time", "description": "Absent while it is on." },
+    "end_reason": { "type": "string", "description": "Why it ended, when it is not simply over: the rule was deleted, for example." },
+    "late": { "type": "boolean", "description": "It began while nobody could be told, and is told of now because it is still on." }
+  }
+}

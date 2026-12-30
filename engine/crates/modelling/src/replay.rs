@@ -34,6 +34,9 @@ pub struct StoredRow {
     pub txt: Option<String>,
     pub quality: i16,
     pub seq: i64,
+    /// When this side got it: when the runtime read it, for a live message,
+    /// and when it was stored, for one from history.
+    pub read_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Error)]
@@ -73,7 +76,8 @@ pub async fn replay(
     loop {
         let rows = client
             .query(
-                "SELECT s.time, s.topic_id, t.topic, s.num, s.num_i64, s.txt, s.quality, s.seq
+                "SELECT s.time, s.topic_id, t.topic, s.num, s.num_i64, s.txt, s.quality, s.seq,
+                        s.received_at
                  FROM samples s JOIN topics t ON t.id = s.topic_id
                  WHERE t.topic = ANY($1)
                    AND s.time >= $2
@@ -96,6 +100,7 @@ pub async fn replay(
                 txt: r.get("txt"),
                 quality: r.get("quality"),
                 seq: r.get("seq"),
+                read_at: r.get("received_at"),
             });
         }
         if (n as i64) < limit {
@@ -152,5 +157,6 @@ pub fn row_to_sample(row: &StoredRow, attr: &Attribute) -> Sample {
         value,
         quality: q,
         ts: row.time,
+        read_at: row.read_at,
     }
 }

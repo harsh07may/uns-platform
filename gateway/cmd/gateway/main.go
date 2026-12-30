@@ -222,7 +222,7 @@ func run() error {
 	batcherDone := make(chan struct{})
 	go func() {
 		defer close(batcherDone)
-		batch(ctx, settings.GatewayID, buf, metrics, samples)
+		batch(ctx, settings.GatewayID, buf, metrics, states, samples)
 	}()
 
 	// Run the cached configuration straight away, so a gateway restarting
@@ -339,6 +339,7 @@ func batch(
 	gatewayID string,
 	buf *buffer.Buffer,
 	metrics *health.Metrics,
+	states *sourceStates,
 	samples <-chan source.Sample,
 ) {
 	pending := make([]buffer.Item, 0, appendBatch)
@@ -368,6 +369,7 @@ func batch(
 				return
 			}
 			metrics.ObserveSkew(skew(s))
+			states.saw(s.SourceID, s.GatewayTime)
 			pending = append(pending, item(gatewayID, s))
 			if len(pending) >= appendBatch {
 				flush()

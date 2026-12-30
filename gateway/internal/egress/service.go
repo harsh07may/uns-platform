@@ -61,9 +61,16 @@ type Service struct {
 	in  chan mqtt.Delivery
 	ask chan struct{} // the subscription may have to change
 
+	// configured is closed by the first configuration. Until then nothing says
+	// which messages matter, so they and the subscription stay as the broker
+	// has them.
+	configured chan struct{}
+
 	mu      sync.Mutex
 	running *contracts.EgressConfig
 	members map[string]*member
+	// lost: the broker had no session for us, and no route has been told yet.
+	lost bool
 
 	// connected counts connections, so that an answer about an earlier one is
 	// not taken to be about this one. subscription is what the broker holds.
@@ -106,7 +113,8 @@ func New(dir string, open Opener) *Service {
 	return &Service{
 		dir: dir, open: open, put: (*Route).Put, retry: time.Second,
 		in: make(chan mqtt.Delivery, inFlight), ask: make(chan struct{}, 1),
-		members: map[string]*member{},
+		configured: make(chan struct{}),
+		members:    map[string]*member{},
 		// Ids must not repeat those of the last run, some of whose messages
 		// can still be on their way. MQTT's largest is 268,435,455.
 		lastID: int(time.Now().UnixMilli()/100) % 268_000_000,
@@ -170,6 +178,14 @@ func (s *Service) Apply(c *contracts.EgressConfig) error {
 			delete(s.members, key)
 		}
 	}
+	if s.running == nil {
+		if s.lost {
+			for _, m := range s.members {
+				s.startOver(m)
+			}
+		}
+		close(s.configured)
+	}
 	s.running = c
 	s.askAgain()
 	return nil
@@ -180,7 +196,7 @@ func (s *Service) add(r contracts.Route, d contracts.Destination) (*member, erro
 	if _, err := os.Stat(s.queue(r.Key)); errors.Is(err, fs.ErrNotExist) {
 		created = true
 		// Before the queue: one without the other must mean "not yet begun".
-		if err := os.WriteFile(s.mark(r.Key), nil, 0o600); err != nil {
+		if err := s.begin(r); err != nil {
 			return nil, err
 		}
 	}
@@ -193,10 +209,24 @@ func (s *Service) add(r contracts.Route, d contracts.Destination) (*member, erro
 	}
 	route.created = created
 	m := &member{Route: route, route: r, dest: d}
+	if ofAlarms(r) {
+		return m, nil
+	}
 	if _, err := os.Stat(s.mark(r.Key)); err == nil {
 		m.awaits = nextOnes
 	}
 	return m, nil
+}
+
+// ofAlarms: a route that takes notices has no current values to begin with.
+// What is wrong already was said to those who were to be told then.
+func ofAlarms(r contracts.Route) bool { return r.Carries == contracts.RouteCarriesAlarms }
+
+func (s *Service) begin(r contracts.Route) error {
+	if ofAlarms(r) {
+		return nil
+	}
+	return os.WriteFile(s.mark(r.Key), nil, 0o600)
 }
 
 func (s *Service) forget(key string) {
@@ -208,6 +238,9 @@ func (s *Service) forget(key string) {
 }
 
 func (s *Service) startOver(m *member) {
+	if ofAlarms(m.route) {
+		return
+	}
 	m.awaits = nextOnes
 	if err := os.WriteFile(s.mark(m.route.Key), nil, 0o600); err != nil {
 		slog.Error("a restart before the current values have come will not ask for them again",
@@ -242,16 +275,16 @@ type Tree struct {
 	Site   string
 }
 
-// One filter for everything: two that overlap can bring a message twice, and a
-// changed route would mean changing subscriptions while data flows.
-func (t Tree) filter() string { return t.Site + "/#" }
+// The same for every route: filters that overlap can bring a message twice, and
+// a changed route would mean changing subscriptions while data flows.
+func (t Tree) filters() []string { return []string{t.Site + "/#", AlarmTopic} }
 
 func (t Tree) Subscribe(ctx context.Context, id int, current bool) error {
-	return t.Client.SubscribeAs(ctx, t.filter(), id, current)
+	return t.Client.SubscribeAs(ctx, t.filters(), id, current)
 }
 
 func (t Tree) Unsubscribe(ctx context.Context) error {
-	return t.Client.Unsubscribe(ctx, t.filter())
+	return t.Client.Unsubscribe(ctx, t.filters()...)
 }
 
 // Connected is called on every connection to our broker. When it did not keep
@@ -263,6 +296,7 @@ func (s *Service) Connected(sessionPresent bool) {
 	s.connected++
 	s.subscription = unknown
 	if !sessionPresent {
+		s.lost = s.running == nil
 		for _, m := range s.members {
 			s.startOver(m)
 		}
@@ -280,8 +314,13 @@ func (s *Service) askAgain() {
 // Take hands over a message. It is acknowledged later, or never.
 func (s *Service) Take(d mqtt.Delivery) { s.in <- d }
 
-// Run takes messages in until ctx ends.
+// Run takes messages in from the first configuration until ctx ends.
 func (s *Service) Run(ctx context.Context, broker Broker) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-s.configured:
+	}
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { s.follow(ctx, broker) })
@@ -348,7 +387,7 @@ func (s *Service) write(deliveries []mqtt.Delivery, done map[*member]bool) error
 			} else if d.Subscription != m.awaits {
 				continue
 			}
-			if message := (Message{Topic: d.Topic, Payload: d.Payload}); carries(m.route.Filter, m.dest.Kind, message) {
+			if message := (Message{Topic: d.Topic, Payload: d.Payload}); takes(m.route, m.dest.Kind, message) {
 				messages = append(messages, message)
 			}
 		}

@@ -120,6 +120,7 @@ fn row(num: Option<f64>, num_i64: Option<i64>, txt: Option<&str>, quality: i16) 
         txt: txt.map(String::from),
         quality,
         seq: 1,
+        read_at: at(0),
     }
 }
 

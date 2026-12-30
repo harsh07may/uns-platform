@@ -40,6 +40,12 @@ func Open(d contracts.Destination, format contracts.RouteFormat, key seal.Key) (
 			return nil, err
 		}
 		return openPostgres(d.Postgres, password)
+	case contracts.DestinationKindEmail:
+		password, err := key.Password(d.Email.PasswordSealed, nil)
+		if err != nil {
+			return nil, err
+		}
+		return openEmail(d.Email, password)
 	}
 	return nil, fmt.Errorf("there is no kind of destination called %q", d.Kind)
 }

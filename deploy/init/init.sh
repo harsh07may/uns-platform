@@ -55,7 +55,7 @@ secret() {
 # The users the images run as.
 root=0 postgres=70 grafana=472 mosquitto=1883
 
-clients=${CLIENTS:-edge egress historian modelling control broker}
+clients=${CLIENTS:-edge egress historian modelling control alarms broker}
 mkdir -p "$state/pki"
 OUT="$state/pki" CLIENTS="$clients" bash "$here/make-certs.sh"
 
@@ -79,7 +79,7 @@ if [[ ! -s "$state/db/db-password" && -s "$state/control/db-password" ]]; then
     put db/db-password $postgres < "$state/control/db-password"
 fi
 secret db/db-password $postgres "${DB_PASSWORD:-}"
-for s in historian modelling control; do
+for s in historian modelling control alarms; do
     put "$s/db-password" $root < "$state/db/db-password"
 done
 put grafana/db-password $grafana < "$state/db/db-password"
@@ -93,7 +93,7 @@ secret control/bootstrap-token $root "${CONTROL_TOKEN:-}"
 openers=()
 for c in $clients; do
     case $c in
-    historian | modelling | control | broker | tester) ;;
+    historian | modelling | control | alarms | broker | tester) ;;
     *) openers+=("$c") ;;
     esac
 done

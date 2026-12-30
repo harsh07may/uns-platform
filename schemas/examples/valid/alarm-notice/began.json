@@ -1,0 +1,13 @@
+{
+  "id": 12,
+  "state": "began",
+  "site": "plant-1",
+  "about": "tag",
+  "subject": "plant-1/hall/oven2/state/temperature",
+  "severity": "critical",
+  "message": "oven2 temperature is above 80",
+  "value": 82.4,
+  "unit": "°C",
+  "began_at": "2026-12-29T10:02:00Z",
+  "late": false
+}

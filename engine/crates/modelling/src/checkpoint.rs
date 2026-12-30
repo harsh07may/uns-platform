@@ -92,6 +92,7 @@ impl Checkpoint {
             last_ts: self.last_ts.clone(),
             last_window: self.last_window.clone(),
             last_value: self.last_value.clone(),
+            last_read: HashMap::new(),
         }
     }
 }

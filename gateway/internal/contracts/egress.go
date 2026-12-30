@@ -7,18 +7,21 @@ import (
 	"strings"
 )
 
+// AlarmTopic is the one topic a route that carries alarms takes from.
+const AlarmTopic = "_alarm/notice"
+
 // ValidateEgress enforces the rules egress-config.schema.json cannot express:
 // that names are used once and refer to something, and that a route stays
 // inside the site. A destination that cannot be used is no reason to refuse
 // the others: ValidateDestination is asked when it is opened, and its routes
 // alone say what is wrong with it.
 func ValidateEgress(c EgressConfig, site string) error {
-	destinations := make(map[string]bool, len(c.Destinations))
+	destinations := make(map[string]DestinationKind, len(c.Destinations))
 	for _, d := range c.Destinations {
-		if destinations[d.Key] {
+		if _, twice := destinations[d.Key]; twice {
 			return fmt.Errorf("two destinations are called %s", d.Key)
 		}
-		destinations[d.Key] = true
+		destinations[d.Key] = d.Kind
 	}
 	routes := make(map[string]bool, len(c.Routes))
 	for _, r := range c.Routes {
@@ -26,12 +29,36 @@ func ValidateEgress(c EgressConfig, site string) error {
 			return fmt.Errorf("two routes are called %s", r.Key)
 		}
 		routes[r.Key] = true
-		if !destinations[r.Destination] {
+		kind, there := destinations[r.Destination]
+		if !there {
 			return fmt.Errorf("route %s: there is no destination %s", r.Key, r.Destination)
 		}
-		if err := validateFilter(r.Filter, site); err != nil {
+		if err := validateRoute(r, kind, site); err != nil {
 			return fmt.Errorf("route %s: %w", r.Key, err)
 		}
+	}
+	return nil
+}
+
+// validateRoute holds together what a route takes, how, and where to.
+func validateRoute(r Route, to DestinationKind, site string) error {
+	chat := r.Format == RouteFormatSlack || r.Format == RouteFormatTeams
+	if r.Carries != RouteCarriesAlarms {
+		switch {
+		case to == DestinationKindEmail:
+			return errors.New("values cannot be sent by email")
+		case chat:
+			return fmt.Errorf("%s is a format for alarms", r.Format)
+		}
+		return validateFilter(r.Filter, site)
+	}
+	switch {
+	case r.Filter != AlarmTopic:
+		return fmt.Errorf("alarms are on %s, not on %s", AlarmTopic, r.Filter)
+	case to == DestinationKindPostgres:
+		return errors.New("alarms cannot be sent to a database")
+	case chat && to != DestinationKindWebhook:
+		return fmt.Errorf("%s is a format for a webhook", r.Format)
 	}
 	return nil
 }
@@ -47,6 +74,7 @@ func ValidateDestination(d Destination) error {
 		DestinationKindMqtt:     d.Mqtt != nil,
 		DestinationKindWebhook:  d.Webhook != nil,
 		DestinationKindPostgres: d.Postgres != nil,
+		DestinationKindEmail:    d.Email != nil,
 	}
 	if !present[d.Kind] {
 		return fmt.Errorf("it has no settings for %s", d.Kind)
@@ -83,6 +111,14 @@ func ValidateDestination(d Destination) error {
 		}
 		if w.SignIn == WebhookDestinationSignInBearer && w.PasswordSealed == nil {
 			return errors.New("signing in with a token needs a token")
+		}
+	case DestinationKindEmail:
+		e := d.Email
+		if (e.PasswordSealed != nil) == blank(e.Username) {
+			return errors.New("signing in to a mail server needs a username and a password")
+		}
+		if e.AllowUnencrypted && !blank(e.Username) {
+			return errors.New("signing in to a mail server needs an encrypted connection")
 		}
 	}
 	return nil

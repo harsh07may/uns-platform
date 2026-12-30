@@ -1,0 +1,13 @@
+{
+  "id": 13,
+  "state": "ended",
+  "site": "plant-1",
+  "about": "device",
+  "subject": "Press",
+  "severity": "warning",
+  "message": "Press is disconnected",
+  "began_at": "2026-12-29T10:02:00Z",
+  "ended_at": "2026-12-29T10:07:30Z",
+  "end_reason": "the device was deleted",
+  "late": false
+}

@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use super::{
     destination_problems, password_goes_elsewhere, route_problems, status, store, tidy,
-    Destination, Document, Route, EGRESS,
+    Destination, Document, Route, ALARMS, EGRESS, NOTICES, VALUES,
 };
 use crate::connections::http::{seal_typed, Confirm};
 use crate::connections::Retained;
@@ -29,23 +29,23 @@ use crate::identity::Principal;
 
 const TYPE_IT_AGAIN: &str = "type the password again: it was for the settings this destination had";
 
-fn not_found(what: &str) -> Response {
+pub(crate) fn not_found(what: &str) -> Response {
     error(StatusCode::NOT_FOUND, &format!("there is no such {what}"))
 }
 
-fn changed_meanwhile(what: &str) -> Response {
+pub(crate) fn changed_meanwhile(what: &str) -> Response {
     error(
         StatusCode::CONFLICT,
         &format!("somebody changed this {what} after you opened it; open it again to see it as it is now"),
     )
 }
 
-fn no_store(v: Value) -> Response {
+pub(crate) fn no_store(v: Value) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Json(v)).into_response()
 }
 
 /// Writes a refusal down and answers with it.
-async fn refuse(
+pub(crate) async fn refuse(
     s: &AppState,
     action: Action,
     name: &str,
@@ -74,12 +74,16 @@ async fn refuse(
 // --- destinations ------------------------------------------------------------
 
 /// Who may change a destination sees all of it. For anybody else the address
-/// of a webhook ends at its host.
+/// of a webhook ends at its host, and whom a mail goes to is not said.
 fn destination_view(d: &Destination, p: &Principal) -> Value {
     let settings = if grants(p.role(), Permission::ConnectionWrite) {
         d.settings.clone()
     } else {
-        d.settings_without_secrets()
+        let mut settings = d.settings_without_secrets();
+        if let Some(settings) = settings.as_object_mut() {
+            settings.remove("to");
+        }
+        settings
     };
     json!({
         "id": d.id, "name": d.name, "kind": d.kind, "settings": settings,
@@ -413,6 +417,7 @@ fn route_record(r: &Route) -> Value {
     json!({
         "name": r.name, "destination_id": r.destination_id, "filter": r.filter, "format": r.format,
         "batch_size": r.batch_size, "interval_ms": r.interval_ms, "enabled": r.enabled,
+        "carries": r.carries, "least_severity": r.least_severity, "began_only": r.began_only,
     })
 }
 
@@ -436,15 +441,22 @@ pub async fn get_route(State(s): State<Arc<AppState>>, Path(id): Path<i64>) -> R
 }
 
 async fn problems(s: &AppState, r: &Route) -> Result<Vec<String>, Response> {
-    let mut found = route_problems(r, &s.site);
-    if store::destination(&s.db, r.destination_id)
+    let to = store::destination(&s.db, r.destination_id)
         .await
-        .map_err(unavailable)?
-        .is_none()
-    {
+        .map_err(unavailable)?;
+    let mut found = route_problems(r, to.as_ref().map(|d| d.kind.as_str()), &s.site);
+    if to.is_none() {
         found.push("there is no such destination".to_string());
     }
     Ok(found)
+}
+
+/// Alarms have one place of their own, whatever was sent.
+fn where_from(carries: &str, filter: &str) -> String {
+    match carries {
+        ALARMS => NOTICES.to_string(),
+        _ => filter.trim().to_string(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -452,11 +464,16 @@ async fn problems(s: &AppState, r: &Route) -> Result<Vec<String>, Response> {
 struct NewRoute {
     name: String,
     destination_id: i64,
+    /// Needed for values. Alarms are not from a part of the tree.
+    #[serde(default)]
     filter: String,
     format: Option<String>,
     batch_size: Option<i32>,
     interval_ms: Option<i32>,
     enabled: Option<bool>,
+    carries: Option<String>,
+    least_severity: Option<String>,
+    began_only: Option<bool>,
 }
 
 pub async fn create_route(
@@ -467,15 +484,22 @@ pub async fn create_route(
 ) -> Response {
     let b: NewRoute = try_or!(body(&headers, &bytes));
     let now = Utc::now();
+    let carries = b.carries.unwrap_or_else(|| VALUES.into());
+    let alarms = carries == ALARMS;
     let r = Route {
         id: 0,
         name: b.name.trim().to_string(),
         destination_id: b.destination_id,
-        filter: b.filter.trim().to_string(),
-        format: b.format.unwrap_or_else(|| "flat".into()),
+        filter: where_from(&carries, &b.filter),
+        format: b
+            .format
+            .unwrap_or_else(|| if alarms { "envelope" } else { "flat" }.into()),
         batch_size: b.batch_size.unwrap_or(100),
         interval_ms: b.interval_ms.unwrap_or(1000),
         enabled: b.enabled.unwrap_or(true),
+        carries,
+        least_severity: b.least_severity.unwrap_or_else(|| "info".into()),
+        began_only: b.began_only.unwrap_or(false),
         version: 1,
         created_at: now,
         created_by: p.actor().to_string(),
@@ -521,6 +545,9 @@ struct RouteChange {
     batch_size: Option<i32>,
     interval_ms: Option<i32>,
     enabled: Option<bool>,
+    carries: Option<String>,
+    least_severity: Option<String>,
+    began_only: Option<bool>,
 }
 
 pub async fn update_route(
@@ -539,7 +566,15 @@ pub async fn update_route(
     }
     r.name = b.name.map_or(r.name, |n| n.trim().to_string());
     r.destination_id = b.destination_id.unwrap_or(r.destination_id);
-    r.filter = b.filter.map_or(r.filter, |f| f.trim().to_string());
+    if b.carries.is_some_and(|c| c != r.carries) {
+        return error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "a route keeps carrying what it was made for: make another one",
+        );
+    }
+    r.filter = where_from(&r.carries, b.filter.as_deref().unwrap_or(&r.filter));
+    r.least_severity = b.least_severity.unwrap_or(r.least_severity);
+    r.began_only = b.began_only.unwrap_or(r.began_only);
     r.format = b.format.unwrap_or(r.format);
     r.batch_size = b.batch_size.unwrap_or(r.batch_size);
     r.interval_ms = b.interval_ms.unwrap_or(r.interval_ms);

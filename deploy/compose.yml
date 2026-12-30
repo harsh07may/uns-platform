@@ -25,6 +25,8 @@ x-secrets:
     { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: modelling } }
   control: &control-secrets
     { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: control } }
+  alarms: &alarms-secrets
+    { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: alarms } }
 
 services:
   # Runs to completion before anything else, at every start: see init/init.sh.
@@ -210,6 +212,46 @@ services:
       retries: 45
       start_period: 5s
 
+  # Alarms: follows the tree and every service's health, compares them with the
+  # rules people made, and stores what is wrong. Beside the historian and not
+  # in it, so neither can hold up the other.
+  alarms:
+    build:
+      context: ..
+      dockerfile: deploy/release/engine.Dockerfile
+      target: alarms
+    restart: unless-stopped
+    command:
+      - "--mqtt-host"
+      - "mosquitto"
+      - "--mqtt-port"
+      - "8883"
+      - "--ca"
+      - "/secrets/ca.crt"
+      - "--cert"
+      - "/secrets/tls.crt"
+      - "--key"
+      - "/secrets/tls.key"
+      - "--metrics-addr"
+      - ":9107"
+    environment:
+      SITE: ${SITE:-plant-1}
+    volumes:
+      - *alarms-secrets
+    depends_on: *needs-broker-and-database
+    healthcheck:
+      # 503 while it is not connected to the broker or cannot store.
+      test:
+        - CMD-SHELL
+        - |
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/9107 &&
+          printf "GET /healthz HTTP/1.0\r\n\r\n" >&3 &&
+          head -1 <&3 | grep -q " 200 "'
+      interval: 2s
+      timeout: 3s
+      retries: 45
+      start_period: 5s
+
   # The control API: what the console shows, the model lifecycle, and the
   # gateway configuration write path. It writes the `models` tables, and
   # publishes retained desired configuration -- `config/+/desired`, and
@@ -276,6 +318,9 @@ services:
       dockerfile: deploy/release/engine.Dockerfile
       target: modelling
     restart: unless-stopped
+    # It waits until the broker has everything it published: what its last
+    # checkpoint says was said is not said again.
+    stop_grace_period: 30s
     command:
       - "--mqtt-host"
       - "mosquitto"

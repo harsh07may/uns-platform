@@ -45,10 +45,11 @@ pub enum Permission {
     TokenAdmin,
     AuditRead,
     StorageWrite,
+    AlarmAcknowledge,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 7] = [
+    pub const ALL: [Permission; 8] = [
         Permission::DataRead,
         Permission::LineWrite,
         Permission::ConnectionWrite,
@@ -56,6 +57,7 @@ impl Permission {
         Permission::TokenAdmin,
         Permission::AuditRead,
         Permission::StorageWrite,
+        Permission::AlarmAcknowledge,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -67,6 +69,7 @@ impl Permission {
             Permission::TokenAdmin => "token:admin",
             Permission::AuditRead => "audit:read",
             Permission::StorageWrite => "storage:write",
+            Permission::AlarmAcknowledge => "alarm:acknowledge",
         }
     }
 }
@@ -79,14 +82,15 @@ pub fn grants(role: Role, p: Permission) -> bool {
         (
             Role::Admin,
             DataRead | LineWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead
-            | StorageWrite,
+            | StorageWrite | AlarmAcknowledge,
         ) => true,
-        (Role::Editor, DataRead | LineWrite | ConnectionWrite) => true,
+        (Role::Editor, DataRead | LineWrite | ConnectionWrite | AlarmAcknowledge) => true,
         (Role::Editor, UserAdmin | TokenAdmin | AuditRead | StorageWrite) => false,
         (Role::Viewer, DataRead) => true,
         (
             Role::Viewer,
-            LineWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead | StorageWrite,
+            LineWrite | ConnectionWrite | UserAdmin | TokenAdmin | AuditRead | StorageWrite
+            | AlarmAcknowledge,
         ) => false,
     }
 }
@@ -114,11 +118,12 @@ mod tests {
             TokenAdmin,
             AuditRead,
             StorageWrite,
+            AlarmAcknowledge,
         ];
         let want = |r: Role| -> Vec<Permission> {
             match r {
                 Role::Admin => all.to_vec(),
-                Role::Editor => vec![DataRead, LineWrite, ConnectionWrite],
+                Role::Editor => vec![DataRead, LineWrite, ConnectionWrite, AlarmAcknowledge],
                 Role::Viewer => vec![DataRead],
             }
         };

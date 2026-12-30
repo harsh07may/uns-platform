@@ -38,6 +38,11 @@ reach the machine. The platform starts empty, and healthy.
   broker, and which part of the catalog goes there. While the other system is
   away its values wait on disk, and the page says for how long and why. What
   the other system receives is below.
+- **Alarms.** Under **Alarms**, say what is wrong on a tag: a value past a limit,
+  something that is on or off, a bit, or a code from a list you paste. A device
+  that loses its connection for a minute is an alarm by itself. **Notifications**
+  sends them by email, to Slack or Teams, to a web address or to another broker.
+  Email goes through a mail server you already have.
 - **An OPC UA server or MQTT broker without encryption** is refused, and many
   older ones offer none, until somebody chooses **Not encrypted** for that device. The
   audit trail keeps who did. Modbus TCP has no encryption to ask for, so it is
@@ -73,7 +78,7 @@ set `CONTROL_SECURE_COOKIES=true`, before people sign in across a network.
 ### What another system receives
 
 Every value under the chosen folder, starting with the current one of each tag.
-Events are not sent.
+Events are not sent. Alarms are sent separately, as below.
 
 | To | As |
 | --- | --- |
@@ -84,7 +89,15 @@ Events are not sent.
 A value can arrive twice after an interruption. None goes missing until 1 GB is
 waiting for one route; then the oldest make way, and the page counts them. `topic`, `ts` and `seq` together tell a repeat from a new value.
 PostgreSQL does that by itself; a webhook or a broker gets `seq` when the route
-sends **the platform's own message**, under Advanced.
+sends **the platform's own message**, under Advanced. That message also has
+`gw_ts`, when the platform read the value; `ts` is the device's own time.
+
+An alarm is sent when it begins and, unless that is turned off, when it is over.
+People get a mail or a message in words. A webhook gets a list of the messages
+[`alarm-notice.schema.json`](schemas/alarm-notice.schema.json) describes, and a
+broker gets them one by one on `_alarm/notice`. `id` and `state` together tell
+a repeat from a new one. Alarms that come together are sent together. An alarm
+that was over before the platform heard of it is in the history and is not sent.
 
 ## Layout
 
@@ -94,6 +107,7 @@ sends **the platform's own message**, under Advanced.
 | `gateway/` | Go. Two programs: `gateway` reads devices, buffers to disk and publishes to MQTT; `egress` sends part of the tree to other systems. |
 | `engine/crates/historian/` | Rust. Subscribes to the tree, writes to TimescaleDB. |
 | `engine/crates/modelling/` | Rust. The modelling engine: raw tags in, the ISA-95 tree of states and events out. It can also compute KPIs over shift windows; no shipped fixture configures any, and `CLAUDE.md` says why. |
+| `engine/crates/alarms/` | Rust. Follows the tree and every service's health, and stores what is wrong by the rules people made. |
 | `engine/crates/control/` | Rust. The API the console calls. Reads the plant, and writes lines and connections behind a sign-in or a token, with every write recorded in `control_audit`. **Admin → API** in the console lists what it offers. Has its own README. |
 | `engine/crates/opcua-testserver/` | Rust. A scripted OPC UA server, so a drill reproduces. |
 | `e2e/` | The drills. A separate Go module, behind the `e2e` build tag. |
@@ -396,6 +410,7 @@ the shipped fixtures does.
 | `config/<gw>/reported` | gateway | What it did with it. Retained. |
 | `_meta/<gw>/health` | both | `online` or `offline`, plus a per-source `connected` map. Retained; also the last will. |
 | `_meta/<gw>/metrics` | both | Counters and the p95. |
+| `_alarm/notice` | alarms | An alarm that began or ended, for `egress` to send. Not retained. |
 
 Node ids are percent-escaped so `/`, `+`, `#`, `%` and control bytes cannot
 break the topic structure; `gateway/topic` does it and reverses it.
@@ -473,14 +488,10 @@ the same `(topic, time, seq)` and the historian's dedup drops it correctly, and
 a later genuine revision takes a fresh, higher `seq`. Worth knowing if you read
 MQTT directly and see a `seq` you have seen before.
 
-**Events are not republished after a restart, and nothing downstream will show
-it.** A reading the historian had already stored is replayed from `samples`
-rather than taken from the live stream, and a replay rebuilds state without
-re-announcing: the state comes out exactly right — as does a KPI, where one is
-configured — while the `events/*` message for that reading is never published.
-Do not point a webhook, an alarm, or any counter kept outside the engine at
-`events/*` until this is fixed. See
-`docs/decisions/0004-events-are-not-replayed.md`.
+**After a restart the engine publishes what it missed**, events and every value
+of every tag, in order and up to 100,000 for each line, so an alarm or a webhook
+sees them late and not never. An engine that is killed rather than stopped can
+lose the last few. See `docs/decisions/0004-events-are-not-replayed.md`.
 
 **The containers run as root**, in an install too, which is not fit for a line
 and belongs to the hardening work. The `tester` identity, which may read and
@@ -508,6 +519,11 @@ Deliberate, with reasons, so none of them reads as something nobody noticed.
   fail the wait. It needs a grace period and a configuration-in-effect
   condition, and it changes the startup path every drill runs on, so it wants
   its own change and its own full suite run rather than a ride on this one.
+- **A device clock that is set back freezes its tags until it has caught up.**
+  The engine publishes a value only when its `ts` is newer than the last one, so
+  that readings which arrive late do not overwrite the current value. A device
+  that stamps its values with local time therefore stands still for an hour at
+  the end of summer time, in the catalog and for alarms. History has the values.
 - **A temporary table is created and dropped per flush** in the historian's
   COPY path. At replay rates that is catalog churn the 72-hour soak will meet;
   a session-lifetime `samples_in` plus `TRUNCATE` is the fix. Deferred to the

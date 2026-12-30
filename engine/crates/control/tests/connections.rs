@@ -151,7 +151,7 @@ fn what_the_runtime_would_refuse_is_refused_here_and_says_why() {
     );
     refused(
         change(press(), |c| c.settings["endpoint"] = json!("http://x")),
-        "http://x",
+        "opc.tcp://",
     );
     refused(
         change(press(), |c| c.settings["tags"] = json!(["a"])),
@@ -362,6 +362,41 @@ fn a_password_is_for_the_runtime_and_needs_a_username() {
         assert!(found.contains("beside the settings"), "{found}");
         assert!(!found.contains("hunter2"), "{found}");
     }
+}
+
+#[test]
+fn a_refused_device_does_not_put_a_password_in_the_trail() {
+    let opcua = |endpoint: &str| json!({"endpoint": endpoint, "security_policy": "Basic256Sha256", "security_mode": "SignAndEncrypt"});
+    let mqtt = |broker: &str| json!({"broker": broker, "topic_filter": "plant/#", "payload": "json_value", "type": "Double"});
+    let mut unknown = opcua("opc.tcp://plc:4840");
+    unknown["passwort"] = json!("s3cret");
+    for (protocol, settings) in [
+        ("opcua", opcua("opc.tcp://user:s3cret@plc:4840/server")),
+        ("opcua", opcua("opc.tcp:user:s3cret@plc:4840")),
+        ("opcua", opcua("https://user:s3cret@plc:4840")),
+        ("opcua", unknown),
+        ("mqtt", mqtt("mqtts://user:s3cret@broker")),
+        ("mqtt", mqtt("mqtts://user:s3 cret@broker")),
+        ("modbus_tcp", json!({"host": "user:s3cret@10.0.0.5"})),
+    ] {
+        let c = connection("press", protocol, settings.clone(), vec![]);
+        for said in [problems(&c), problems_to_try(&c)] {
+            assert!(!said.is_empty(), "{settings} was accepted");
+            assert!(!said.join(" ").contains("s3"), "{said:?}");
+        }
+        let kept = c.settings_without_secrets().to_string();
+        assert!(!kept.contains("s3"), "{kept}");
+    }
+    assert_eq!(
+        press().settings_without_secrets(),
+        press().settings,
+        "nothing else is lost"
+    );
+    let c = connection("press", "opcua", opcua("opc.tcp://plc:4840/server"), vec![]);
+    assert_eq!(
+        c.settings_without_secrets()["endpoint"],
+        "opc.tcp://plc:4840/server"
+    );
 }
 
 #[test]

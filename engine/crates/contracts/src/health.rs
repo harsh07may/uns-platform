@@ -539,6 +539,11 @@ impl<'de> ::serde::Deserialize<'de> for RouteHealthError {
 #[doc = "      \"type\": \"string\","]
 #[doc = "      \"maxLength\": 300"]
 #[doc = "    },"]
+#[doc = "    \"last_value\": {"]
+#[doc = "      \"description\": \"When it last sent a new value, by the clock of this service. Absent when it has sent none since this service started. A source sends a value when it changes, so a quiet one can be well.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"format\": \"date-time\""]
+#[doc = "    },"]
 #[doc = "    \"since\": {"]
 #[doc = "      \"description\": \"When the source last entered this state.\","]
 #[doc = "      \"type\": \"string\","]
@@ -557,6 +562,9 @@ pub struct SourceHealth {
     #[doc = "Why the source is not connected, as the device or the network said it on the last attempt. Never holds a password. Absent while it is connected, and before the first attempt has ended."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub error: ::std::option::Option<SourceHealthError>,
+    #[doc = "When it last sent a new value, by the clock of this service. Absent when it has sent none since this service started. A source sends a value when it changes, so a quiet one can be well."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub last_value: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     #[doc = "When the source last entered this state."]
     pub since: ::chrono::DateTime<::chrono::offset::Utc>,
 }

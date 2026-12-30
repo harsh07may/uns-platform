@@ -59,7 +59,7 @@
 //! into a number nobody has the rest of; it is counted as late, as it would be
 //! live.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -78,7 +78,7 @@ use crate::model::{
 };
 use crate::publish::{self, Message, Publisher, Unmapped};
 use crate::replay::{row_to_sample, StoredRow};
-use crate::rule::{self, RuleState};
+use crate::rule::{self, Emission, RuleState};
 use crate::stale::{self, StaleState};
 use crate::transform::{self, Quality, Sample};
 use crate::window::{
@@ -146,6 +146,38 @@ pub struct ReplayLeg {
     pub topics: Vec<String>,
 }
 
+/// How much of what happened during a restart is published after it. Beyond
+/// that the oldest goes, which leaves every topic its newest value.
+const HELD_LIMIT: usize = 100_000;
+
+/// What becomes of a state or an event.
+#[derive(Clone, Copy, PartialEq)]
+enum Say {
+    Now,
+    /// After the replay, with everything else and in its order: the engine
+    /// was away when it happened, and nobody has been told.
+    InOrder,
+    /// After the replay, and only the newest state. Of what came before,
+    /// nothing says whether it was ever announced, and it may be months of it.
+    Newest,
+}
+
+struct HeldState {
+    value: Value,
+    quality: Quality,
+    ts: DateTime<Utc>,
+    read_at: DateTime<Utc>,
+}
+
+enum Held {
+    State(AttrId, HeldState),
+    Event {
+        attr: AttrId,
+        emission: Emission,
+        read_at: DateTime<Utc>,
+    },
+}
+
 /// Everything one model remembers.
 struct ModelState {
     model: Model,
@@ -189,7 +221,9 @@ struct ModelState {
     /// The latest state seen while publishing was off, published once it is
     /// on, so a change that happened during a replay reaches the retained
     /// topic instead of waiting for the next change.
-    pending_state: HashMap<AttrId, (Value, Quality, DateTime<Utc>)>,
+    pending_state: HashMap<AttrId, HeldState>,
+    /// What happened while the engine was away, in order.
+    held: VecDeque<Held>,
     /// Whether a retained reading is said again even when it is what was last
     /// published. True after a connection, when the broker may have lost the
     /// tree. False after [`Router::adopt`], which asks for every retained
@@ -231,6 +265,7 @@ impl ModelState {
             replay_floor: HashMap::new(),
             replayed_until: HashMap::new(),
             pending_state: HashMap::new(),
+            held: VecDeque::new(),
             repeat_retained: true,
         };
         if let Some(cp) = restored {
@@ -408,10 +443,12 @@ impl ModelState {
         let Some(attr) = self.attr(attr_id).cloned() else {
             return Vec::new();
         };
-        let emit = matches!(
-            mode,
-            Mode::Live { publishing: true } | Mode::Retained { publishing: true }
-        );
+        let say = match mode {
+            Mode::Live { publishing: true } | Mode::Retained { publishing: true } => Say::Now,
+            // Read from where this source's checkpoint ended.
+            Mode::Replay if self.replay_floor.contains_key(&attr.source_id()) => Say::InOrder,
+            _ => Say::Newest,
+        };
         let mut out = Vec::new();
 
         // A retained delivery is the broker saying what the topic holds now,
@@ -444,7 +481,7 @@ impl ModelState {
                 ..sample.clone()
             };
             let rev = self.model.revision.clone();
-            self.publish_state(&attr, &sample, emit, &rev, &mut out);
+            self.publish_state(&attr, &sample, say, &rev, metrics, &mut out);
             return out;
         }
 
@@ -494,11 +531,11 @@ impl ModelState {
             // newer retained one, and keeps a genuinely newer one that merely
             // arrived late.
             metrics.inc(Id::LateDropped);
-            self.publish_state(&attr, &sample, emit, &rev, &mut out);
+            self.publish_state(&attr, &sample, say, &rev, metrics, &mut out);
             return out;
         }
 
-        self.publish_state(&attr, &sample, emit, &rev, &mut out);
+        self.publish_state(&attr, &sample, say, &rev, metrics, &mut out);
 
         self.ensure_window(&key);
         if span.is_some_and(|(_, end)| self.closed_until.is_some_and(|u| end <= u)) {
@@ -538,14 +575,24 @@ impl ModelState {
             let rule = self.model.rules[ri].clone();
             let state = self.rules.entry(rule.id).or_default();
             for e in rule::evaluate(&rule, state, &sample) {
-                if emit {
-                    out.push(publish::event_message(
+                match say {
+                    Say::Now => out.push(publish::event_message(
                         &mut self.publisher,
                         &self.model.root,
                         &e,
+                        sample.read_at,
                         &attr.raw_topic,
                         &rev,
-                    ));
+                    )),
+                    Say::InOrder => self.hold(
+                        Held::Event {
+                            attr: attr_id,
+                            emission: e.clone(),
+                            read_at: sample.read_at,
+                        },
+                        metrics,
+                    ),
+                    Say::Newest => {}
                 }
                 let ekey = window::window_for_emission(&self.model.shifts, &e);
                 self.ensure_window(&ekey);
@@ -574,29 +621,98 @@ impl ModelState {
         &mut self,
         attr: &Attribute,
         sample: &Sample,
-        emit: bool,
+        say: Say,
         rev: &str,
+        metrics: &Metrics,
         out: &mut Vec<Message>,
     ) {
-        if emit {
+        if say == Say::Now {
             out.extend(publish::state_message(
                 &mut self.publisher,
                 attr,
                 &sample.value,
                 sample.quality,
                 sample.ts,
+                Some(sample.read_at),
                 rev,
             ));
-        } else {
-            let newer = self
-                .pending_state
-                .get(&attr.id)
-                .is_none_or(|(_, _, at)| sample.ts >= *at);
-            if newer {
-                self.pending_state
-                    .insert(attr.id, (sample.value.clone(), sample.quality, sample.ts));
+            return;
+        }
+        let state = || HeldState {
+            value: sample.value.clone(),
+            quality: sample.quality,
+            ts: sample.ts,
+            read_at: sample.read_at,
+        };
+        if say == Say::InOrder {
+            self.hold(Held::State(attr.id, state()), metrics);
+        }
+        let newest = self.pending_state.get(&attr.id);
+        if newest.is_none_or(|n| sample.ts >= n.ts) {
+            self.pending_state.insert(attr.id, state());
+        }
+    }
+
+    fn hold(&mut self, what: Held, metrics: &Metrics) {
+        self.held.push_back(what);
+        if self.held.len() > HELD_LIMIT {
+            self.held.pop_front();
+            metrics.inc(Id::ReplayUnpublished);
+        }
+    }
+
+    /// What was held while publishing was off: first what happened, in order,
+    /// and then the newest state of each attribute that is not among it.
+    fn release(&mut self) -> Vec<Message> {
+        let rev = self.model.revision.clone();
+        let mut out = Vec::new();
+        for held in std::mem::take(&mut self.held) {
+            match held {
+                Held::State(id, state) => {
+                    let newest = self.pending_state.get(&id);
+                    if newest.is_some_and(|n| n.ts <= state.ts) {
+                        self.pending_state.remove(&id);
+                    }
+                    out.extend(self.release_state(id, state, &rev));
+                }
+                Held::Event {
+                    attr,
+                    emission,
+                    read_at,
+                } => {
+                    let Some(source) = self.attr(attr).map(|a| a.raw_topic.clone()) else {
+                        continue;
+                    };
+                    out.push(publish::event_message(
+                        &mut self.publisher,
+                        &self.model.root,
+                        &emission,
+                        read_at,
+                        &source,
+                        &rev,
+                    ));
+                }
             }
         }
+        let mut pending: Vec<_> = self.pending_state.drain().collect();
+        pending.sort_by_key(|(id, _)| *id);
+        for (id, state) in pending {
+            out.extend(self.release_state(id, state, &rev));
+        }
+        out
+    }
+
+    fn release_state(&mut self, id: AttrId, state: HeldState, rev: &str) -> Option<Message> {
+        let attr = self.attr(id).cloned()?;
+        publish::state_message(
+            &mut self.publisher,
+            &attr,
+            &state.value,
+            state.quality,
+            state.ts,
+            Some(state.read_at),
+            rev,
+        )
     }
 
     /// Holds this model's windows open until each of its gateways has said
@@ -921,9 +1037,8 @@ impl Router {
         out
     }
 
-    /// One replayed row. Never publishes, and never consumes a publication
-    /// `seq`: a suppressed message that burned one would make every topic's
-    /// numbering jump by the size of the replay.
+    /// One replayed row. Publishes nothing, and takes no publication `seq`:
+    /// what is to be published waits for [`Router::flush_replayed`].
     pub fn on_replay_row(&mut self, row: &StoredRow, now: DateTime<Utc>) -> Vec<Message> {
         let Some(targets) = self.by_raw.get(&row.topic).cloned() else {
             return Vec::new();
@@ -1079,12 +1194,14 @@ impl Router {
                     continue;
                 };
                 let q = m.stale.quality(&attr);
+                let read_at = m.publisher.last_read.get(&attr.path).copied();
                 out.extend(publish::state_message(
                     &mut m.publisher,
                     &attr,
                     &v,
                     q,
                     ts,
+                    read_at,
                     &m.model.revision,
                 ));
             }
@@ -1158,29 +1275,15 @@ impl Router {
         out
     }
 
-    /// Publishes the latest state each attribute reached while publishing was
-    /// off. Call it once, after publishing is on.
-    pub fn flush_replayed_state(&mut self) -> Vec<Message> {
+    /// Publishes what happened while publishing was off. Call it once, after
+    /// publishing is on.
+    pub fn flush_replayed(&mut self) -> Vec<Message> {
         if !self.publishing {
             return Vec::new();
         }
         let mut out = Vec::new();
         for m in &mut self.models {
-            let mut pending: Vec<_> = m.pending_state.drain().collect();
-            pending.sort_by_key(|(id, _)| *id);
-            for (id, (v, q, ts)) in pending {
-                let Some(attr) = m.attr(id).cloned() else {
-                    continue;
-                };
-                out.extend(publish::state_message(
-                    &mut m.publisher,
-                    &attr,
-                    &v,
-                    q,
-                    ts,
-                    &m.model.revision,
-                ));
-            }
+            out.extend(m.release());
         }
         self.metrics.add(Id::Published, out.len() as u64);
         out
@@ -1265,6 +1368,11 @@ fn decode_raw(topic: &str, payload: &[u8]) -> Result<StoredRow, String> {
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
         .ok_or("ts is not an RFC 3339 date-time")?
         .with_timezone(&Utc);
+    let read_at = doc
+        .get("gw_ts")
+        .and_then(Json::as_str)
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map_or(time, |t| t.with_timezone(&Utc));
     let quality = match field("quality")?.as_str() {
         Some("good") => 0,
         Some("stale") => 1,
@@ -1299,5 +1407,6 @@ fn decode_raw(topic: &str, payload: &[u8]) -> Result<StoredRow, String> {
         txt,
         quality,
         seq,
+        read_at,
     })
 }

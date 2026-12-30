@@ -1,5 +1,5 @@
 import type { Integrations as All } from "../../data/useIntegrations";
-import { destinationAddress, kindNamed, plainlySent, routeWord, sends, waits } from "../../lib/integration";
+import { destinationAddress, kindNamed, plainlySent, routeWord, sends, tells, waits } from "../../lib/integration";
 import type { Reading } from "../../types/api";
 import { Pill } from "../Pill";
 
@@ -33,8 +33,8 @@ export function Integrations({
         <section className="card nothing">
           <h2>Nothing is sent anywhere yet</h2>
           <p>
-            Send part of the data catalog to a web address, a PostgreSQL database or another MQTT broker, as it arrives. While
-            the other system is away, the values wait here.
+            Send part of the data catalog to a web address, a PostgreSQL database or another MQTT broker, as it arrives, or have
+            alarms sent to people. While the other system is away, what is for it waits here.
             {canWrite ? "" : " Somebody with the editor role can set that up."}
           </p>
           {add}
@@ -62,7 +62,10 @@ export function Integrations({
                 return (
                   <tr key={r.id} onClick={() => onRoute(r.id)}>
                     <td data-label="Route"><button type="button" className="link" onClick={() => onRoute(r.id)}>{r.name}</button></td>
-                    <td data-label="Sends" className="table__long"><code>{r.filter}</code><div className="lines__detail">{sends(r.filter, readings)}</div></td>
+                    <td data-label="Sends" className="table__long">
+                      {r.carries === "alarms" ? "Alarms" : <code>{r.filter}</code>}
+                      <div className="lines__detail">{r.carries === "alarms" ? tells(r.least_severity, !r.began_only) : sends(r.filter, readings)}</div>
+                    </td>
                     <td data-label="To">{to(r.destination_id)?.name}</td>
                     <td data-label="Status" className="table__long">
                       <Pill tone={tone}>{word}</Pill>

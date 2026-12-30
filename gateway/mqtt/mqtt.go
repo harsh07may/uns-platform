@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/eclipse/paho.golang/autopaho"
@@ -218,26 +219,30 @@ func (s *Session) configure(cfg *autopaho.ClientConfig) {
 // SubscribeAs subscribes at QoS 1 under an id that comes back with every
 // message, in place of any earlier subscription to the same filter. With
 // current, the broker first sends the current value of every topic.
-func (c *Client) SubscribeAs(ctx context.Context, filter string, id int, current bool) error {
+func (c *Client) SubscribeAs(ctx context.Context, filters []string, id int, current bool) error {
 	const send, doNotSend = 0, 2
 	handling := byte(doNotSend)
 	if current {
 		handling = send
 	}
+	subscriptions := make([]paho.SubscribeOptions, len(filters))
+	for i, filter := range filters {
+		subscriptions[i] = paho.SubscribeOptions{Topic: filter, QoS: 1, RetainHandling: handling}
+	}
 	_, err := c.cm.Subscribe(ctx, &paho.Subscribe{
 		Properties:    &paho.SubscribeProperties{SubscriptionIdentifier: &id},
-		Subscriptions: []paho.SubscribeOptions{{Topic: filter, QoS: 1, RetainHandling: handling}},
+		Subscriptions: subscriptions,
 	})
 	if err != nil {
-		return fmt.Errorf("subscribe to %s: %w", filter, err)
+		return fmt.Errorf("subscribe to %s: %w", strings.Join(filters, ", "), err)
 	}
 	return nil
 }
 
-// Unsubscribe ends a subscription.
-func (c *Client) Unsubscribe(ctx context.Context, filter string) error {
-	if _, err := c.cm.Unsubscribe(ctx, &paho.Unsubscribe{Topics: []string{filter}}); err != nil {
-		return fmt.Errorf("unsubscribe from %s: %w", filter, err)
+// Unsubscribe ends subscriptions.
+func (c *Client) Unsubscribe(ctx context.Context, filters ...string) error {
+	if _, err := c.cm.Unsubscribe(ctx, &paho.Unsubscribe{Topics: filters}); err != nil {
+		return fmt.Errorf("unsubscribe from %s: %w", strings.Join(filters, ", "), err)
 	}
 	return nil
 }

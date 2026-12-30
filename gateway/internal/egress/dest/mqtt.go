@@ -214,7 +214,15 @@ func (d *otherBroker) publication(m egress.Message) (*paho.Publish, error) {
 	if prefix := deref(d.settings.TopicPrefix); prefix != "" {
 		topic = prefix + "/" + topic
 	}
-	if len(payload) > 0 { // an empty one clears the topic there too
+	retain := d.retain
+	if m.Topic == egress.AlarmTopic {
+		// News, and not the state of anything: kept, it would be told again to
+		// everybody who connects.
+		retain = false
+		if _, err := egress.ReadNotice(m); err != nil {
+			return nil, err
+		}
+	} else if len(payload) > 0 { // an empty one clears the topic there too
 		if _, err := egress.Read(m); err != nil {
 			return nil, err
 		}
@@ -230,7 +238,7 @@ func (d *otherBroker) publication(m egress.Message) (*paho.Publish, error) {
 	if size := uint64(5 + 2 + len(topic) + 2 + 1 + len(payload)); size > uint64(d.largest) {
 		return nil, fmt.Errorf("the message takes %d bytes, and the broker accepts %d", size, d.largest)
 	}
-	return &paho.Publish{Topic: topic, Payload: payload, QoS: 1, Retain: d.retain}, nil
+	return &paho.Publish{Topic: topic, Payload: payload, QoS: 1, Retain: retain}, nil
 }
 
 func (d *otherBroker) publish(ctx context.Context, p *paho.Publish) error {

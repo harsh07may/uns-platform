@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"uns/gateway/internal/bootstrap"
 	"uns/gateway/internal/contracts"
 	"uns/gateway/internal/driver"
+	"uns/gateway/internal/health"
 	"uns/gateway/internal/modbus"
 	"uns/gateway/internal/mqttin"
 	"uns/gateway/internal/source"
@@ -224,6 +226,37 @@ func TestAReasonIsKeptUntilThereIsABetterOne(t *testing.T) {
 		if got.Connected != step.connected || got.Error != step.want || !got.Since.Equal(step.since) {
 			t.Fatalf("step %d: got %+v, want error %q since %s", i, got, step.want, step.since)
 		}
+	}
+}
+
+// "Data stopped" is told from this. A device that lost its connection and got
+// it back has not sent anything new by that alone.
+func TestHealthSaysWhenADeviceLastSentSomething(t *testing.T) {
+	s := newSourceStates()
+	began := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	s.set("press", true, "", began)
+	s.set("quiet", true, "", began)
+	s.saw("press", began.Add(time.Minute))
+	s.saw("removed", began)
+	s.set("press", false, "no route to host", began.Add(2*time.Minute))
+	s.set("press", true, "", began.Add(3*time.Minute))
+
+	payload, err := health.OnlinePayload("edge", health.NewMetrics(), s.snapshot(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got contracts.Health
+	if err := json.Unmarshal(payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if last := got.Sources["press"].LastValue; last == nil || !last.Equal(began.Add(time.Minute)) {
+		t.Errorf("press last sent at %v, want %s", last, began.Add(time.Minute))
+	}
+	if last := got.Sources["quiet"].LastValue; last != nil {
+		t.Errorf("quiet has sent nothing and says %s", last)
+	}
+	if len(got.Sources) != 2 {
+		t.Errorf("a removed device is back: %v", got.Sources)
 	}
 }
 
