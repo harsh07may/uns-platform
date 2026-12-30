@@ -377,6 +377,14 @@ fn a_runtime_that_is_gone_is_one_alarm_and_not_one_for_each_device() {
     w.slept(at(3600));
     assert_eq!(said(&w.tick(at(3606))), "");
     assert_eq!(said(&w.tick(at(3660))), "+service/edge@0 !service/edge");
+    // The broker noticed the silence before it was over, and says so.
+    let mut w = with_a_device(vec![]);
+    w.health("edge", health(0, there()), at(0));
+    w.slept(at(3600));
+    w.health("edge", health(-50, Value::Null), at(3601));
+    assert_eq!(said(&w.tick(at(3610))), "");
+    let back = w.health("edge", health(3612, there()), at(3612));
+    assert_eq!(said(&back), "");
     // While we are not connected, nobody can be heard.
     let mut w = with_a_device(vec![]);
     w.health("edge", health(0, there()), at(0));

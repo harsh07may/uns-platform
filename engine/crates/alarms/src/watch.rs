@@ -560,12 +560,14 @@ impl Watch {
     ///
     /// That a service is gone may be the broker's word for it, which was written
     /// when that service connected. So it is gone since it was last heard, or as
-    /// of now when it never was.
+    /// of now when it never was, and not since a time when nobody could be heard.
     pub fn health(&mut self, service: &str, mut h: Health, now: Time) -> Vec<Change> {
         let known = self.services.get(service);
         let before = known.and_then(|s| s.health.as_ref()).map(|h| h.ts);
         if h.status == HealthStatus::Offline {
-            h.ts = before.map_or(now, |ts| ts.max(h.ts));
+            h.ts = before
+                .map_or(now, |ts| ts.max(h.ts))
+                .max(self.connected.unwrap_or(now));
         }
         if before.is_some_and(|ts| h.ts < ts) {
             return Vec::new();

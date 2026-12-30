@@ -280,11 +280,7 @@ impl Follow {
                 }
                 _ = look.tick() => self.look().await,
                 _ = tick.tick() => {
-                    let now = Utc::now();
-                    if now - self.looked > SLEPT {
-                        self.watch.slept(now);
-                    }
-                    self.looked = now;
+                    let now = self.now();
                     let changes = self.watch.tick(now);
                     self.store(changes).await;
                 }
@@ -297,11 +293,21 @@ impl Follow {
         }
     }
 
+    /// The time, noticing when a lot of it went by at once.
+    fn now(&mut self) -> DateTime<Utc> {
+        let now = Utc::now();
+        if now - self.looked > SLEPT {
+            self.watch.slept(now);
+        }
+        self.looked = now;
+        now
+    }
+
     async fn group(&mut self, group: Vec<Incoming>) {
         let mut changes = Vec::new();
         let mut done = Vec::new();
         for i in group {
-            let now = Utc::now();
+            let now = self.now();
             match i {
                 Incoming::Connected { queued } => {
                     self.queued = queued;
