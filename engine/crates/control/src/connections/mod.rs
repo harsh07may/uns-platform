@@ -314,6 +314,19 @@ pub fn problems(c: &Connection) -> Vec<String> {
     }
 }
 
+/// What stops this connection from being tried. A broker is tried before
+/// anybody has chosen its topics; it cannot be saved without them.
+pub fn problems_to_try(c: &Connection) -> Vec<String> {
+    let mut c = c.clone();
+    if let (true, Some(settings)) = (c.protocol == "mqtt", c.settings.as_object_mut()) {
+        // One that cannot be wrong, as for the signals above.
+        settings
+            .entry("topic_filter")
+            .or_insert_with(|| json!("none"));
+    }
+    problems(&c)
+}
+
 /// The connections a configuration written before there were any amounts to.
 ///
 /// Each source keeps its id as its key, because that is in the raw topics that
@@ -461,7 +474,7 @@ pub fn status(
         } else {
             "not_connected"
         },
-        detail: None,
+        detail: source["error"].as_str().map(str::to_string),
         since: source["since"].as_str().map(str::to_string),
     }
 }

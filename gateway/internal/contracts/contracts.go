@@ -1102,10 +1102,12 @@ type MqttConnection struct {
 	// and never the password.
 	PasswordSealed *string `json:"password_sealed,omitempty"`
 
-	// What to subscribe to while observing. Subject to the same reserved-namespace
-	// rule as a configured source: a filter that can reach raw/, _meta/ or config/ is
-	// refused, because observing this platform's own traffic is not device discovery.
-	TopicFilter string `json:"topic_filter"`
+	// What to subscribe to while observing. A browse needs one; a `connect` may leave
+	// it out, because a broker can be tried before anybody has chosen its topics, and
+	// then subscribes to nothing. Subject to the same reserved-namespace rule as a
+	// configured source: a filter that can reach raw/, _meta/ or config/ is refused,
+	// because observing this platform's own traffic is not device discovery.
+	TopicFilter *string `json:"topic_filter,omitempty"`
 
 	// Username for the foreign broker.
 	Username *string `json:"username,omitempty"`
@@ -1119,9 +1121,6 @@ func (j *MqttConnection) UnmarshalJSON(value []byte) error {
 	}
 	if _, ok := raw["broker_url"]; raw != nil && !ok {
 		return fmt.Errorf("field broker_url in MqttConnection: required")
-	}
-	if _, ok := raw["topic_filter"]; raw != nil && !ok {
-		return fmt.Errorf("field topic_filter in MqttConnection: required")
 	}
 	type Plain MqttConnection
 	var plain Plain
@@ -1148,7 +1147,7 @@ func (j *MqttConnection) UnmarshalJSON(value []byte) error {
 			return fmt.Errorf("field %s pattern match: must match %s", "PasswordSealed", `^v1\.[A-Za-z0-9+/]+=*$`)
 		}
 	}
-	if len(plain.TopicFilter) < 1 {
+	if plain.TopicFilter != nil && len(*plain.TopicFilter) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "topic_filter", 1)
 	}
 	*j = MqttConnection(plain)
@@ -1794,6 +1793,11 @@ type SourceHealth struct {
 	// Whether the source session is up.
 	Connected bool `json:"connected"`
 
+	// Why the source is not connected, as the device or the network said it on the
+	// last attempt. Never holds a password. Absent while it is connected, and before
+	// the first attempt has ended.
+	Error *string `json:"error,omitempty"`
+
 	// When the source last entered this state.
 	Since time.Time `json:"since"`
 }
@@ -1814,6 +1818,9 @@ func (j *SourceHealth) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if plain.Error != nil && len(*plain.Error) > 300 {
+		return fmt.Errorf("field %s length: must be <= %d", "error", 300)
 	}
 	*j = SourceHealth(plain)
 	return nil

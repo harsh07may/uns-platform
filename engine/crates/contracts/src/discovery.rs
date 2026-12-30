@@ -67,16 +67,26 @@ pub fn validate_request(doc: &Value) -> Result<DiscoveryRequest, Vec<String>> {
 pub fn check_request(r: &DiscoveryRequest) -> Result<(), Vec<String>> {
     let mut problems = Vec::new();
     exactly_one_connection_block(r, &mut problems);
-    if let Some(m) = &r.mqtt {
-        if let Some(prefix) = crate::shape::matches_reserved_filter(m.topic_filter.as_str()) {
-            problems.push(format!(
-                "source {}: topic_filter {:?} can match this platform's own {}/ \
-                 namespace; observing that is not device discovery, it is reading \
-                 back this gateway's own output",
-                r.source_id.as_str(),
-                m.topic_filter.as_str(),
-                prefix
-            ));
+    let id = r.source_id.as_str();
+    match r.mqtt.as_ref().map(|m| m.topic_filter.as_ref()) {
+        None => {}
+        Some(None) => {
+            if r.mode != DiscoveryRequestMode::Connect {
+                problems.push(format!(
+                    "source {id}: say which topics to listen to; a broker cannot say what it \
+                     carries"
+                ));
+            }
+        }
+        Some(Some(filter)) => {
+            if let Some(prefix) = crate::shape::matches_reserved_filter(filter.as_str()) {
+                problems.push(format!(
+                    "source {id}: topic_filter {:?} can match this platform's own {prefix}/ \
+                     namespace; observing that is not device discovery, it is reading \
+                     back this gateway's own output",
+                    filter.as_str(),
+                ));
+            }
         }
     }
     if problems.is_empty() {
@@ -320,6 +330,17 @@ mod tests {
             problems.iter().any(|p| p.contains("has no discovery")),
             "got {problems:?}"
         );
+    }
+
+    #[test]
+    fn only_a_browse_of_a_broker_needs_a_topic() {
+        let mut r = mqtt_request("");
+        r["mqtt"].as_object_mut().unwrap().remove("topic_filter");
+        r["mode"] = json!("connect");
+        validate_request(&r).expect("a broker can be tried without a topic");
+        r["mode"] = json!("browse");
+        let problems = validate_request(&r).expect_err("nothing to listen to");
+        assert!(problems[0].contains("which topics"), "got {problems:?}");
     }
 
     #[test]

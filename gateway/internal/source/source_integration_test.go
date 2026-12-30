@@ -146,7 +146,7 @@ type collector struct {
 	at      time.Time // when the last state began, as the supervisor keeps it
 }
 
-func (c *collector) state(_ string, connected bool, at time.Time) {
+func (c *collector) state(_ string, connected bool, _ string, at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if n := len(c.states); n == 0 || c.states[n-1] != connected {

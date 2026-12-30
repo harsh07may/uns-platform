@@ -27,7 +27,7 @@ func mqttConnRequest(filter string) DiscoveryRequest {
 		Protocol:      DiscoveryRequestProtocolMqtt,
 		Mqtt: &MqttConnection{
 			BrokerUrl:   "mqtts://sensors.site-b.example:8883",
-			TopicFilter: filter,
+			TopicFilter: &filter,
 		},
 	}
 }
@@ -106,6 +106,21 @@ func TestModbusDiscoveryRequestCarriesNoConnection(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "has no discovery") {
 		t.Errorf("the error must say modbus has no discovery, got: %v", err)
+	}
+}
+
+// A broker is tried before anybody has chosen its topics, but it cannot be
+// listened to without one.
+func TestOnlyABrowseOfABrokerNeedsATopic(t *testing.T) {
+	r := mqttConnRequest("")
+	r.Mqtt.TopicFilter = nil
+	r.Mode = DiscoveryRequestModeConnect
+	if err := ValidateDiscoveryRequest(r); err != nil {
+		t.Errorf("a broker can be tried without a topic: %v", err)
+	}
+	r.Mode = DiscoveryRequestModeBrowse
+	if err := ValidateDiscoveryRequest(r); err == nil || !strings.Contains(err.Error(), "which topics") {
+		t.Errorf("a browse with no topic: got %v, want to be asked for one", err)
 	}
 }
 

@@ -659,8 +659,7 @@ impl<'de> ::serde::Deserialize<'de> for ModbusTcpConnectionHost {
 #[doc = "  \"description\": \"A foreign broker to observe. Discovery here is observation, not enumeration: MQTT has no way to ask a broker what topics exist, so the gateway subscribes to the filter for a bounded window and reports what actually arrived. A topic that is quiet during the window is not discovered, which is a property of the protocol and is said plainly in the UI rather than worked around.\","]
 #[doc = "  \"type\": \"object\","]
 #[doc = "  \"required\": ["]
-#[doc = "    \"broker_url\","]
-#[doc = "    \"topic_filter\""]
+#[doc = "    \"broker_url\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
 #[doc = "    \"allow_unencrypted\": {"]
@@ -690,7 +689,7 @@ impl<'de> ::serde::Deserialize<'de> for ModbusTcpConnectionHost {
 #[doc = "      \"pattern\": \"^v1\\\\.[A-Za-z0-9+/]+=*$\""]
 #[doc = "    },"]
 #[doc = "    \"topic_filter\": {"]
-#[doc = "      \"description\": \"What to subscribe to while observing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery.\","]
+#[doc = "      \"description\": \"What to subscribe to while observing. A browse needs one; a `connect` may leave it out, because a broker can be tried before anybody has chosen its topics, and then subscribes to nothing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery.\","]
 #[doc = "      \"type\": \"string\","]
 #[doc = "      \"minLength\": 1"]
 #[doc = "    },"]
@@ -720,8 +719,9 @@ pub struct MqttConnection {
     #[doc = "That user's password, encrypted with a key that only the control API and the runtimes hold. What is on the broker, in the database or in a backup is this, and never the password."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub password_sealed: ::std::option::Option<MqttConnectionPasswordSealed>,
-    #[doc = "What to subscribe to while observing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery."]
-    pub topic_filter: MqttConnectionTopicFilter,
+    #[doc = "What to subscribe to while observing. A browse needs one; a `connect` may leave it out, because a broker can be tried before anybody has chosen its topics, and then subscribes to nothing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub topic_filter: ::std::option::Option<MqttConnectionTopicFilter>,
     #[doc = "Username for the foreign broker."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub username: ::std::option::Option<::std::string::String>,
@@ -885,13 +885,13 @@ impl<'de> ::serde::Deserialize<'de> for MqttConnectionPasswordSealed {
             })
     }
 }
-#[doc = "What to subscribe to while observing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery."]
+#[doc = "What to subscribe to while observing. A browse needs one; a `connect` may leave it out, because a broker can be tried before anybody has chosen its topics, and then subscribes to nothing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
 #[doc = r" ```json"]
 #[doc = "{"]
-#[doc = "  \"description\": \"What to subscribe to while observing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery.\","]
+#[doc = "  \"description\": \"What to subscribe to while observing. A browse needs one; a `connect` may leave it out, because a broker can be tried before anybody has chosen its topics, and then subscribes to nothing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery.\","]
 #[doc = "  \"type\": \"string\","]
 #[doc = "  \"minLength\": 1"]
 #[doc = "}"]

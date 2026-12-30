@@ -19,6 +19,7 @@ import (
 type stateChange struct {
 	source    string
 	connected bool
+	reason    string
 	at        time.Time
 }
 
@@ -29,10 +30,10 @@ type recorder struct {
 	changes []stateChange
 }
 
-func (r *recorder) set(source string, connected bool, at time.Time) {
+func (r *recorder) set(source string, connected bool, reason string, at time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.changes = append(r.changes, stateChange{source, connected, at})
+	r.changes = append(r.changes, stateChange{source, connected, reason, at})
 }
 
 func (r *recorder) all() []stateChange {
@@ -281,6 +282,39 @@ func TestASubscriptionTheBrokerRefusesIsNotReportedAsCollecting(t *testing.T) {
 	if rec.sawConnected() {
 		t.Fatal("reported connected while the broker refused the subscription")
 	}
+	if !rec.gave("refused to send \"site/#\"") {
+		t.Errorf("nobody is told why nothing is collected: %+v", rec.all())
+	}
+}
+
+// What a person reads on the device's page. The library puts the whole address
+// in its errors, and an address may carry a password.
+func TestTheReasonIsGivenAndNeverHoldsThePassword(t *testing.T) {
+	b := newFakeBroker(t)
+	b.mu.Lock()
+	b.connAckReason = 0x86
+	b.mu.Unlock()
+	withPassword := func(url string) string { return strings.Replace(url, "mqtt://", "mqtt://reader:hunter2@", 1) }
+
+	for want, broker := range map[string]string{
+		"bad user name or password": b.url(),
+		"connection refused":        withPassword("mqtt://127.0.0.1:1"),
+	} {
+		_, rec, _ := run(t, mqttin.Driver{AllowInsecure: true}, source(t, broker, "site/#", "raw_string", "", ""))
+		waitFor(t, want, func() bool { return rec.gave(want) })
+		if rec.gave("hunter2") {
+			t.Errorf("the password is in the reason: %+v", rec.all())
+		}
+	}
+}
+
+func (r *recorder) gave(reason string) bool {
+	for _, c := range r.all() {
+		if !c.connected && strings.Contains(c.reason, reason) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestTheCredentialsFromConfigurationReachTheBroker(t *testing.T) {
@@ -315,7 +349,7 @@ func TestAMissingPasswordEnvironmentVariableIsRefusedRatherThanSentEmpty(t *test
 	src.Mqtt.PasswordEnv = &env
 
 	err := mqttin.Driver{AllowInsecure: true}.Run(
-		context.Background(), src, make(chan driver.Sample, 1), func(string, bool, time.Time) {})
+		context.Background(), src, make(chan driver.Sample, 1), func(string, bool, string, time.Time) {})
 	if err == nil {
 		t.Fatal("connected with an empty password")
 	}
@@ -335,7 +369,7 @@ func TestAnUnencryptedBrokerIsRefusedBeforeConnecting(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	err := mqttin.Driver{}.Run(ctx, src, make(chan driver.Sample, 1), func(string, bool, time.Time) {})
+	err := mqttin.Driver{}.Run(ctx, src, make(chan driver.Sample, 1), func(string, bool, string, time.Time) {})
 	if err == nil {
 		t.Fatal("an mqtt:// broker was accepted without GW_ALLOW_INSECURE")
 	}
@@ -362,7 +396,7 @@ func TestAFilterReachingThePlatformsOwnNamespacesIsRefused(t *testing.T) {
 		t.Run(filter, func(t *testing.T) {
 			src := source(t, b.url(), filter, "raw_string", "", "")
 			err := mqttin.Driver{AllowInsecure: true}.Run(
-				context.Background(), src, make(chan driver.Sample, 1), func(string, bool, time.Time) {})
+				context.Background(), src, make(chan driver.Sample, 1), func(string, bool, string, time.Time) {})
 			if err == nil {
 				t.Fatalf("subscribed to %q", filter)
 			}
@@ -374,7 +408,7 @@ func TestASourceOfAnotherProtocolIsRefused(t *testing.T) {
 	src := source(t, "mqtts://foreign.example:8883", "site/#", "raw_string", "", "")
 	src.Protocol = contracts.SourceProtocolModbusTcp
 	err := mqttin.Driver{}.Run(
-		context.Background(), src, make(chan driver.Sample, 1), func(string, bool, time.Time) {})
+		context.Background(), src, make(chan driver.Sample, 1), func(string, bool, string, time.Time) {})
 	if err == nil {
 		t.Fatal("ran a modbus source")
 	}
@@ -462,7 +496,7 @@ func TestAStoredPasswordReachesTheBroker(t *testing.T) {
 	// The same to test it before it is saved.
 	req := contracts.DiscoveryRequest{
 		SourceId: "test", Protocol: contracts.DiscoveryRequestProtocolMqtt,
-		Mqtt: &contracts.MqttConnection{BrokerUrl: broker.url(), TopicFilter: "site-b/#",
+		Mqtt: &contracts.MqttConnection{BrokerUrl: broker.url(), TopicFilter: ptr("site-b/#"),
 			Username: &user, PasswordSealed: &v.Cases[1].Sealed, AllowUnencrypted: true},
 	}
 	if err := (mqttin.Driver{Passwords: key}).Check(t.Context(), req); err != nil {
@@ -480,7 +514,8 @@ func TestAConnectionTestSaysWhyItFailed(t *testing.T) {
 	defer cancel()
 	err := mqttin.Driver{AllowInsecure: true}.Check(ctx, contracts.DiscoveryRequest{
 		SourceId: "test", Protocol: contracts.DiscoveryRequestProtocolMqtt,
-		Mqtt: &contracts.MqttConnection{BrokerUrl: "mqtt://127.0.0.1:1", TopicFilter: "site-b/#"},
+		Mode: contracts.DiscoveryRequestModeConnect,
+		Mqtt: &contracts.MqttConnection{BrokerUrl: "mqtt://127.0.0.1:1", TopicFilter: ptr("site-b/#")},
 	})
 	if err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Errorf("got %v, want connection refused", err)

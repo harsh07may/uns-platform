@@ -53,6 +53,8 @@ type Publisher interface {
 type SourceState struct {
 	Connected bool
 	Since     time.Time
+	// Error is why it is not connected, if that is known.
+	Error string
 }
 
 // Metrics collects what the gateway reports about itself.
@@ -345,10 +347,11 @@ func OnlinePayload(
 		ConfigRevision: &configRevision,
 	}
 	for id, st := range sources {
-		h.Sources[id] = contracts.SourceHealth{
-			Connected: st.Connected,
-			Since:     st.Since.UTC(),
+		source := contracts.SourceHealth{Connected: st.Connected, Since: st.Since.UTC()}
+		if st.Error != "" {
+			source.Error = &st.Error
 		}
+		h.Sources[id] = source
 	}
 
 	b, err := json.Marshal(h)
@@ -433,6 +436,7 @@ func fingerprint(sources map[string]SourceState) string {
 			b = append(b, '-')
 		}
 		b = append(b, st.Since.UTC().Format(time.RFC3339Nano)...)
+		b = append(b, st.Error...)
 		b = append(b, ';')
 	}
 	return string(b)

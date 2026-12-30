@@ -70,8 +70,10 @@ type Sample struct {
 }
 
 // StateFunc is called whenever a source connects or disconnects, so health can
-// report which sources are up and since when.
-type StateFunc func(sourceID string, connected bool, at time.Time)
+// report which sources are up, since when, and why one is not. reason is for a
+// person to read, so a driver never puts a password in it; it is empty when
+// there is none to give, as when the gateway itself ends the connection.
+type StateFunc func(sourceID string, connected bool, reason string, at time.Time)
 
 // Driver collects from one kind of source.
 //

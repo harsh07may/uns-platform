@@ -56,6 +56,11 @@
           "type": "string",
           "format": "date-time",
           "description": "When the source last entered this state."
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Why the source is not connected, as the device or the network said it on the last attempt. Never holds a password. Absent while it is connected, and before the first attempt has ended."
         }
       }
     }

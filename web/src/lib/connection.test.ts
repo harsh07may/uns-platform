@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ADVANCED, KINDS, addressOf, blank, draftOf, guessPayload, losses, passwordOf, plainly, pointerOf, readAddress,
+  ADVANCED, KINDS, addressOf, blank, browsesAtOnce, draftOf, guessPayload, losses, passwordOf, plainly, pointerOf, readAddress,
   readRegister, settingsOf, signalProblems, statusWord, suggestName, summary, whereKey, whereProblems,
   type Connection, type Draft, type Protocol,
 } from "./connection.ts";
@@ -60,6 +60,11 @@ test("a sign-in needs both halves, and a stored password need not be typed again
   assert.equal(passwordOf(opcua(), false), undefined);
 });
 
+test("a broker is tried before its topics are chosen, and none is made up for it", () => {
+  assert.equal("topic_filter" in settingsOf({ ...blank("mqtt"), address: "b", topics: " " }), false);
+  assert.equal(settingsOf({ ...blank("mqtt"), address: "b", topics: " plant/# " }).topic_filter, "plant/#");
+});
+
 test("a default is left to the runtime, and a wrong number is said", () => {
   const d = { ...blank("modbus_tcp"), address: "m", advanced: { unit_id: "7", timeout_ms: " " } };
   assert.deepEqual(settingsOf(d), { host: "m", port: 502, unit_id: 7 });
@@ -103,6 +108,14 @@ test("something has to be chosen, and what is chosen has a name", () => {
   assert.deepEqual(signalProblems(mqtt), {}, "a broker is listened to, whether or not topics are named");
   assert.ok(signalProblems({ ...mqtt, topics: " " }).topics);
   assert.ok(signalProblems({ ...mqtt, payload: "json_pointer" }).pointer);
+});
+
+test("a device is asked what it has when somebody is choosing, not when it is opened", () => {
+  const chosen = opcua({ signals: [{ address: "a", name: "A" }] });
+  assert.equal(browsesAtOnce(opcua(), false), true, "a new one");
+  assert.equal(browsesAtOnce(chosen, false), true, "a new one somebody came back to");
+  assert.equal(browsesAtOnce(opcua(), true), true, "a stored one with nothing chosen yet");
+  assert.equal(browsesAtOnce(chosen, true), false, "a stored one that is being read");
 });
 
 test("a register is read as the manual prints it", () => {
@@ -155,6 +168,7 @@ test("what went wrong is said in words somebody can act on", () => {
   assert.match(said("StatusBadUserAccessDenied"), /username or password/i);
   assert.match(said("network Error : not Authorized"), /username or password/i);
   assert.match(said("dial tcp 10.0.0.5:4840: i/o timeout"), /did not answer in time/i);
+  assert.match(said(`the broker refused to send "plant/#": failed to subscribe to topic: not authorized`), /does not let this user read/i);
   assert.match(said("no answer within 8s (context deadline exceeded)"), /did not answer in time/i);
 });
 

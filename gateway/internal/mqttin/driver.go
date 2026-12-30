@@ -3,6 +3,7 @@ package mqttin
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -97,7 +98,7 @@ func (d Driver) Run(
 	// whatever the broker thinks. Nothing is published: the modelling engine
 	// is what marks a disconnected source's tags stale, and republishing the
 	// last value here would be the gateway inventing a reading.
-	state(sourceID, false, time.Now().UTC())
+	state(sourceID, false, "", time.Now().UTC())
 
 	// A fresh context: ctx is already done, and a disconnect that cannot be
 	// sent leaves the broker holding a session until it expires.
@@ -146,11 +147,12 @@ func (d Driver) clientConfig(
 				// Connected but collecting nothing. Reporting up here would
 				// put a green lamp on a source delivering no values, which is
 				// the one state health exists to distinguish.
+				state(sourceID, false, reason(u, refusedToSend(m.TopicFilter, err)), time.Now().UTC())
 				slog.Error("mqtt subscribe failed; retried on the next connection",
 					"source", sourceID, "filter", m.TopicFilter, "error", err)
 				return
 			}
-			state(sourceID, true, time.Now().UTC())
+			state(sourceID, true, "", time.Now().UTC())
 			slog.Info("mqtt source subscribed",
 				"source", sourceID, "broker", m.Broker, "filter", m.TopicFilter)
 		},
@@ -159,7 +161,7 @@ func (d Driver) clientConfig(
 			// Reported from here too: a broker that never answers at all would
 			// otherwise never say anything, and "source down, no reason" is
 			// not something an operator can act on.
-			state(sourceID, false, time.Now().UTC())
+			state(sourceID, false, reason(u, err), time.Now().UTC())
 			slog.Warn("mqtt connection attempt failed",
 				"source", sourceID, "broker", m.Broker, "error", err)
 		},
@@ -167,12 +169,14 @@ func (d Driver) clientConfig(
 		ClientConfig: paho.ClientConfig{
 			ClientID: d.clientID(cfg),
 			OnClientError: func(err error) {
-				state(sourceID, false, time.Now().UTC())
+				state(sourceID, false, reason(u, err), time.Now().UTC())
 				slog.Warn("mqtt source disconnected",
 					"source", sourceID, "broker", m.Broker, "error", err)
 			},
 			OnServerDisconnect: func(dp *paho.Disconnect) {
-				state(sourceID, false, time.Now().UTC())
+				state(sourceID, false,
+					fmt.Sprintf("the broker ended the connection: reason 0x%02x", dp.ReasonCode),
+					time.Now().UTC())
 				slog.Warn("foreign broker disconnected us",
 					"source", sourceID, "broker", m.Broker, "reason", dp.ReasonCode)
 			},
@@ -185,6 +189,20 @@ func (d Driver) clientConfig(
 		},
 	}
 	return c
+}
+
+// reason is what health says about a failed attempt. The library names the
+// broker by its whole address, which may carry a password.
+func reason(broker *url.URL, err error) string {
+	var no *autopaho.ConnackError
+	if errors.As(err, &no) {
+		return "the broker refused the connection: " + connackReason(no)
+	}
+	return strings.ReplaceAll(err.Error(), broker.String(), broker.Redacted())
+}
+
+func refusedToSend(filter string, err error) error {
+	return fmt.Errorf("the broker refused to send %q: %w", filter, err)
 }
 
 // Sample turns one received message into the sample the gateway publishes.

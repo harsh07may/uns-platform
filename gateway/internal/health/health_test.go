@@ -37,7 +37,7 @@ func TestOnlinePayloadValidates(t *testing.T) {
 	m := NewMetrics()
 	sources := map[string]SourceState{
 		"plc1": {Connected: true, Since: time.Now().UTC()},
-		"plc2": {Connected: false, Since: time.Now().UTC()},
+		"plc2": {Connected: false, Since: time.Now().UTC(), Error: "connection refused"},
 	}
 
 	payload, err := OnlinePayload("gw1", m, sources, 7)
@@ -58,11 +58,27 @@ func TestOnlinePayloadValidates(t *testing.T) {
 	if len(h.Sources) != 2 {
 		t.Errorf("sources has %d entries, want 2", len(h.Sources))
 	}
+	if e := h.Sources["plc2"].Error; e == nil || *e != "connection refused" {
+		t.Errorf("plc2 does not say why it is down: %v", e)
+	}
+	if h.Sources["plc1"].Error != nil {
+		t.Errorf("plc1 is connected and gives a reason: %q", *h.Sources["plc1"].Error)
+	}
 	if h.Sources["plc1"].Connected != true {
 		t.Error("plc1 should be reported connected")
 	}
 	if h.ConfigRevision == nil || *h.ConfigRevision != 7 {
 		t.Errorf("config_revision = %v, want 7", h.ConfigRevision)
+	}
+}
+
+// A person fixing a device watches the reason change. Ten seconds is long.
+func TestANewReasonIsPublishedAtOnce(t *testing.T) {
+	since := time.Now().UTC()
+	one := map[string]SourceState{"plc1": {Since: since, Error: "no such host"}}
+	other := map[string]SourceState{"plc1": {Since: since, Error: "connection refused"}}
+	if fingerprint(one) == fingerprint(other) {
+		t.Error("a changed reason waits for the next report")
 	}
 }
 

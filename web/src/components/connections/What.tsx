@@ -1,4 +1,5 @@
-import type { Signal } from "../../lib/connection";
+import { useState } from "react";
+import { browsesAtOnce, type Signal } from "../../lib/connection";
 import { BrowseTopics } from "./BrowseTopics";
 import { BrowseTree } from "./BrowseTree";
 import { Registers } from "./Registers";
@@ -6,14 +7,23 @@ import type { StepProps } from "./Where";
 
 /** What to collect from it. How that is found depends on what the device can
  *  say about itself; what was chosen is shown the same way for all of them. */
-export function What({ canWrite = true, ...props }: StepProps & { canWrite?: boolean }) {
+export function What({ canWrite = true, stored = false, ...props }: StepProps & { canWrite?: boolean; stored?: boolean }) {
   const { draft: d, change, problems } = props;
+  const [choosing, setChoosing] = useState(() => browsesAtOnce(d, stored));
   const setSignals = (signals: Signal[]) => change({ ...d, signals });
 
   return (
     <div className="step">
       {/* Asking a device what it has is for those who can choose from it. */}
-      {canWrite && d.protocol === "opcua" ? <BrowseTree {...props} /> : null}
+      {canWrite && d.protocol === "opcua" ? (
+        choosing ? (
+          <BrowseTree {...props} />
+        ) : (
+          <div className="step__test">
+            <button type="button" className="form__add" onClick={() => setChoosing(true)}>Choose more signals</button>
+          </div>
+        )
+      ) : null}
       {canWrite && d.protocol === "mqtt" ? <BrowseTopics {...props} /> : null}
       {d.protocol === "modbus_tcp" ? <Registers {...props} /> : null}
 

@@ -694,6 +694,19 @@ async fn a_connection_is_tested_before_it_is_saved() {
         stored.sealed_password.unwrap()
     );
 
+    // A broker, whose topics are chosen in a later step.
+    let runtime = runtime_answers(&rig, "ok", None);
+    let r = rig
+        .call(
+            "POST",
+            "/v1/connections:test",
+            Some(json!({"protocol": "mqtt", "settings":
+                {"broker": "mqtts://press:4840", "payload": "json_value", "type": "Double"}})),
+        )
+        .await;
+    assert_eq!(json_of(&r)["ok"], true, "{}", r.body);
+    assert!(runtime.await.unwrap()["mqtt"].get("topic_filter").is_none());
+
     // The trail says a device was asked, and nothing it was told.
     let trail = rig
         .t
@@ -704,7 +717,7 @@ async fn a_connection_is_tested_before_it_is_saved() {
         )
         .await
         .unwrap();
-    assert_eq!(trail.len(), 3);
+    assert_eq!(trail.len(), 4);
     for row in trail {
         let text: String = row.get(0);
         assert!(

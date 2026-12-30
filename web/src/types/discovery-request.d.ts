@@ -76,9 +76,9 @@ export interface MqttConnection {
    */
   broker_url: string;
   /**
-   * What to subscribe to while observing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery.
+   * What to subscribe to while observing. A browse needs one; a `connect` may leave it out, because a broker can be tried before anybody has chosen its topics, and then subscribes to nothing. Subject to the same reserved-namespace rule as a configured source: a filter that can reach raw/, _meta/ or config/ is refused, because observing this platform's own traffic is not device discovery.
    */
-  topic_filter: string;
+  topic_filter?: string;
   /**
    * Username for the foreign broker.
    */

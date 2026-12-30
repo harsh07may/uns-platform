@@ -2,8 +2,8 @@
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use control::connections::{
-    compile, from_configuration, key_for, password_goes_elsewhere, problems, question, status,
-    Connection, Retained, Runtime, Signal,
+    compile, from_configuration, key_for, password_goes_elsewhere, problems, problems_to_try,
+    question, status, Connection, Retained, Runtime, Signal,
 };
 use serde_json::{json, Value};
 
@@ -197,6 +197,19 @@ fn what_the_runtime_would_refuse_is_refused_here_and_says_why() {
         change(scada(), |c| c.settings["topic_filter"] = json!("#")),
         "raw",
     );
+    let undecided = change(scada(), |c| {
+        c.settings.as_object_mut().unwrap().remove("topic_filter");
+    });
+    assert_eq!(
+        problems_to_try(&undecided),
+        Vec::<String>::new(),
+        "a broker is tried before its topics are chosen"
+    );
+    refused(undecided, "topic_filter");
+    assert!(
+        !problems_to_try(&change(scada(), |c| c.settings["topic_filter"] = json!("#"))).is_empty(),
+        "one that was typed is checked all the same"
+    );
     // Said about the connection the person is looking at, not a "source".
     assert!(
         !problems(&change(scada(), |c| c.settings["topic_filter"] = json!("#")))[0]
@@ -245,6 +258,14 @@ fn a_connection_says_the_first_thing_that_is_true_of_it() {
     assert_eq!(
         state(&press(), &sent, &applied, Some(&down)).state,
         "not_connected"
+    );
+    let mut why = down.clone();
+    why["sources"]["press"]["error"] = json!("connection refused");
+    assert_eq!(
+        state(&press(), &sent, &applied, Some(&why))
+            .detail
+            .as_deref(),
+        Some("connection refused")
     );
 
     let mut c = press();

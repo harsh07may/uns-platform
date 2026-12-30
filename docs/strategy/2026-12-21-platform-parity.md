@@ -86,7 +86,7 @@ Decisions, each with its reason:
    converged on, and it is the one a plant engineer already has in their head.
 2. **The gateway becomes an internal "runtime".** One runtime, `edge`, ships
    inside the install and every connection is assigned to it by default. A
-   remote runtime is an advanced option (Phase 5). *Reason:* the gateway's
+   remote runtime is an advanced option (Phase 6). *Reason:* the gateway's
    design — buffering at the edge, per-identity credentials — is right; making
    the user create one before they can connect anything is what is wrong.
 3. **Control compiles each runtime's desired configuration from the
@@ -163,7 +163,7 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
 - Done when: a clean machine with Docker only runs `make up`, opens
   `http://localhost:8088`, and sees an empty, healthy platform.
 
-### Phase 1 — Users and roles (≈ 1–2 weeks) — *plan written*
+### Phase 1 — Users and roles (≈ 1–2 weeks) — *built*
 
 - First-run setup creates the first administrator, as MaestroHub's does.
 - Sign in with email and password; HttpOnly session cookie; sign out.
@@ -175,7 +175,7 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
 - The console hides what the signed-in role cannot do; the API refuses it
   anyway.
 
-### Phase 2 — Connections: UI onboarding for devices (≈ 3 weeks) — *started*
+### Phase 2 — Connections: UI onboarding for devices (≈ 3 weeks) — *built*
 
 > Plan: `docs/superpowers/plans/2026-12-24-phase-2-connections.md`. It lists
 > what the code required that this section did not foresee.
@@ -202,10 +202,10 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
   picks two signals, puts them in a model and sees values in the tree —
   without leaving the browser.
 
-### Phase 3 — Integrations: UI onboarding for northbound (≈ 3 weeks)
+### Phase 3 — Integrations: UI onboarding for northbound (≈ 3 weeks) — *plan written*
 
 - Integration connections in the same table: **MQTT** (external broker),
-  **HTTP webhook**, **PostgreSQL**, then **Kafka**. Each with Test.
+  **HTTP webhook**, **PostgreSQL**. Each with Test. Kafka is left for Phase 7.
 - Routes: topic filter on the UNS tree, payload format (our envelope, or flat
   `{path, value, ts}`), batch size and interval.
 - `egress` service (Go, beside the gateway so it reuses `internal/buffer`):
@@ -243,7 +243,21 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
   optional — MaestroHub's "Dependencies" export.
 - Backup and restore of the control database from the Admin page.
 
-### Phase 5 — Remote runtimes (≈ 3 weeks)
+### Phase 5 — MCP: using the platform from an AI assistant — *to be planned after Phase 4*
+
+- An MCP server, so that somebody can use the platform from Claude Code,
+  ChatGPT or another assistant that speaks MCP.
+- A page in the console, like MaestroHub's, where an admin chooses which APIs
+  an assistant may use and gets a token for it.
+- What there is to build on: every API is a row in one table
+  (`control::endpoints`) with its label, its permission and what it does, and
+  API tokens already exist, each with a role. A token does not yet say which
+  APIs it is for; this phase needs that.
+- Left for its plan: how MaestroHub's page works in detail, how each assistant
+  connects and signs in, how one reaches an install inside a plant's network,
+  and whether an assistant may change things or only read.
+
+### Phase 6 — Remote runtimes (≈ 3 weeks)
 
 - Control as enrolment authority: holds the CA, issues a runtime certificate
   for a one-time enrolment token, adds the broker identity through mosquitto's
@@ -259,7 +273,7 @@ Each gets its own implementation plan when it starts; Phase 1's is written:
   add: a site keeps its own screens when the link is down, and the buffer is
   sized from the free disk (ours is a fixed 2 GiB).
 
-### Phase 6 — Breadth
+### Phase 7 — Breadth
 
 Connectors by demand (S7, EtherNet/IP, Sparkplug B in; Kafka, S3/Parquet,
 Snowflake out), model templates (a type instantiated per machine), semantic
@@ -274,5 +288,6 @@ for multiple sites.
   cannot express.
 - **144 connectors.** Breadth follows demand; the driver seam makes each one a
   bounded piece of work.
-- **App studio, AI agents, licensing.**
+- **App studio, AI agents, licensing.** Phase 5 lets somebody's own assistant use
+  the platform; it does not put one inside it.
 - **A single-container build.** Packaging, not capability (decision 6).

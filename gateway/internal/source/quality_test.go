@@ -79,7 +79,7 @@ func TestTheDriverHonoursTheSettingItWasBuiltWith(t *testing.T) {
 			Tags:           []string{"ns=2;s=A"},
 		},
 	}
-	noop := func(string, bool, time.Time) {}
+	noop := func(string, bool, string, time.Time) {}
 
 	// Without the opt-in the driver must refuse at once. It can never succeed,
 	// and retrying forever would look exactly like an unreachable server.
@@ -102,9 +102,13 @@ func TestTheDriverHonoursTheSettingItWasBuiltWith(t *testing.T) {
 	// configuration one.
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
-	if err := (Driver{AllowInsecure: true}).Run(
-		ctx, insecure, make(chan Sample, 1), noop); err != nil {
+	var why string
+	if err := (Driver{AllowInsecure: true}).Run(ctx, insecure, make(chan Sample, 1),
+		func(_ string, _ bool, reason string, _ time.Time) { why = reason }); err != nil {
 		t.Errorf("with the opt-in the driver must retry rather than refuse, got: %v", err)
+	}
+	if !strings.Contains(why, "connection refused") {
+		t.Errorf("a server that is not there is reported as %q", why)
 	}
 }
 
