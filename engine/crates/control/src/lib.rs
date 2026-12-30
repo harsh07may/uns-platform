@@ -37,6 +37,7 @@ pub mod engine;
 pub mod health;
 pub mod http;
 pub mod identity;
+pub mod integrations;
 pub mod lines;
 pub mod metrics;
 pub mod openapi;

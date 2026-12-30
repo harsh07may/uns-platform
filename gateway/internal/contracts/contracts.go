@@ -85,6 +85,192 @@ func (j *ConfigReported) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Somewhere data can be sent. `kind` names the settings object that must be there,
+// and the only one.
+type Destination struct {
+	// Key corresponds to the JSON schema field "key".
+	Key string `json:"key"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind DestinationKind `json:"kind"`
+
+	// Mqtt corresponds to the JSON schema field "mqtt".
+	Mqtt *MqttDestination `json:"mqtt,omitempty"`
+
+	// Postgres corresponds to the JSON schema field "postgres".
+	Postgres *PostgresDestination `json:"postgres,omitempty"`
+
+	// Webhook corresponds to the JSON schema field "webhook".
+	Webhook *WebhookDestination `json:"webhook,omitempty"`
+}
+
+type DestinationKind string
+
+const DestinationKindMqtt DestinationKind = "mqtt"
+const DestinationKindPostgres DestinationKind = "postgres"
+const DestinationKindWebhook DestinationKind = "webhook"
+
+var enumValues_DestinationKind = []interface{}{
+	"mqtt",
+	"webhook",
+	"postgres",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DestinationKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_DestinationKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_DestinationKind, v)
+	}
+	*j = DestinationKind(v)
+	return nil
+}
+
+// Asks the sending service whether a destination could be sent to, before or after
+// it is saved. Published once to discover/egress/request, not retained: a retained
+// one would be tried again on every reconnect.
+type DestinationTestRequest struct {
+	// Copied into the answer.
+	CorrelationId string `json:"correlation_id"`
+
+	// One entry of egress-config's `destinations`, and held to that schema by whoever
+	// reads this one. A $ref to another file cannot be generated from, and a second
+	// copy of three kinds of settings would drift from the first.
+	Destination map[string]interface{} `json:"destination"`
+
+	// Who is asked.
+	GatewayId string `json:"gateway_id"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DestinationTestRequest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["correlation_id"]; raw != nil && !ok {
+		return fmt.Errorf("field correlation_id in DestinationTestRequest: required")
+	}
+	if _, ok := raw["destination"]; raw != nil && !ok {
+		return fmt.Errorf("field destination in DestinationTestRequest: required")
+	}
+	if _, ok := raw["gateway_id"]; raw != nil && !ok {
+		return fmt.Errorf("field gateway_id in DestinationTestRequest: required")
+	}
+	type Plain DestinationTestRequest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]+$`, string(plain.CorrelationId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "CorrelationId", `^[A-Za-z0-9_-]+$`)
+	}
+	if len(plain.CorrelationId) < 8 {
+		return fmt.Errorf("field %s length: must be >= %d", "correlation_id", 8)
+	}
+	if len(plain.CorrelationId) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "correlation_id", 64)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.GatewayId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "GatewayId", `^[a-z0-9_]+$`)
+	}
+	*j = DestinationTestRequest(plain)
+	return nil
+}
+
+// The answer to a destination-test-request, published once to
+// discover/egress/response, not retained.
+type DestinationTestResponse struct {
+	// CorrelationId corresponds to the JSON schema field "correlation_id".
+	CorrelationId string `json:"correlation_id"`
+
+	// Why not, as the destination or the network said it. Never holds a password or a
+	// webhook's address. Absent when ok.
+	Error *string `json:"error,omitempty"`
+
+	// GatewayId corresponds to the JSON schema field "gateway_id".
+	GatewayId string `json:"gateway_id"`
+
+	// Ok corresponds to the JSON schema field "ok".
+	Ok bool `json:"ok"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DestinationTestResponse) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["correlation_id"]; raw != nil && !ok {
+		return fmt.Errorf("field correlation_id in DestinationTestResponse: required")
+	}
+	if _, ok := raw["gateway_id"]; raw != nil && !ok {
+		return fmt.Errorf("field gateway_id in DestinationTestResponse: required")
+	}
+	if _, ok := raw["ok"]; raw != nil && !ok {
+		return fmt.Errorf("field ok in DestinationTestResponse: required")
+	}
+	type Plain DestinationTestResponse
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]+$`, string(plain.CorrelationId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "CorrelationId", `^[A-Za-z0-9_-]+$`)
+	}
+	if len(plain.CorrelationId) < 8 {
+		return fmt.Errorf("field %s length: must be >= %d", "correlation_id", 8)
+	}
+	if len(plain.CorrelationId) > 64 {
+		return fmt.Errorf("field %s length: must be <= %d", "correlation_id", 64)
+	}
+	if plain.Error != nil && len(*plain.Error) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "error", 1)
+	}
+	if plain.Error != nil && len(*plain.Error) > 300 {
+		return fmt.Errorf("field %s length: must be <= %d", "error", 300)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.GatewayId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "GatewayId", `^[a-z0-9_]+$`)
+	}
+	*j = DestinationTestResponse(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *Destination) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["key"]; raw != nil && !ok {
+		return fmt.Errorf("field key in Destination: required")
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in Destination: required")
+	}
+	type Plain Destination
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.Key)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Key", `^[a-z0-9_]+$`)
+	}
+	*j = Destination(plain)
+	return nil
+}
+
 // One thing a source offers.
 type DiscoveredNode struct {
 	// The address in the protocol's own spelling -- an OPC UA node id, an MQTT topic
@@ -578,6 +764,48 @@ func (j *DiscoveryResponse) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// What the sending service runs: where data can go, and which part of the tree
+// goes there. Compiled by the control API from its tables and delivered retained
+// on config/egress/desired. The rules a generated schema cannot express are in
+// contracts.ValidateEgress.
+type EgressConfig struct {
+	// Destinations corresponds to the JSON schema field "destinations".
+	Destinations []Destination `json:"destinations"`
+
+	// Goes up with every change. A revision at or below the one running is ignored.
+	Revision int `json:"revision"`
+
+	// Routes corresponds to the JSON schema field "routes".
+	Routes []Route `json:"routes"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EgressConfig) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["destinations"]; raw != nil && !ok {
+		return fmt.Errorf("field destinations in EgressConfig: required")
+	}
+	if _, ok := raw["revision"]; raw != nil && !ok {
+		return fmt.Errorf("field revision in EgressConfig: required")
+	}
+	if _, ok := raw["routes"]; raw != nil && !ok {
+		return fmt.Errorf("field routes in EgressConfig: required")
+	}
+	type Plain EgressConfig
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 1 > plain.Revision {
+		return fmt.Errorf("field %s: must be >= %v", "revision", 1)
+	}
+	*j = EgressConfig(plain)
+	return nil
+}
+
 // The product configuration a gateway runs, delivered retained on
 // config/<gateway-id>/desired.
 type GatewayConfig struct {
@@ -642,6 +870,10 @@ type Health struct {
 	// a last will, because a dead service runs nothing and a retained list would go
 	// on claiming it does. An empty array is an answer: loaded nothing.
 	Revisions []string `json:"revisions,omitempty"`
+
+	// What the sending service has to say about each of its routes, keyed by route
+	// key.
+	Routes map[string]RouteHealth `json:"routes,omitempty"`
 
 	// Per-source connection state, keyed by source id. A map, so additionalProperties
 	// carries the value schema.
@@ -1154,6 +1386,57 @@ func (j *MqttConnection) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Another MQTT broker. Each value is published there retained, at QoS 1.
+type MqttDestination struct {
+	// Somebody accepted that this is sent without encryption.
+	AllowUnencrypted bool `json:"allow_unencrypted,omitempty"`
+
+	// Its URL, mqtt:// or mqtts://.
+	Broker string `json:"broker"`
+
+	// PEM of the authority that signed its certificate, when that is a private one.
+	CaCertificate *string `json:"ca_certificate,omitempty"`
+
+	// The password, encrypted with a key only the control API and this service hold.
+	PasswordSealed *string `json:"password_sealed,omitempty"`
+
+	// Put before every topic, without a slash at the end. Absent, the topics are the
+	// same there as here.
+	TopicPrefix *string `json:"topic_prefix,omitempty"`
+
+	// Username corresponds to the JSON schema field "username".
+	Username *string `json:"username,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MqttDestination) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["broker"]; raw != nil && !ok {
+		return fmt.Errorf("field broker in MqttDestination: required")
+	}
+	type Plain MqttDestination
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["allow_unencrypted"]; !ok || v == nil {
+		plain.AllowUnencrypted = false
+	}
+	if matched, _ := regexp.MatchString(`^mqtts?://`, string(plain.Broker)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Broker", `^mqtts?://`)
+	}
+	if plain.PasswordSealed != nil {
+		if matched, _ := regexp.MatchString(`^v1\.[A-Za-z0-9+/]+=*$`, string(*plain.PasswordSealed)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "PasswordSealed", `^v1\.[A-Za-z0-9+/]+=*$`)
+		}
+	}
+	*j = MqttDestination(plain)
+	return nil
+}
+
 // A foreign MQTT broker to collect from. Outbound only: the gateway subscribes to
 // someone else's broker and republishes what it finds into raw/.
 type MqttSettings struct {
@@ -1595,6 +1878,90 @@ func (j *OpcuaSettings) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// A table in a PostgreSQL database. It is created when it is not there.
+type PostgresDestination struct {
+	// Connect without encryption, which somebody accepted. PostgreSQL has no address
+	// that says which, so this is the whole choice.
+	AllowUnencrypted bool `json:"allow_unencrypted,omitempty"`
+
+	// PEM of the authority that signed its certificate, when that is a private one.
+	CaCertificate *string `json:"ca_certificate,omitempty"`
+
+	// Database corresponds to the JSON schema field "database".
+	Database string `json:"database"`
+
+	// Host corresponds to the JSON schema field "host".
+	Host string `json:"host"`
+
+	// The password, encrypted with a key only the control API and this service hold.
+	PasswordSealed *string `json:"password_sealed,omitempty"`
+
+	// Port corresponds to the JSON schema field "port".
+	Port int `json:"port,omitempty"`
+
+	// Its name, after the schema's name and a dot where it is not in the default one.
+	Table string `json:"table,omitempty"`
+
+	// Username corresponds to the JSON schema field "username".
+	Username string `json:"username"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *PostgresDestination) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["database"]; raw != nil && !ok {
+		return fmt.Errorf("field database in PostgresDestination: required")
+	}
+	if _, ok := raw["host"]; raw != nil && !ok {
+		return fmt.Errorf("field host in PostgresDestination: required")
+	}
+	if _, ok := raw["username"]; raw != nil && !ok {
+		return fmt.Errorf("field username in PostgresDestination: required")
+	}
+	type Plain PostgresDestination
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["allow_unencrypted"]; !ok || v == nil {
+		plain.AllowUnencrypted = false
+	}
+	if len(plain.Database) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "database", 1)
+	}
+	if len(plain.Host) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "host", 1)
+	}
+	if plain.PasswordSealed != nil {
+		if matched, _ := regexp.MatchString(`^v1\.[A-Za-z0-9+/]+=*$`, string(*plain.PasswordSealed)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "PasswordSealed", `^v1\.[A-Za-z0-9+/]+=*$`)
+		}
+	}
+	if v, ok := raw["port"]; !ok || v == nil {
+		plain.Port = 5432.0
+	}
+	if 65535 < plain.Port {
+		return fmt.Errorf("field %s: must be <= %v", "port", 65535)
+	}
+	if 1 > plain.Port {
+		return fmt.Errorf("field %s: must be >= %v", "port", 1)
+	}
+	if v, ok := raw["table"]; !ok || v == nil {
+		plain.Table = "uns_values"
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_][a-z0-9_]{0,62}(\.[a-z_][a-z0-9_]{0,62})?$`, string(plain.Table)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Table", `^[a-z_][a-z0-9_]{0,62}(\.[a-z_][a-z0-9_]{0,62})?$`)
+	}
+	if len(plain.Username) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "username", 1)
+	}
+	*j = PostgresDestination(plain)
+	return nil
+}
+
 // One OPC UA value change as published by a gateway to
 // raw/<gateway-id>/<source-id>/<node-id>.
 type RawEnvelope struct {
@@ -1760,6 +2127,178 @@ func (j *RawEnvelope) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s: must be >= %v", "seq", 1)
 	}
 	*j = RawEnvelope(plain)
+	return nil
+}
+
+// Which part of the tree goes to which destination, and how. Everything is
+// required: an optional `enabled` that is false, or an interval of 0, is left out
+// when Go writes the document and would be read back as the default.
+type Route struct {
+	// Send as soon as this many values wait.
+	BatchSize int `json:"batch_size"`
+
+	// The key of the destination it sends to.
+	Destination string `json:"destination"`
+
+	// Off, it takes nothing new and keeps what already waits.
+	Enabled bool `json:"enabled"`
+
+	// An MQTT topic filter below the site.
+	Filter string `json:"filter"`
+
+	// envelope is this platform's own message. flat is path, value, ts and quality. A
+	// PostgreSQL destination has columns and ignores it.
+	Format RouteFormat `json:"format"`
+
+	// Send as soon as the oldest value has waited this long.
+	IntervalMs int `json:"interval_ms"`
+
+	// Names the route's queue on disk, so a key is never used for a second route.
+	Key string `json:"key"`
+}
+
+type RouteFormat string
+
+const RouteFormatEnvelope RouteFormat = "envelope"
+const RouteFormatFlat RouteFormat = "flat"
+
+var enumValues_RouteFormat = []interface{}{
+	"envelope",
+	"flat",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RouteFormat) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_RouteFormat {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_RouteFormat, v)
+	}
+	*j = RouteFormat(v)
+	return nil
+}
+
+type RouteHealth struct {
+	// When the destination last accepted something, since this service started.
+	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
+
+	// Messages lost because the queue reached its limit.
+	Dropped int `json:"dropped"`
+
+	// What the destination or the network said on the last attempt. Never holds a
+	// password or a webhook's address.
+	Error *string `json:"error,omitempty"`
+
+	// When the attempts began to fail. Absent while they succeed.
+	FailingSince *time.Time `json:"failing_since,omitempty"`
+
+	// When the oldest of them arrived here. Absent when none waits.
+	Oldest *time.Time `json:"oldest,omitempty"`
+
+	// Messages the destination refused while accepting others. They are not sent
+	// again.
+	SetAside int `json:"set_aside"`
+
+	// Messages on disk that the destination has not accepted yet.
+	Waiting int `json:"waiting"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RouteHealth) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["dropped"]; raw != nil && !ok {
+		return fmt.Errorf("field dropped in RouteHealth: required")
+	}
+	if _, ok := raw["set_aside"]; raw != nil && !ok {
+		return fmt.Errorf("field set_aside in RouteHealth: required")
+	}
+	if _, ok := raw["waiting"]; raw != nil && !ok {
+		return fmt.Errorf("field waiting in RouteHealth: required")
+	}
+	type Plain RouteHealth
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.Dropped {
+		return fmt.Errorf("field %s: must be >= %v", "dropped", 0)
+	}
+	if plain.Error != nil && len(*plain.Error) > 300 {
+		return fmt.Errorf("field %s length: must be <= %d", "error", 300)
+	}
+	if 0 > plain.SetAside {
+		return fmt.Errorf("field %s: must be >= %v", "set_aside", 0)
+	}
+	if 0 > plain.Waiting {
+		return fmt.Errorf("field %s: must be >= %v", "waiting", 0)
+	}
+	*j = RouteHealth(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *Route) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["batch_size"]; raw != nil && !ok {
+		return fmt.Errorf("field batch_size in Route: required")
+	}
+	if _, ok := raw["destination"]; raw != nil && !ok {
+		return fmt.Errorf("field destination in Route: required")
+	}
+	if _, ok := raw["enabled"]; raw != nil && !ok {
+		return fmt.Errorf("field enabled in Route: required")
+	}
+	if _, ok := raw["filter"]; raw != nil && !ok {
+		return fmt.Errorf("field filter in Route: required")
+	}
+	if _, ok := raw["format"]; raw != nil && !ok {
+		return fmt.Errorf("field format in Route: required")
+	}
+	if _, ok := raw["interval_ms"]; raw != nil && !ok {
+		return fmt.Errorf("field interval_ms in Route: required")
+	}
+	if _, ok := raw["key"]; raw != nil && !ok {
+		return fmt.Errorf("field key in Route: required")
+	}
+	type Plain Route
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 1000 < plain.BatchSize {
+		return fmt.Errorf("field %s: must be <= %v", "batch_size", 1000)
+	}
+	if 1 > plain.BatchSize {
+		return fmt.Errorf("field %s: must be >= %v", "batch_size", 1)
+	}
+	if len(plain.Filter) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "filter", 1)
+	}
+	if 3600000 < plain.IntervalMs {
+		return fmt.Errorf("field %s: must be <= %v", "interval_ms", 3600000)
+	}
+	if 0 > plain.IntervalMs {
+		return fmt.Errorf("field %s: must be >= %v", "interval_ms", 0)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9_]+$`, string(plain.Key)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Key", `^[a-z0-9_]+$`)
+	}
+	*j = Route(plain)
 	return nil
 }
 
@@ -1980,5 +2519,93 @@ func (j *UnsEnvelope) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s length: must be >= %d", "source", 1)
 	}
 	*j = UnsEnvelope(plain)
+	return nil
+}
+
+// An HTTP address that takes a POST of a JSON list.
+type WebhookDestination struct {
+	// Somebody accepted that this is sent without encryption.
+	AllowUnencrypted bool `json:"allow_unencrypted,omitempty"`
+
+	// PEM of the authority that signed its certificate, when that is a private one.
+	CaCertificate *string `json:"ca_certificate,omitempty"`
+
+	// The password or the token, encrypted with a key only the control API and this
+	// service hold.
+	PasswordSealed *string `json:"password_sealed,omitempty"`
+
+	// basic sends the username and the password; bearer sends the password as a
+	// token.
+	SignIn WebhookDestinationSignIn `json:"sign_in,omitempty"`
+
+	// The whole address. In many services it is itself the secret, so it is never
+	// logged.
+	Url string `json:"url"`
+
+	// Username corresponds to the JSON schema field "username".
+	Username *string `json:"username,omitempty"`
+}
+
+type WebhookDestinationSignIn string
+
+const WebhookDestinationSignInBasic WebhookDestinationSignIn = "basic"
+const WebhookDestinationSignInBearer WebhookDestinationSignIn = "bearer"
+const WebhookDestinationSignInNone WebhookDestinationSignIn = "none"
+
+var enumValues_WebhookDestinationSignIn = []interface{}{
+	"none",
+	"basic",
+	"bearer",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WebhookDestinationSignIn) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WebhookDestinationSignIn {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WebhookDestinationSignIn, v)
+	}
+	*j = WebhookDestinationSignIn(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WebhookDestination) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["url"]; raw != nil && !ok {
+		return fmt.Errorf("field url in WebhookDestination: required")
+	}
+	type Plain WebhookDestination
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["allow_unencrypted"]; !ok || v == nil {
+		plain.AllowUnencrypted = false
+	}
+	if plain.PasswordSealed != nil {
+		if matched, _ := regexp.MatchString(`^v1\.[A-Za-z0-9+/]+=*$`, string(*plain.PasswordSealed)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "PasswordSealed", `^v1\.[A-Za-z0-9+/]+=*$`)
+		}
+	}
+	if v, ok := raw["sign_in"]; !ok || v == nil {
+		plain.SignIn = "none"
+	}
+	if matched, _ := regexp.MatchString(`^https?://`, string(plain.Url)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Url", `^https?://`)
+	}
+	*j = WebhookDestination(plain)
 	return nil
 }

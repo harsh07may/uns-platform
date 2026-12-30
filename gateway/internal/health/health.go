@@ -376,27 +376,50 @@ func Run(
 	sources func() map[string]SourceState,
 	configRevision func() int,
 ) error {
-	publishHealth := func() {
-		payload, err := OnlinePayload(gatewayID, m, sources(), configRevision())
-		if err != nil {
-			return
+	go Every(ctx, window, func() {
+		if payload, err := json.Marshal(m.Snapshot()); err == nil {
+			_ = pub.Publish(ctx, MetricsTopic(gatewayID), payload, false)
 		}
-		_ = pub.Publish(ctx, Topic(gatewayID), payload, true)
-	}
-	publishMetrics := func() {
-		payload, err := json.Marshal(m.Snapshot())
-		if err != nil {
-			return
-		}
-		_ = pub.Publish(ctx, MetricsTopic(gatewayID), payload, false)
-	}
+	})
+	return Keep(ctx, pub, gatewayID,
+		func() ([]byte, error) { return OnlinePayload(gatewayID, m, sources(), configRevision()) },
+		func() string { return fingerprint(sources()) })
+}
 
+// Every calls f each time the interval has passed, until ctx ends.
+func Every(ctx context.Context, interval time.Duration, f func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			f()
+		}
+	}
+}
+
+// Keep publishes a service's health for as long as ctx lives: at the start,
+// every ten seconds, and soon after state says something new.
+func Keep(
+	ctx context.Context,
+	pub Publisher,
+	serviceID string,
+	payload func() ([]byte, error),
+	state func() string,
+) error {
+	publishHealth := func() {
+		if b, err := payload(); err == nil {
+			_ = pub.Publish(ctx, Topic(serviceID), b, true)
+		}
+	}
+	last := state()
 	publishHealth()
-	last := fingerprint(sources())
 
 	ticker := time.NewTicker(window)
 	defer ticker.Stop()
-	// Source state is polled far more often than the ten-second report so a
+	// The state is polled far more often than the ten-second report so a
 	// change is announced promptly.
 	changes := time.NewTicker(250 * time.Millisecond)
 	defer changes.Stop()
@@ -406,13 +429,12 @@ func Run(
 		case <-ctx.Done():
 			return nil
 		case <-changes.C:
-			if now := fingerprint(sources()); now != last {
+			if now := state(); now != last {
 				last = now
 				publishHealth()
 			}
 		case <-ticker.C:
 			publishHealth()
-			publishMetrics()
 		}
 	}
 }

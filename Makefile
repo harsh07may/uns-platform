@@ -160,8 +160,8 @@ testserver-image:
 gateway-image:
 	cd gateway && CGO_ENABLED=0 go build -trimpath \
 		-ldflags "-s -w -X uns/gateway/internal/health.Version=$(VERSION)" \
-		-o build/gateway ./cmd/gateway
-	$(COMPOSE) build gateway
+		-o build/ ./cmd/gateway ./cmd/egress
+	$(COMPOSE) build gateway egress
 
 historian-image:
 	cd engine && cargo build --release -p historian

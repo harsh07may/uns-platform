@@ -804,7 +804,7 @@ button { color: inherit; }
 /* --- fields ------------------------------------------------------------- */
 
 .field__input,
-.door__field input, .door__field select,
+.door__field input, .door__field select, .door__field textarea,
 .admin select, .admin__secret {
   width: 100%;
   min-width: 0;
@@ -1174,6 +1174,11 @@ button { color: inherit; }
 .nothing p { max-width: 48ch; color: var(--muted); }
 
 .wizard { width: 100%; max-width: 760px; margin: 0 auto; }
+
+/* The catalog's own tree, small enough to stand in a form. */
+.whattosend { overflow: hidden; border: 1px solid var(--border-strong); border-radius: var(--radius-ctl); }
+.whattosend .namespace { max-height: 340px; border: 0; }
+.door__field textarea { height: auto; padding: 8px 10px; font-family: var(--mono); font-size: 12px; resize: vertical; }
 
 .steps { display: flex; gap: 8px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
 .steps li { flex: 1 1 0; padding-top: 8px; border-top: 3px solid var(--border); font-size: 13px; color: var(--muted); counter-increment: step; }

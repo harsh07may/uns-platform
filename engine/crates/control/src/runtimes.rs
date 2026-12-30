@@ -7,7 +7,6 @@
 //! copies of both, so it can say "desired 7, reported 6, last report 40 s ago"
 //! rather than pretending.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -191,26 +190,11 @@ pub fn lagging(state: &crate::cache::Cache) -> (u64, u64) {
     (behind, silent)
 }
 
-/// Which ids in the cache are gateways.
-///
-/// `_meta/` carries the historian's and the engine's health too, so health
-/// alone does not identify a gateway. An id is a gateway if it has published
-/// configuration or reported on some -- which is the cost the design accepted
-/// of having no gateway registry, and it is stated in `GET`'s own response.
-fn gateway_ids(state: &crate::cache::Cache) -> BTreeSet<String> {
-    state
-        .desired
-        .keys()
-        .chain(state.reported.keys())
-        .cloned()
-        .collect()
-}
-
 // --- handlers --------------------------------------------------------------
 
 pub async fn list(State(s): State<Arc<AppState>>) -> Response {
     let cache = s.cache.read().await;
-    let ids = gateway_ids(&cache);
+    let ids = cache.gateway_ids();
     let list: Vec<Value> = ids
         .iter()
         .map(|id| {

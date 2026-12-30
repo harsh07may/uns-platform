@@ -17,6 +17,8 @@ name: uns-platform
 x-secrets:
   edge: &edge-secrets
     { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: edge } }
+  egress: &egress-secrets
+    { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: egress } }
   historian: &historian-secrets
     { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: historian } }
   modelling: &modelling-secrets
@@ -43,6 +45,7 @@ services:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - { type: volume, source: state, target: /secrets, read_only: true, volume: { subpath: broker } }
       - mosquitto-data:/mosquitto/data
+    networks: [default, outside]
     depends_on:
       init:
         condition: service_completed_successfully
@@ -99,6 +102,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/release/gateway.Dockerfile
+      target: gateway
       args:
         VERSION: ${UNS_VERSION:-dev}
     restart: unless-stopped
@@ -121,6 +125,42 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9101/healthz >/dev/null"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+      start_period: 5s
+
+  # Sends what somebody chose to send to other systems. It connects to whatever
+  # address a person types, so it is on a network of its own with the broker:
+  # from here there is no way to the database or to the control API.
+  egress:
+    build:
+      context: ..
+      dockerfile: deploy/release/gateway.Dockerfile
+      target: egress
+      args:
+        VERSION: ${UNS_VERSION:-dev}
+    restart: unless-stopped
+    environment:
+      GW_ID: egress
+      GW_MQTT_URL: mqtts://mosquitto:8883
+      GW_CA: /secrets/ca.crt
+      GW_CERT: /secrets/tls.crt
+      GW_KEY: /secrets/tls.key
+      GW_DATA_DIR: /var/lib/uns-egress
+      GW_METRICS_ADDR: ":9106"
+      SITE: ${SITE:-plant-1}
+    volumes:
+      - *egress-secrets
+      - egress-data:/var/lib/uns-egress
+    networks: [outside]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      mosquitto:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9106/healthz >/dev/null"]
       interval: 2s
       timeout: 3s
       retries: 45
@@ -335,6 +375,10 @@ services:
       retries: 30
       start_period: 5s
 
+# Only egress and the broker are on this one: see egress.
+networks:
+  outside:
+
 volumes:
   # Certificates and passwords. Losing it locks the platform out of its own
   # database, so back it up with timescale-data.
@@ -342,3 +386,4 @@ volumes:
   timescale-data:
   mosquitto-data:
   edge-data:
+  egress-data:

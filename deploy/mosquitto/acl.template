@@ -45,6 +45,13 @@ topic read _meta/+/metrics
 topic write @SITE@/#
 topic write _meta/modelling/#
 
+# The sending service. It reads the modelled tree and nothing else of what the
+# plant produces: what leaves the plant is what somebody modelled. Its own
+# configuration, health and answers are covered by the patterns above, which
+# also let it write raw/egress/#: control gives no runtime that name.
+user egress
+topic read @SITE@/#
+
 # The control API. It reads the retained gateway configuration and every
 # service's health, and writes only the two things marked below.
 user control

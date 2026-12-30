@@ -132,11 +132,16 @@ func credentials(username, sealed, passwordEnv *string) error {
 	return nil
 }
 
-// LoadLastGood reads the cached configuration, returning (nil, nil) when there
-// is none. A cache that exists but does not parse is an error: treating it as
-// absent would leave the gateway idle and silent about why.
+// LoadLastGood reads the gateway's cached configuration. See Document.Load.
 func LoadLastGood(dataDir string) (*contracts.GatewayConfig, error) {
-	path := filepath.Join(dataDir, lastGoodName)
+	return Document[contracts.GatewayConfig]{Dir: dataDir, Parse: Parse}.Load()
+}
+
+// Load reads the cached configuration, returning (nil, nil) when there is
+// none. A cache that exists but does not parse is an error: treating it as
+// absent would leave the program idle and silent about why.
+func (d Document[C]) Load() (*C, error) {
+	path := filepath.Join(d.Dir, lastGoodName)
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -144,18 +149,23 @@ func LoadLastGood(dataDir string) (*contracts.GatewayConfig, error) {
 		}
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	c, err := Parse(b)
+	c, err := d.Parse(b)
 	if err != nil {
 		return nil, fmt.Errorf("cached configuration %s: %w", path, err)
 	}
 	return c, nil
 }
 
-// SaveLastGood writes the configuration to the cache atomically: into a temp
-// file in the same directory, fsynced, then renamed over the old one. A crash
-// at any point leaves either the previous configuration or the new one, never
-// a partial file.
+// SaveLastGood caches the gateway's configuration. See save.
 func SaveLastGood(dataDir string, c *contracts.GatewayConfig) error {
+	return save(dataDir, c)
+}
+
+// save writes a configuration to the cache atomically: into a temp file in the
+// same directory, fsynced, then renamed over the old one. A crash at any point
+// leaves either the previous configuration or the new one, never a partial
+// file.
+func save[C any](dataDir string, c *C) error {
 	if c == nil {
 		return errors.New("no configuration to save")
 	}

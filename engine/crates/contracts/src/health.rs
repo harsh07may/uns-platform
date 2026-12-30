@@ -66,6 +66,13 @@ pub mod error {
 #[doc = "      },"]
 #[doc = "      \"uniqueItems\": true"]
 #[doc = "    },"]
+#[doc = "    \"routes\": {"]
+#[doc = "      \"description\": \"What the sending service has to say about each of its routes, keyed by route key.\","]
+#[doc = "      \"type\": \"object\","]
+#[doc = "      \"additionalProperties\": {"]
+#[doc = "        \"$ref\": \"#/$defs/routeHealth\""]
+#[doc = "      }"]
+#[doc = "    },"]
 #[doc = "    \"sources\": {"]
 #[doc = "      \"description\": \"Per-source connection state, keyed by source id. A map, so additionalProperties carries the value schema.\","]
 #[doc = "      \"type\": \"object\","]
@@ -107,6 +114,12 @@ pub struct Health {
     #[doc = "Model revisions this service has loaded and is running, in load order. The modelling engine takes up a newly activated revision a moment later and refuses one it cannot run, so a revision marked active in the database may not be the one running; this is the only thing that says which is. Absent means the service does not answer the question -- a gateway never does, and neither does a last will, because a dead service runs nothing and a retained list would go on claiming it does. An empty array is an answer: loaded nothing."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub revisions: ::std::option::Option<Vec<HealthRevisionsItem>>,
+    #[doc = "What the sending service has to say about each of its routes, keyed by route key."]
+    #[serde(
+        default,
+        skip_serializing_if = ":: std :: collections :: HashMap::is_empty"
+    )]
+    pub routes: ::std::collections::HashMap<::std::string::String, RouteHealth>,
     #[doc = "Per-source connection state, keyed by source id. A map, so additionalProperties carries the value schema."]
     #[serde(
         default,
@@ -338,6 +351,161 @@ impl ::std::convert::TryFrom<::std::string::String> for HealthVersion {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for HealthVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`RouteHealth`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"title\": \"RouteHealth\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"dropped\","]
+#[doc = "    \"set_aside\","]
+#[doc = "    \"waiting\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"delivered_at\": {"]
+#[doc = "      \"description\": \"When the destination last accepted something, since this service started.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"format\": \"date-time\""]
+#[doc = "    },"]
+#[doc = "    \"dropped\": {"]
+#[doc = "      \"description\": \"Messages lost because the queue reached its limit.\","]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"minimum\": 0.0"]
+#[doc = "    },"]
+#[doc = "    \"error\": {"]
+#[doc = "      \"description\": \"What the destination or the network said on the last attempt. Never holds a password or a webhook's address.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"maxLength\": 300"]
+#[doc = "    },"]
+#[doc = "    \"failing_since\": {"]
+#[doc = "      \"description\": \"When the attempts began to fail. Absent while they succeed.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"format\": \"date-time\""]
+#[doc = "    },"]
+#[doc = "    \"oldest\": {"]
+#[doc = "      \"description\": \"When the oldest of them arrived here. Absent when none waits.\","]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"format\": \"date-time\""]
+#[doc = "    },"]
+#[doc = "    \"set_aside\": {"]
+#[doc = "      \"description\": \"Messages the destination refused while accepting others. They are not sent again.\","]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"minimum\": 0.0"]
+#[doc = "    },"]
+#[doc = "    \"waiting\": {"]
+#[doc = "      \"description\": \"Messages on disk that the destination has not accepted yet.\","]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"minimum\": 0.0"]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RouteHealth {
+    #[doc = "When the destination last accepted something, since this service started."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub delivered_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+    #[doc = "Messages lost because the queue reached its limit."]
+    pub dropped: u64,
+    #[doc = "What the destination or the network said on the last attempt. Never holds a password or a webhook's address."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub error: ::std::option::Option<RouteHealthError>,
+    #[doc = "When the attempts began to fail. Absent while they succeed."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub failing_since: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+    #[doc = "When the oldest of them arrived here. Absent when none waits."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub oldest: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+    #[doc = "Messages the destination refused while accepting others. They are not sent again."]
+    pub set_aside: u64,
+    #[doc = "Messages on disk that the destination has not accepted yet."]
+    pub waiting: u64,
+}
+impl ::std::convert::From<&RouteHealth> for RouteHealth {
+    fn from(value: &RouteHealth) -> Self {
+        value.clone()
+    }
+}
+#[doc = "What the destination or the network said on the last attempt. Never holds a password or a webhook's address."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"What the destination or the network said on the last attempt. Never holds a password or a webhook's address.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"maxLength\": 300"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct RouteHealthError(::std::string::String);
+impl ::std::ops::Deref for RouteHealthError {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<RouteHealthError> for ::std::string::String {
+    fn from(value: RouteHealthError) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&RouteHealthError> for RouteHealthError {
+    fn from(value: &RouteHealthError) -> Self {
+        value.clone()
+    }
+}
+impl ::std::str::FromStr for RouteHealthError {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 300usize {
+            return Err("longer than 300 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for RouteHealthError {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for RouteHealthError {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RouteHealthError {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for RouteHealthError {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,

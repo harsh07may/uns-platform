@@ -13,7 +13,7 @@ contents() { (cd "$STATE" && find . -type f ! -name acl -exec sha256sum {} + | s
 
 all_files=(
     broker/{ca.crt,server.crt,server.key,broker.crt,broker.key,acl}
-    {edge,historian,modelling,control}/{ca.crt,tls.crt,tls.key}
+    {edge,egress,historian,modelling,control}/{ca.crt,tls.crt,tls.key}
     {db,historian,modelling,control,grafana}/db-password
     control/bootstrap-token grafana/admin-password
 )
@@ -21,7 +21,7 @@ all_files=(
 # Every certificate is signed by the CA beside it and matches its own key.
 certificates_work() {
     local crt key
-    for crt in "$STATE"/{edge,historian,modelling,control}/tls.crt "$STATE"/broker/{server,broker}.crt; do
+    for crt in "$STATE"/{edge,egress,historian,modelling,control}/tls.crt "$STATE"/broker/{server,broker}.crt; do
         key=${crt%.crt}.key
         openssl verify -CAfile "${crt%/*}/ca.crt" "$crt" >/dev/null 2>&1 || { echo "$crt is not signed by its CA"; return 1; }
         [[ "$(openssl x509 -in "$crt" -noout -pubkey)" == "$(openssl pkey -in "$key" -pubout)" ]] ||
@@ -70,6 +70,27 @@ completes_a_half_finished_run() {
         [[ "$(cat "$STATE/$f/db-password")" == "$password" ]] || fail "$f has a different database password"
     done
     certificates_work || fail "certificates"
+}
+
+# An install from before there was a sending service, when it is updated.
+egress_joins_an_install_without_it() {
+    init SITE=plant-1 CLIENTS="edge historian modelling control broker" >/dev/null || fail "first run"
+    [[ ! -e "$STATE/egress" ]] || fail "the first run made egress already, so this tests nothing"
+    local before added; before=$(contents)
+    init SITE=plant-1 >/dev/null || fail "second run"
+    local gone; gone=$(comm -23 <(sort <<< "$before") <(contents | sort))
+    # openssl's own note of the last serial number is the one thing that moves.
+    [[ -z "$(grep -v ' ./pki/ca.srl$' <<< "$gone")" ]] || fail "changed: $gone"
+    added=$(cd "$STATE" && ls egress | tr '\n' ' ')
+    [[ "$added" == "ca.crt password-key tls.crt tls.key " ]] || fail "egress has $added"
+    cmp -s "$STATE/egress/password-key" "$STATE/control/password-key" || fail "egress has another key"
+    certificates_work || fail "certificates"
+}
+
+egress_reads_the_site_and_writes_nothing_in_it() {
+    init SITE=a >/dev/null || fail "init failed"
+    local rules; rules=$(sed -n '/^user egress$/,/^user /{/^topic/p}' "$STATE/broker/acl")
+    [[ "$rules" == "topic read a/#" ]] || fail "egress may: $rules"
 }
 
 a_new_ca_reissues_every_certificate() {
@@ -142,7 +163,8 @@ the_password_key_is_shared_with_runtimes_only() {
     [[ "$(cat "$STATE/edge/password-key")" == "$key" ]] || fail "edge has another key"
 }
 
-tests=(the_password_key_is_shared_with_runtimes_only creates_every_file second_run_changes_nothing completes_a_half_finished_run
+tests=(egress_joins_an_install_without_it egress_reads_the_site_and_writes_nothing_in_it
+    the_password_key_is_shared_with_runtimes_only creates_every_file second_run_changes_nothing completes_a_half_finished_run
     a_new_ca_reissues_every_certificate refuses_a_bad_site acl_follows_site
     says_why_openssl_failed given_secrets_are_used ca_key_stays_private)
 pids=()

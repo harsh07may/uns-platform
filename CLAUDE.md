@@ -101,6 +101,13 @@ with zero KPIs.
   half-added. Still the biggest gap against MaestroHub, which ships hundreds of
   drivers — but the seam is now proven by three protocols rather than argued
   for by one.
+- **Data goes out as values, to three kinds of system.** Since Phase 3 a person
+  sends a folder of the tree to a webhook, a PostgreSQL database or another
+  MQTT broker under **Integrations**: a *destination* and a *route*, served
+  under `/v1/destinations` and `/v1/routes` and carried out by `egress`, a
+  second program in `gateway/` that shares the disk queue. It delivers at least
+  once, one queue per route, so one system being away delays only its own.
+  Events are not sent, there is no Kafka, and there is no choice of fields.
 - **No standards-based models.** MaestroHub is sold on OPC Companion Specs,
   CESMII and AAS. We have our own tree and envelope. Not on the roadmap yet,
   and arguably should be.

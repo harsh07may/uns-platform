@@ -2,8 +2,11 @@
 //! Message contracts generated from schemas/*.schema.json.
 
 pub mod config_reported;
+pub mod destination_test_request;
+pub mod destination_test_response;
 pub mod discovery_request;
 pub mod discovery_response;
+pub mod egress_config;
 pub mod gateway_config;
 pub mod health;
 pub mod metrics;

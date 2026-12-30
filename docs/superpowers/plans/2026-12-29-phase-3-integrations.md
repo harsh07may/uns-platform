@@ -111,12 +111,12 @@ New Go code is in the `gateway` module, because it uses `internal/buffer` and `i
 
 **Produces:** `egress-config`: `revision`, `destinations[] {key, kind, mqtt | webhook | postgres}`, `routes[] {key, destination, filter, format: "envelope" | "flat", batch_size, interval_ms, enabled}`; both arrays required. `health.routes`: a map by route key of `{waiting, oldest, delivered_at, failing_since, error, set_aside, dropped}`, where `waiting`, `set_aside` and `dropped` are required.
 
-- [ ] Go 1.26 in the two `go.mod` files, the Dockerfile and the README, in a commit of its own with every existing Go test passing
-- [ ] Failing tests in `deploy/init/test.sh`: a state directory made without `egress` gains `egress/{ca.crt,tls.crt,tls.key,password-key}` and nothing that was there changes; the access rules let `egress` read `<site>/#` and write nothing in it
-- [ ] The service: volume `egress-data`, network `outside` shared only with the broker, health published every 10 s and on change, reported configuration
-- [ ] `TestCleanInstall`: egress is healthy, sees only its own secrets, and cannot resolve `timescale` or `control`
-- [ ] Mutation: put egress on the default network
-- [ ] Commit
+- [x] Go 1.26 in the two `go.mod` files, the Dockerfile and the README, in a commit of its own with every existing Go test passing
+- [x] Failing tests in `deploy/init/test.sh`: a state directory made without `egress` gains `egress/{ca.crt,tls.crt,tls.key,password-key}` and nothing that was there changes; the access rules let `egress` read `<site>/#` and write nothing in it
+- [x] The service: volume `egress-data`, network `outside` shared only with the broker, health published every 10 s and on change, reported configuration
+- [x] `TestCleanInstall`: egress is healthy, sees only its own secrets, and cannot resolve `timescale` or `control`
+- [x] Mutation: put egress on the default network
+- [x] Commit
 
 ### Task B2: one route delivers
 
@@ -141,10 +141,10 @@ type Refused struct{ Err error } // it read the message and said no to it; any o
 
 A worker sends when `batch_size` messages wait or the oldest has waited `interval_ms` (defaults 100 and 1000; limits 1 to 1000, and 0 to 3 600 000). One batch at a time, 30 s for each. After a failure it waits 1 s, doubling to 30 s. A `Refused` batch is halved until the refused messages are found, then D5 applies; with fewer than 10 in the batch it looks at up to 10 waiting messages, so that a batch size of 1 works too.
 
-- [ ] Failing tests with a destination made for the test: `a down destination loses nothing and keeps order`; `waiting messages survive a restart`; `one refused message is set aside and the rest arrive`; `a destination that refuses everything loses nothing` (Review Focus 2); `a batch size of one gets past a refused message`; `the interval sends a part-full batch`; `an off route keeps what waits and sends it when it is on again`; `the counts survive a restart`
-- [ ] Implement; `go test -race`
-- [ ] Mutations: acknowledge before sending; set aside without another being accepted; reset the wait after each failure
-- [ ] Commit
+- [x] Failing tests with a destination made for the test: `a down destination loses nothing and keeps order`; `waiting messages survive a restart`; `one refused message is set aside and the rest arrive`; `a destination that refuses everything loses nothing` (Review Focus 2); `a batch size of one gets past a refused message`; `the interval sends a part-full batch`; `an off route keeps what waits and sends it when it is on again`; `the counts survive a restart`
+- [x] Implement; `go test -race`
+- [x] Mutations: acknowledge before sending; set aside without another being accepted; reset the wait after each failure
+- [x] Commit
 
 ### Task B3: the formats and three destinations
 
@@ -167,10 +167,10 @@ CREATE TABLE IF NOT EXISTS uns_values (
 
 `number` holds numbers, and 1 or 0 for yes and no; `text` holds text; a message without `seq` is stored as 0. The table name is one or two identifiers matching `^[a-z_][a-z0-9_]{0,62}$`.
 
-- [ ] Failing tests: 9223372036854775807 arrives exactly in each format and in `number`; a null value and a stale one keep their quality; an events topic is not a value (D7); a cleared topic (Review Focus 3); a batch sent twice is stored once; text holding `\u0000` is refused and its neighbours are stored; 401, 404, a redirect and a missing table are the destination's trouble, not the message's; `Check` on PostgreSQL finds a missing right to insert and leaves no table behind; an unencrypted address is refused unless accepted; a private authority's certificate is accepted when given and refused when not
-- [ ] Implement. The PostgreSQL tests are tagged `integration` and use the test database container
-- [ ] Mutations: read values as `float64`; treat 401 as `Refused`; drop `ON CONFLICT`
-- [ ] Commit
+- [x] Failing tests: 9223372036854775807 arrives exactly in each format and in `number`; a null value and a stale one keep their quality; an events topic is not a value (D7); a cleared topic (Review Focus 3); a batch sent twice is stored once; text holding `\u0000` is refused and its neighbours are stored; 401, 404, a redirect and a missing table are the destination's trouble, not the message's; `Check` on PostgreSQL finds a missing right to insert and leaves no table behind; an unencrypted address is refused unless accepted; a private authority's certificate is accepted when given and refused when not
+- [x] Implement. The PostgreSQL tests are tagged `integration` and use the test database container
+- [x] Mutations: read values as `float64`; treat 401 as `Refused`; drop `ON CONFLICT`
+- [x] Commit
 
 ### Task B4: taking messages in
 
@@ -178,10 +178,10 @@ CREATE TABLE IF NOT EXISTS uns_values (
 
 **Produces:** `Service.Apply(cfg) error` and `Service.Take(msg)`. Messages are written in groups of up to 500 or 100 ms, one write per route and group.
 
-- [ ] Failing tests against a real mosquitto: `a message is acknowledged only once it is on disk`; `messages that arrive before the configuration go to the routes of the last one` (Review Focus 1: the last good configuration is kept on disk and loaded first); `a new route gets current values and the others do not get them again`; `a lost session gives every route the current values`; `two overlapping routes each get one copy`; `a deleted route's queue is removed, an off one's is kept`; `a configuration that is not valid changes nothing`; `a full disk stops acknowledging`
-- [ ] Implement. egress answers Test on `discover/egress/request` and `/response`, with its own two schemas, `destination-test-request` and `destination-test-response {gateway_id, correlation_id, ok, error}`, so that control's existing `Pending` matches the answers
-- [ ] Mutations: acknowledge first; skip loading the last configuration
-- [ ] Commit
+- [x] Failing tests against a real mosquitto: `a message is acknowledged only once it is on disk`; `messages that arrive before the configuration go to the routes of the last one` (Review Focus 1: the last good configuration is kept on disk and loaded first); `a new route gets current values and the others do not get them again`; `a lost session gives every route the current values`; `two overlapping routes each get one copy`; `a deleted route's queue is removed, an off one's is kept`; `a configuration that is not valid changes nothing`; `a full disk stops acknowledging`
+- [x] Implement. egress answers Test on `discover/egress/request` and `/response`, with its own two schemas, `destination-test-request` and `destination-test-response {gateway_id, correlation_id, ok, error}`, so that control's existing `Pending` matches the answers
+- [x] Mutations: acknowledge first; skip loading the last configuration
+- [x] Commit
 
 ### Task B5: control
 
@@ -196,19 +196,19 @@ CREATE TABLE IF NOT EXISTS uns_values (
 
 A route's status is one of `off`, `pending`, `refused`, `not_running` (egress is silent), `failing` (with the reason and since when), `catching_up` (the oldest has waited 30 s longer than its interval) and `sending`. Beside it: `waiting`, `delay_s`, `delivered_at`, `set_aside`, `dropped`.
 
-- [ ] Failing tests: every compiled document validates; both tables are read and `wanted` marked in one statement each, as for connections; a stale `version` answers 409; a filter outside the site, or with `#` or `+` in the wrong place, is refused; deleting a destination that routes use answers 409 with their names, and with `?confirm=true` deletes both; the password must be typed again when the address changes, for saving and for Test (Review Focus 5); correcting an address keeps the route's key, and with it its queue (Review Focus 2); a viewer and the audit trail see only a webhook's host (D9); one test per status, in the order above
-- [ ] Failing tests for "not a runtime": `egress` is not in `/v1/runtimes` or the overview's runtimes, is not sent a runtime's document, and no device can be given it as a runtime
-- [ ] Implement
-- [ ] Mutations: leave `egress` in `unpublished`; return the whole address to a viewer
-- [ ] Commit
+- [x] Failing tests: every compiled document validates; both tables are read and `wanted` marked in one statement each, as for connections; a stale `version` answers 409; a filter outside the site, or with `#` or `+` in the wrong place, is refused; deleting a destination that routes use answers 409 with their names, and with `?confirm=true` deletes both; the password must be typed again when the address changes, for saving and for Test (Review Focus 5); correcting an address keeps the route's key, and with it its queue (Review Focus 2); a viewer and the audit trail see only a webhook's host (D9); one test per status, in the order above
+- [x] Failing tests for "not a runtime": `egress` is not in `/v1/runtimes` or the overview's runtimes, is not sent a runtime's document, and no device can be given it as a runtime
+- [x] Implement
+- [x] Mutations: leave `egress` in `unpublished`; return the whole address to a viewer
+- [x] Commit
 
 ### Task B6: the outage, for real
 
 **Files:** `e2e/integrations_test.go`, `deploy/compose.test.yml`.
 
-- [ ] `TestAnOutageLosesNothing`: over the API, route `demo/lab/#` to a webhook on the host and to a second database on the test server (the test stack alone puts egress on the default network for this). Stop the webhook, keep values coming, restart egress in the middle, start the webhook again. Both hold every `(topic, ts, seq)` that history has for that time; the database's route never fell behind
-- [ ] It fails when the worker acknowledges before sending
-- [ ] Commit
+- [x] `TestAnOutageLosesNothing`: over the API, route `demo/lab/#` to a webhook on the host and to a second database on the test server (the test stack alone puts egress on the default network for this). Stop the webhook, keep values coming, restart egress in the middle, start the webhook again. Both hold every `(topic, ts, seq)` that history has for that time; the database's route never fell behind
+- [x] It fails when the worker acknowledges before sending
+- [x] Commit
 
 ## Part C: the console
 
@@ -218,17 +218,17 @@ A route's status is one of `off`, `pending`, `refused`, `not_running` (egress is
 
 Addresses: `/integrations`, `/integrations/new`, `/integrations/routes/{id}`, `/integrations/destinations/{id}`. The sidebar link is under Lines.
 
-- [ ] Failing tests in `integration.ts`: what each kind asks for and its defaults; the address as typed, read the way a device's is; problems beside their fields; `filterOf(folder | tag)`; how many tags a filter covers now; a word and colour for each status; the delay in words; reasons in plain words, sharing `plainly`
-- [ ] The list. Each route: name, what it sends, where to, state, delay, waiting, last error. Below it, the destinations. Empty, it says what this is for and has one button, **Send data somewhere**
-- [ ] Adding, one question at a time: where to (one there is, or a new one with Test), what (a folder or a tag from the tree, with the number of tags), name. Format, batch size and interval are under Advanced with their defaults
-- [ ] A route's page: state and reason, the same settings, turn off or on, delete. Set-aside and dropped counts appear only when they are not zero, each with a sentence on what it means. It says that events are not sent (D7), and that values which change while a route is off are not sent later
-- [ ] A viewer sees everything and changes nothing
-- [ ] Mutations on `integration.ts`; commit
+- [x] Failing tests in `integration.ts`: what each kind asks for and its defaults; the address as typed, read the way a device's is; problems beside their fields; `filterOf(folder | tag)`; how many tags a filter covers now; a word and colour for each status; the delay in words; reasons in plain words, sharing `plainly`
+- [x] The list. Each route: name, what it sends, where to, state, delay, waiting, last error. Below it, the destinations. Empty, it says what this is for and has one button, **Send data somewhere**
+- [x] Adding, one question at a time: where to (one there is, or a new one with Test), what (a folder or a tag from the tree, with the number of tags), name. Format, batch size and interval are under Advanced with their defaults
+- [x] A route's page: state and reason, the same settings, turn off or on, delete. Set-aside and dropped counts appear only when they are not zero, each with a sentence on what it means. It says that events are not sent (D7), and that values which change while a route is off are not sent later
+- [x] A viewer sees everything and changes nothing
+- [x] Mutations on `integration.ts`; commit
 
 ### Task C2: the whole way through
 
-- [ ] In a browser, from an empty install with a device and a line: send a folder to a webhook and to PostgreSQL, stop the webhook, see the route fail with a reason and its delay grow, start it, see it catch up. No terminal but for the webhook itself
-- [ ] `README.md`, `CLAUDE.md` (known gaps) and the strategy's Phase 3 say what is now true
+- [x] In a browser, from an empty install with a device and a line: send a folder to a webhook and to PostgreSQL, stop the webhook, see the route fail with a reason and its delay grow, start it, see it catch up. No terminal but for the webhook itself
+- [x] `README.md`, `CLAUDE.md` (known gaps) and the strategy's Phase 3 say what is now true
 - [ ] Commit; show the screens to Harsh before the pull request
 
 ## Not in this plan

@@ -1,0 +1,1 @@
+{ "revision": 1, "destinations": [{ "key": "d1", "kind": "kafka" }], "routes": [] }

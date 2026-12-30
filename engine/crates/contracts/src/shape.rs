@@ -38,18 +38,39 @@ use crate::gateway_config::{
 /// found no schema would accept anything.
 const GATEWAY_CONFIG_SCHEMA: &str = include_str!("../../../../schemas/gateway-config.schema.json");
 
+fn compile(schema: &str) -> jsonschema::Validator {
+    let doc: Value = serde_json::from_str(schema).expect("the embedded schema is JSON");
+    jsonschema::options()
+        // draft 2020-12 treats `format` as an annotation unless assertion
+        // is on. This is a wire contract.
+        .should_validate_formats(true)
+        .build(&doc)
+        .expect("the embedded schema compiles")
+}
+
 fn schema() -> &'static jsonschema::Validator {
     static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
-    VALIDATOR.get_or_init(|| {
-        let doc: Value = serde_json::from_str(GATEWAY_CONFIG_SCHEMA)
-            .expect("the embedded gateway-config schema is JSON");
-        jsonschema::options()
-            // draft 2020-12 treats `format` as an annotation unless assertion
-            // is on. This is a wire contract.
-            .should_validate_formats(true)
-            .build(&doc)
-            .expect("the embedded gateway-config schema compiles")
-    })
+    VALIDATOR.get_or_init(|| compile(GATEWAY_CONFIG_SCHEMA))
+}
+
+/// The schema alone, for a configuration of `egress`. The rules beside it are
+/// applied to each destination and route as somebody saves it.
+pub fn validate_egress(doc: &Value) -> Result<(), Vec<String>> {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    let errors: Vec<String> = VALIDATOR
+        .get_or_init(|| {
+            compile(include_str!(
+                "../../../../schemas/egress-config.schema.json"
+            ))
+        })
+        .iter_errors(doc)
+        .map(|e| e.to_string())
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }
 
 /// The whole acceptance path for a submitted configuration: the schema, then

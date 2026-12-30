@@ -604,6 +604,13 @@ fn runtime_answers(
         loop {
             if let Some((topic, payload)) = sent.published().get(before) {
                 let q: Value = serde_json::from_slice(payload).unwrap();
+                if topic == "discover/egress/request" {
+                    let a = json!({"gateway_id": "egress", "correlation_id": q["correlation_id"], "ok": true});
+                    pending
+                        .deliver("discover/egress/response", a.to_string().as_bytes())
+                        .await;
+                    return q;
+                }
                 assert_eq!(topic, "discover/edge/request");
                 let mut a = json!({"gateway_id": "edge", "correlation_id": q["correlation_id"], "source_id": q["source_id"],
                     "protocol": q["protocol"], "status": status, "ts": "2026-12-24T09:00:00Z", "truncated": false, "nodes": []});
@@ -996,7 +1003,7 @@ async fn every_example_in_the_description_is_accepted() {
             }
         }
     }
-    assert_eq!(tried, 12);
+    assert_eq!(tried, 17);
     let back = serde_json::json!({ "keep_days": kept });
     rig.call("PUT", "/v1/storage?confirm=true", Some(back))
         .await;

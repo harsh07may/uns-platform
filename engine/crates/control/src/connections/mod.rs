@@ -229,6 +229,9 @@ pub fn problems(c: &Connection) -> Vec<String> {
     if c.name.trim().is_empty() {
         out.push("a connection needs a name".to_string());
     }
+    if c.runtime == crate::integrations::EGRESS {
+        out.push(format!("{} sends data and reads no devices", c.runtime));
+    }
     if !PROTOCOLS.contains(&c.protocol.as_str()) {
         out.push(format!(
             "{:?} is not a protocol: {}",

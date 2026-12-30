@@ -56,6 +56,10 @@ type Options struct {
 	// message delivered on the first connection is missed.
 	OnMessage func(topic string, payload []byte)
 
+	// Session has the broker keep what this client has not dealt with yet,
+	// while it is away as well. Nil is a connection that starts afresh.
+	Session *Session
+
 	// WaitFor, when positive, blocks Connect until the broker answers.
 	//
 	// Leave it zero for anything that must run whether the broker is reachable
@@ -64,6 +68,34 @@ type Options struct {
 	// would make it exit instead, which is the one thing the buffer exists to
 	// prevent.
 	WaitFor time.Duration
+}
+
+// Session is a connection whose messages stay with the broker until each is
+// acknowledged by hand.
+type Session struct {
+	// Expiry is how long the broker keeps the session of a client that is gone.
+	Expiry time.Duration
+	// InFlight is how many unacknowledged messages the broker may send.
+	InFlight uint16
+	// Deliver receives every message, instead of Options.OnMessage.
+	Deliver func(Delivery)
+	// Up is called on every connection. Without a session at the broker,
+	// whatever was published in between has been missed.
+	Up func(sessionPresent bool)
+}
+
+// Delivery is one message of a Session.
+type Delivery struct {
+	Topic   string
+	Payload []byte
+	// Retained marks a current value that was sent because of a subscription,
+	// as opposed to one published since.
+	Retained bool
+	// Subscription is the id given to SubscribeAs.
+	Subscription int
+	// Ack tells the broker that the message is dealt with. An unacknowledged
+	// one comes again after a reconnect.
+	Ack func()
 }
 
 // Client publishes at QoS 1 and reconnects on its own.
@@ -92,8 +124,11 @@ func Connect(ctx context.Context, o Options) (*Client, error) {
 		CleanStartOnInitialConnection: true,
 		SessionExpiryInterval:         60,
 		ConnectTimeout:                10 * time.Second,
-		OnConnectionUp: func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
+		OnConnectionUp: func(cm *autopaho.ConnectionManager, connack *paho.Connack) {
 			slog.Info("connected to the broker", "url", o.URL, "client_id", o.ClientID)
+			if o.Session != nil {
+				o.Session.Up(connack.SessionPresent)
+			}
 			for _, topic := range o.Subscriptions {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				_, err := cm.Subscribe(ctx, &paho.Subscribe{
@@ -123,6 +158,9 @@ func Connect(ctx context.Context, o Options) (*Client, error) {
 			},
 		}
 	}
+	if o.Session != nil {
+		o.Session.configure(&cfg)
+	}
 	if o.Will != nil {
 		cfg.WillMessage = &paho.WillMessage{
 			Topic:   o.Will.Topic,
@@ -145,6 +183,63 @@ func Connect(ctx context.Context, o Options) (*Client, error) {
 		}
 	}
 	return &Client{cm: cm, clientID: o.ClientID}, nil
+}
+
+func (s *Session) configure(cfg *autopaho.ClientConfig) {
+	cfg.CleanStartOnInitialConnection = false
+	cfg.SessionExpiryInterval = uint32(s.Expiry.Seconds())
+	cfg.EnableManualAcknowledgment = true
+	cfg.ConnectPacketBuilder = func(c *paho.Connect, _ *url.URL) (*paho.Connect, error) {
+		if c.Properties == nil {
+			c.Properties = &paho.ConnectProperties{}
+		}
+		c.Properties.ReceiveMaximum = &s.InFlight
+		return c, nil
+	}
+	cfg.OnPublishReceived = []func(paho.PublishReceived) (bool, error){
+		func(pr paho.PublishReceived) (bool, error) {
+			d := Delivery{
+				Topic: pr.Packet.Topic, Payload: pr.Packet.Payload, Retained: pr.Packet.Retain,
+				Ack: func() {
+					// It fails once this connection is gone, and then the
+					// broker sends the message again on the next.
+					_ = pr.Client.Ack(pr.Packet)
+				},
+			}
+			if p := pr.Packet.Properties; p != nil && p.SubscriptionIdentifier != nil {
+				d.Subscription = *p.SubscriptionIdentifier
+			}
+			s.Deliver(d)
+			return true, nil
+		},
+	}
+}
+
+// SubscribeAs subscribes at QoS 1 under an id that comes back with every
+// message, in place of any earlier subscription to the same filter. With
+// current, the broker first sends the current value of every topic.
+func (c *Client) SubscribeAs(ctx context.Context, filter string, id int, current bool) error {
+	const send, doNotSend = 0, 2
+	handling := byte(doNotSend)
+	if current {
+		handling = send
+	}
+	_, err := c.cm.Subscribe(ctx, &paho.Subscribe{
+		Properties:    &paho.SubscribeProperties{SubscriptionIdentifier: &id},
+		Subscriptions: []paho.SubscribeOptions{{Topic: filter, QoS: 1, RetainHandling: handling}},
+	})
+	if err != nil {
+		return fmt.Errorf("subscribe to %s: %w", filter, err)
+	}
+	return nil
+}
+
+// Unsubscribe ends a subscription.
+func (c *Client) Unsubscribe(ctx context.Context, filter string) error {
+	if _, err := c.cm.Unsubscribe(ctx, &paho.Unsubscribe{Topics: []string{filter}}); err != nil {
+		return fmt.Errorf("unsubscribe from %s: %w", filter, err)
+	}
+	return nil
 }
 
 // Publish sends at QoS 1 and returns once the broker has acknowledged it.

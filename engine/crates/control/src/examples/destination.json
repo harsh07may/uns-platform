@@ -1,0 +1,6 @@
+{
+  "name": "Reporting database",
+  "kind": "postgres",
+  "settings": { "host": "db.example.com", "database": "reports", "username": "uns" },
+  "password": "its password"
+}

@@ -1,0 +1,1 @@
+{ "revision": 1, "destinations": [{ "key": "d1", "kind": "postgres", "postgres": { "host": "a", "database": "b", "username": "c", "table": "x; drop table y" } }], "routes": [] }

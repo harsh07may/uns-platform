@@ -102,6 +102,9 @@ pub async fn isolated() -> Isolated {
     control::connections::store::ensure_schema(&db)
         .await
         .expect("connections schema");
+    control::integrations::store::ensure_schema(&db)
+        .await
+        .expect("integrations schema");
     let second = connect().await;
     second
         .batch_execute(&format!("SET search_path TO {schema}, public;"))

@@ -11,9 +11,9 @@ name: uns
 services:
   init:
     environment:
-      # The seeded models' root. The console's heading stays plant-1, below.
+      # The seeded models' root, as for control and egress below.
       SITE: demo
-      CLIENTS: gw1 gw_lab_1 historian modelling control broker tester
+      CLIENTS: gw1 gw_lab_1 egress historian modelling control broker tester
       DB_PASSWORD: uns
       CONTROL_TOKEN: local-development-token
       EXTRA_ACL: /acl.test
@@ -44,7 +44,7 @@ services:
       context: ..
       dockerfile: deploy/control.Dockerfile
     environment:
-      SITE: plant-1
+      SITE: demo
       CONTROL_WRITABLE_ROOTS: demo
     ports:
       - "9105:9105"
@@ -102,6 +102,19 @@ services:
   # suite drives and the demo line uses, so this one stays out.
   edge:
     profiles: [never]
+
+  egress:
+    build: !override
+      context: ..
+      dockerfile: deploy/gateway.Dockerfile
+      target: egress
+    environment:
+      # What the seeded models publish under, as for init.
+      SITE: demo
+    # The outage test sends to a database on the test server and to a web
+    # address on the machine the test runs on.
+    networks: [default, outside]
+    extra_hosts: ["host.docker.internal:host-gateway"]
 
   # Scripted OPC UA server for drills. SCENARIO picks the scenario file;
   # compose reads it from the environment and falls back to basic.json.
@@ -167,6 +180,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/gateway.Dockerfile
+      target: gateway
     restart: unless-stopped
     environment:
       GW_ID: gw1
@@ -248,6 +262,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/gateway.Dockerfile
+      target: gateway
     restart: unless-stopped
     environment:
       GW_ID: gw_lab_1

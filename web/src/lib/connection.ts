@@ -166,12 +166,20 @@ export function readAddress(
 ): { host: string; port: string; path: string } | { problem: string } {
   const text = typed.trim().replace(SCHEMES[protocol], "");
   if (text.length === 0) return { problem: "Type the device's address" };
+  return readHost(text, PORT[protocol](encrypted), kindOf(protocol).example);
+}
+
+export function readHost(
+  text: string,
+  usualPort: string,
+  example: string,
+): { host: string; port: string; path: string } | { problem: string } {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
-    return { problem: `That is not an address of this kind. Try just the name or number, such as ${kindOf(protocol).example}` };
+    return { problem: `That is not an address of this kind. Try just the name or number, such as ${example}` };
   }
   const m = /^(\[[0-9a-f:]+\]|[^\s:/[\]]+)(?::(\d+))?(\/\S*)?$/i.exec(text);
   if (m === null) return { problem: "An address is a name or number, such as 192.168.0.10 or plc1:4840" };
-  const port = m[2] ?? PORT[protocol](encrypted);
+  const port = m[2] ?? usualPort;
   if (Number(port) < 1 || Number(port) > 65535) return { problem: `${port} is not a port` };
   return { host: m[1], port, path: m[3] ?? "" };
 }

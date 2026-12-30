@@ -1,0 +1,65 @@
+{
+  "revision": 4,
+  "destinations": [
+    {
+      "key": "d1",
+      "kind": "mqtt",
+      "mqtt": {
+        "broker": "mqtts://broker.example.com:8883",
+        "topic_prefix": "plants/north",
+        "username": "uns",
+        "password_sealed": "v1.AAAAAAAAAAAAAAAAAAAAAA=="
+      }
+    },
+    {
+      "key": "d2",
+      "kind": "webhook",
+      "webhook": {
+        "url": "https://hooks.example.com/values",
+        "sign_in": "bearer",
+        "password_sealed": "v1.AAAAAAAAAAAAAAAAAAAAAA=="
+      }
+    },
+    {
+      "key": "d3",
+      "kind": "postgres",
+      "postgres": {
+        "host": "warehouse.example.com",
+        "port": 5433,
+        "database": "plant",
+        "table": "raw.uns_values",
+        "username": "uns",
+        "allow_unencrypted": true
+      }
+    }
+  ],
+  "routes": [
+    {
+      "key": "r1",
+      "destination": "d1",
+      "filter": "plant-1/hall/#",
+      "format": "envelope",
+      "batch_size": 100,
+      "interval_ms": 1000,
+      "enabled": true
+    },
+    {
+      "key": "r2",
+      "destination": "d2",
+      "filter": "plant-1/hall/line1/press/state/tonnage",
+      "format": "flat",
+      "batch_size": 1,
+      "interval_ms": 0,
+      "enabled": false
+    },
+    {
+      "key": "r7",
+      "destination": "d3",
+      "filter": "plant-1/#",
+      "format": "envelope",
+      "batch_size": 1000,
+      "interval_ms": 3600000,
+      "enabled": true
+    }
+  ]
+}
