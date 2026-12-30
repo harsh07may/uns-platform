@@ -80,6 +80,9 @@ const WHO: &[(&str, &str, Least)] = &[
     ("delete", "/v1/tokens/{id}", Admin),
     ("get", "/v1/audit", Admin),
     ("put", "/v1/storage", Admin),
+    ("get", "/v1/bundle", Editor),
+    ("post", "/v1/bundle:check", Editor),
+    ("post", "/v1/bundle:import", Editor),
 ];
 
 /// An address that names something there is none of.

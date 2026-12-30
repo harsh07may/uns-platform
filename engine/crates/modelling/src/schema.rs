@@ -507,6 +507,24 @@ pub async fn load_models(client: &Client) -> Result<Vec<Model>, ModelError> {
     }
 }
 
+/// Every stored revision of every line with its state, read statement by
+/// statement: for a caller that is in a transaction of its own already, which
+/// [`load_models`] would end.
+pub async fn read_revisions(client: &Client) -> Result<Vec<(Model, String)>, ModelError> {
+    let rows = client
+        .query(
+            "SELECT revision, root, sealing_fallback_s, state FROM models ORDER BY revision",
+            &[],
+        )
+        .await?;
+    let mut models = Vec::with_capacity(rows.len());
+    for row in rows {
+        let state: String = row.get("state");
+        models.push((hydrate(client, row).await?, state));
+    }
+    Ok(models)
+}
+
 async fn read_models(client: &Client) -> Result<Vec<Model>, ModelError> {
     let rows = client
         .query(
@@ -845,6 +863,9 @@ pub enum Action {
     CodeTableCreate,
     CodeTableUpdate,
     CodeTableDelete,
+    /// The setup was taken out of this install as a file, or one brought in.
+    BundleExport,
+    BundleImport,
 }
 
 impl Action {
@@ -879,6 +900,8 @@ impl Action {
             Action::CodeTableCreate => "code_table_create",
             Action::CodeTableUpdate => "code_table_update",
             Action::CodeTableDelete => "code_table_delete",
+            Action::BundleExport => "bundle_export",
+            Action::BundleImport => "bundle_import",
         }
     }
 }
@@ -958,28 +981,34 @@ pub async fn store_draft(
     model: &Model,
     audit: Option<&Audit<'_>>,
 ) -> Result<(), ModelError> {
+    transact(client, || store_draft_within(client, model, audit)).await
+}
+
+/// [`store_draft`] as part of a transaction the caller has open.
+pub async fn store_draft_within(
+    client: &Client,
+    model: &Model,
+    audit: Option<&Audit<'_>>,
+) -> Result<(), ModelError> {
     validate(model).map_err(|problems| ModelError::Invalid {
         revision: model.revision.clone(),
         problems,
     })?;
-    transact(client, || async {
-        if let Some(state) = state_of(client, &model.revision).await? {
-            return Err(ModelError::RevisionExists {
-                revision: model.revision.clone(),
-                state,
-            });
-        }
-        write(client, model, "draft", audit.map(|a| a.actor)).await?;
-        record(
-            client,
-            Action::CreateDraft,
-            &model.revision,
-            Outcome::Accepted,
-            None,
-            audit,
-        )
-        .await
-    })
+    if let Some(state) = state_of(client, &model.revision).await? {
+        return Err(ModelError::RevisionExists {
+            revision: model.revision.clone(),
+            state,
+        });
+    }
+    write(client, model, "draft", audit.map(|a| a.actor)).await?;
+    record(
+        client,
+        Action::CreateDraft,
+        &model.revision,
+        Outcome::Accepted,
+        None,
+        audit,
+    )
     .await
 }
 
