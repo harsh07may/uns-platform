@@ -10,7 +10,7 @@ use alarms::store::{self, Settings};
 use alarms::watch::{Change, Reading, Watch};
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use clap::Parser;
 use rumqttc::v5::mqttbytes::v5::{Packet, Publish};
 use rumqttc::v5::mqttbytes::QoS;
@@ -114,6 +114,7 @@ async fn main() -> Result<()> {
         settings,
         watch,
         queued: false,
+        looked: Utc::now(),
     };
     let follower = tokio::spawn(follow.run(first, incoming));
     tokio::spawn(report(client.clone(), figures.clone()));
@@ -229,6 +230,9 @@ async fn poll(
     }
 }
 
+/// Longer than this between two looks at the clock and the computer slept.
+const SLEPT: TimeDelta = TimeDelta::seconds(15);
+
 /// Everything between a message and its acknowledgement.
 struct Follow {
     db: Client,
@@ -239,6 +243,8 @@ struct Follow {
     watch: Watch,
     /// Whether the broker had kept a queue for us when it was last connected.
     queued: bool,
+    /// When we last looked at the clock.
+    looked: DateTime<Utc>,
 }
 
 impl Follow {
@@ -274,7 +280,12 @@ impl Follow {
                 }
                 _ = look.tick() => self.look().await,
                 _ = tick.tick() => {
-                    let changes = self.watch.tick(Utc::now());
+                    let now = Utc::now();
+                    if now - self.looked > SLEPT {
+                        self.watch.slept(now);
+                    }
+                    self.looked = now;
+                    let changes = self.watch.tick(now);
                     self.store(changes).await;
                 }
                 _ = tidy.tick() => match store::forget(&self.db, Utc::now()).await {

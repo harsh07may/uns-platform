@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"uns/gateway/internal/contracts"
 	"uns/gateway/internal/egress"
@@ -271,6 +272,38 @@ func TestOneAddressThatDoesNotWork(t *testing.T) {
 		set(a+"@p.example", "550 no")
 	}
 	if err := d.Send(context.Background(), []egress.Message{alarm(4, "hot")}); err == nil || isRefused(err) {
+		t.Errorf("nobody got it: %v", err)
+	}
+}
+
+// A mailbox that is full for days must not keep the others from new alarms.
+func TestAnAddressThatKeepsFailingIsNotWaitedForForEver(t *testing.T) {
+	s := newMailServer(t, true, false)
+	d := s.opened(t, func(e *contracts.EmailDestination) {
+		e.To = []string{"ann@p.example", "bob@p.example", "typo..x@p.example"}
+	})
+	s.answer["bob@p.example"] = "452 mailbox full"
+	send := func(id int) error { return d.Send(context.Background(), []egress.Message{alarm(id, "hot")}) }
+	if err := send(1); err == nil {
+		t.Error("it has not been tried for long yet")
+	}
+	if got := s.sent(); len(got) != 1 {
+		t.Errorf("an address that is none kept the others from theirs: %v", got)
+	}
+	d.(*mailbox).failing["bob@p.example"] = time.Now().Add(-patience)
+	for id := 1; id <= 2; id++ {
+		if err := send(id); err != nil {
+			t.Errorf("alarm %d still waits for one mailbox: %v", id, err)
+		}
+	}
+	if got := s.sent(); len(got) != 1 {
+		t.Errorf("the second alarm: %v", got)
+	}
+
+	// With nobody else to tell there is nothing to hurry for.
+	alone := s.opened(t, func(e *contracts.EmailDestination) { e.To = []string{"bob@p.example"} })
+	alone.(*mailbox).failing["bob@p.example"] = time.Now().Add(-patience)
+	if err := alone.Send(context.Background(), []egress.Message{alarm(1, "hot")}); err == nil || isRefused(err) {
 		t.Errorf("nobody got it: %v", err)
 	}
 }

@@ -19,7 +19,7 @@ export function DeviceAlarms({ id, alarms, canWrite, onUnauthorised }: { id: num
       <div className="step">
         {alarms.rules === null ? null : <Silent key={rule?.version ?? 0} id={id} rule={rule} alarms={alarms} canWrite={canWrite} />}
         {error ? <p className="field__problem">What happened before could not be read: {error}</p> : null}
-        {was?.length === 0 ? <p className="field__hint">It was never away in the last {DAYS} days.</p> : null}
+        {was?.length === 0 ? <p className="field__hint">No time away is recorded in the last {DAYS} days.</p> : null}
       </div>
       {was && was.length > 0 ? (
         <div className="card--table">

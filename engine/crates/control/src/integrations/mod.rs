@@ -345,9 +345,10 @@ fn is_mail_address(typed: &str) -> bool {
     let odd = |c: char| c.is_whitespace() || c.is_control() || ",;<>".contains(c);
     !typed.chars().any(char::is_control)
         && !address.contains(odd)
-        && address
-            .split_once('@')
-            .is_some_and(|(who, at)| !who.is_empty() && !at.is_empty() && !at.contains('@'))
+        && address.split_once('@').is_some_and(|(who, at)| {
+            // An empty part has two dots in a row, or one at an end.
+            !at.contains('@') && ![who, at].iter().any(|s| s.split('.').any(str::is_empty))
+        })
 }
 
 fn address_problem(
@@ -851,6 +852,13 @@ mod tests {
             "a@b.c>\r\nBcc: <x@y.z"
         ]);
         assert_eq!(d(&settings, true).len(), 2);
+        for odd in [
+            "bob@example.com.",
+            "ann..smith@example.com",
+            ".ann@example.com",
+        ] {
+            assert!(!is_mail_address(odd), "{odd}");
+        }
         settings["to"] = json!(["ann@example.com"]);
         settings["allow_unencrypted"] = json!(true);
         assert_eq!(

@@ -25,7 +25,16 @@ type mailbox struct {
 	// got is who has which notices of a batch that did not reach everybody.
 	// The batch comes again, and they should not get it twice.
 	got map[string]map[string]bool
+
+	// failing is since when an address has not worked, for those that might
+	// again.
+	failing map[string]time.Time
 }
+
+// patience is how long new alarms for everybody else may be held up by one
+// address. A server that has not heard of us before often says to come back in
+// some minutes.
+const patience = 15 * time.Minute
 
 func openEmail(s *contracts.EmailDestination, password string) (egress.Destination, error) {
 	tlsConfig, err := trust(s.Host, s.CaCertificate)
@@ -47,7 +56,8 @@ func openEmail(s *contracts.EmailDestination, password string) (egress.Destinati
 		options = append(options, mail.WithSMTPAuth(mail.SMTPAuthAutoDiscover),
 			mail.WithUsername(name), mail.WithPassword(password))
 	}
-	return &mailbox{settings: s, options: options, password: password, got: map[string]map[string]bool{}}, nil
+	return &mailbox{settings: s, options: options, password: password, got: map[string]map[string]bool{},
+		failing: map[string]time.Time{}}, nil
 }
 
 func (m *mailbox) Close() {}
@@ -86,6 +96,8 @@ func (m *mailbox) Send(ctx context.Context, batch []egress.Message) error {
 	}
 	var letters []*mail.Msg
 	var to []string
+	var none error // of the addresses that are none
+	served := 0    // who has everything already
 	for _, address := range m.settings.To {
 		var news []egress.Notice
 		for _, n := range notices {
@@ -94,12 +106,15 @@ func (m *mailbox) Send(ctx context.Context, batch []egress.Message) error {
 			}
 		}
 		if len(news) == 0 {
+			served++
 			continue
 		}
 		text, page := bodies(news)
 		letter, err := m.letter(address, subject(news), text, page)
 		if err != nil {
-			return err
+			none = m.trouble(err, address)
+			slog.Warn("nobody can be told at an address", "error", none)
+			continue
 		}
 		letters, to = append(letters, letter), append(to, address)
 	}
@@ -109,15 +124,26 @@ func (m *mailbox) Send(ctx context.Context, batch []egress.Message) error {
 
 	// refused: every address was, and it was the mail that was.
 	var again, refused error
-	delivered := len(letters) < len(m.settings.To)
+	refused = none
+	delivered := served > 0
+	var late []string // again, for longer than the others should wait
 	for i, letter := range letters {
 		err := letter.SendError()
 		var why *mail.SendError
 		switch {
 		case letter.IsDelivered(): // whatever went wrong after that
 			delivered = true
+			delete(m.failing, to[i])
 		case !errors.As(err, &why) || why.IsTemp() || why.ErrorCode() < 500:
-			again = m.trouble(err, to[i])
+			if m.failing[to[i]].IsZero() {
+				m.failing[to[i]] = time.Now()
+			}
+			if time.Since(m.failing[to[i]]) >= patience {
+				late = append(late, to[i])
+				refused = m.trouble(err, to[i])
+			} else {
+				again = m.trouble(err, to[i])
+			}
 			continue
 		case why.Reason == mail.ErrSMTPRcptTo:
 			// The others should not wait for an address that is wrong. Trying
@@ -142,9 +168,12 @@ func (m *mailbox) Send(ctx context.Context, batch []egress.Message) error {
 	if again != nil {
 		return again
 	}
-	clear(m.got)
 	if !delivered {
 		return refused
+	}
+	clear(m.got)
+	if len(late) > 0 {
+		slog.Warn("alarms go on without an address that keeps failing", "addresses", len(late), "error", refused)
 	}
 	return nil
 }

@@ -149,7 +149,7 @@ const usualSecurity = (port: string) => (port === "465" ? "tls" : "starttls");
 /** The addresses in a field, however somebody put them there. */
 export const mailAddresses = (typed: string) => typed.split(/[\n,;]+/).map((a) => a.trim()).filter((a) => a !== "");
 
-const isMailAddress = (typed: string) => /^([^<>]*<[^\s<>,;@]+@[^\s<>,;@]+>|[^\s<>,;@]+@[^\s<>,;@]+)$/.test(typed.trim());
+const isMailAddress = (typed: string) => !/(^|[<@.])\.|\.($|[@>])/.test(typed.trim()) && /^([^<>]*<[^\s<>,;@]+@[^\s<>,;@]+>|[^\s<>,;@]+@[^\s<>,;@]+)$/.test(typed.trim());
 
 /** A web address in full; somebody who leaves out the beginning means https. */
 const webAddress = (typed: string) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(typed.trim()) ? typed.trim() : `https://${typed.trim()}`);

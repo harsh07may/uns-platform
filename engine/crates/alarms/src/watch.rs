@@ -192,6 +192,8 @@ struct Tag {
     last: Option<Reading>,
     /// Whether that is what the tag is now. Not while it is stale or bad.
     known: bool,
+    /// Whether it was stale or bad just before.
+    gap: bool,
     /// Whether it arrived soon after it was read.
     live: bool,
     arrived: Time,
@@ -232,6 +234,8 @@ struct Look<'a> {
     at: Time,
     known: Time,
     live: bool,
+    /// Whether nobody knows what it was just before.
+    unseen: bool,
     why: Option<&'a str>,
 }
 
@@ -239,7 +243,13 @@ impl Watch {
     pub fn new(stored: Stored) -> Self {
         let mut watch = Watch {
             open: stored.open.into_iter().collect(),
-            pending: stored.pending.into_iter().collect(),
+            // Whether a service is there is heard again soon enough; that it was
+            // not when all of them stopped says nothing.
+            pending: stored
+                .pending
+                .into_iter()
+                .filter(|(key, _)| !matches!(key, Key::Service(_)))
+                .collect(),
             ..Self::default()
         };
         for (tag, ts, seq) in stored.handled {
@@ -250,6 +260,14 @@ impl Watch {
 
     pub fn connected(&mut self, now: Time) {
         self.connected = Some(now);
+    }
+
+    /// Time passed in which nobody could be heard: the computer slept, or its
+    /// clock was put forward.
+    pub fn slept(&mut self, now: Time) {
+        if self.connected.is_some() {
+            self.connected = Some(now);
+        }
     }
 
     pub fn disconnected(&mut self) {
@@ -297,15 +315,51 @@ impl Watch {
             .collect();
         for r in changed {
             let was_there = before.contains_key(&r.id);
+            if let Some(old) = before.get(&r.id) {
+                self.end_what_says_otherwise(old, &codes_before, &r, now, &mut out);
+            }
             let look = Look {
                 at: now,
                 known: now,
                 live: true,
+                unseen: false,
                 why: was_there.then_some("the rule was changed"),
             };
             self.judge(&r, look, &mut out);
         }
         out
+    }
+
+    /// An alarm says what the rule said when it began. When it would say
+    /// something else now it is a new one, so that whoever is to hear of that
+    /// does.
+    fn end_what_says_otherwise(
+        &mut self,
+        old: &Rule,
+        codes_before: &HashMap<i64, CodeTable>,
+        new: &Rule,
+        now: Time,
+        out: &mut Vec<Change>,
+    ) {
+        let tag = new.tag.as_deref().unwrap_or_default();
+        // One that would not begin again now stays as it is.
+        if !self.tags.get(tag).is_some_and(|t| t.known) {
+            return;
+        }
+        let says = |r: &Rule, codes: &HashMap<i64, CodeTable>, code: i64| {
+            let table = r.code_table_id.and_then(|id| codes.get(&id));
+            let message = rule::message(r, table, code, &rule::tag_name(tag));
+            (message, rule::severity(r, table, code))
+        };
+        for key in self.keys_of(|id| id == new.id) {
+            let Key::Rule { code, .. } = key else {
+                continue;
+            };
+            let differs = says(old, codes_before, code) != says(new, &self.codes, code);
+            if differs && self.open.contains_key(&key) {
+                self.end(key, now, Some("the rule was changed"), out);
+            }
+        }
     }
 
     /// The open and pending alarms nothing asks for any more, and why.
@@ -362,6 +416,7 @@ impl Watch {
         t.arrived = now;
         t.live = r.read_at.is_some_and(|at| now - at <= LATE);
         t.known = r.good;
+        let gap = std::mem::replace(&mut t.gap, !r.good);
         if t.standing.as_ref().is_some_and(|(s, _)| s.ts <= r.ts) {
             t.standing = None;
         }
@@ -379,6 +434,9 @@ impl Watch {
                 at,
                 known,
                 live,
+                // What comes late has every change in it, also those of a time
+                // when nobody here knew the value.
+                unseen: gap && live,
                 why: None,
             };
             self.judge(&rule, look, &mut out);
@@ -462,7 +520,7 @@ impl Watch {
                 continue;
             };
             // Values come when they change, so it was wrong until now.
-            if look.why.is_none() && look.at - p.since >= delay {
+            if look.why.is_none() && !look.unseen && look.at - p.since >= delay {
                 self.begin(r, *code, p, !look.live, out);
                 if look.live {
                     self.announce(key(code), out);

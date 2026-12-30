@@ -34,6 +34,7 @@ export function Now({
   const list = inOrder(open.alarms);
   const waiting = list.filter(needsSomebody);
   const why = nothing(list, open.watching, rules.length);
+  const watched = rules.filter((r) => r.enabled && r.tag_exists).length;
   const groups: [string, Alarm[]][] = [
     ["Machines", list.filter((a) => a.about === "tag")],
     ["Platform", list.filter((a) => a.about !== "tag")],
@@ -57,7 +58,7 @@ export function Now({
         <section className="card nothing">
           <Pill tone="ok">Nothing is wrong</Pill>
           <p>
-            {rules.filter((r) => r.enabled).length === 1 ? "One rule is" : `${rules.filter((r) => r.enabled).length} rules are`} being watched, and so are all
+            {watched === 1 ? "One rule is" : `${watched} rules are`} being watched, and so are all
             devices.
           </p>
         </section>

@@ -96,3 +96,9 @@ test("alarms go in the words of where they go", () => {
   assert.equal(suited(blankRoute("plant-1/#"), "webhook", "https://hooks.slack.com/x").format, "flat");
   assert.deepEqual([takes("email", "values"), takes("postgres", "alarms"), takes("mqtt", "alarms")], [false, false, true]);
 });
+
+test("an address no mail can be sent to is not one", () => {
+  const to = (to: string) => destinationProblems({ ...blankDestination("email"), address: "mail.example.com", from: "Plant <uns@example.com>", to }).to;
+  assert.equal(to("ann.smith@example.com\nBob <bob@example.com>"), undefined);
+  for (const odd of ["bob@example.com.", "ann..smith@example.com", ".ann@example.com", "ann.@example.com"]) assert.ok(to(odd), odd);
+});

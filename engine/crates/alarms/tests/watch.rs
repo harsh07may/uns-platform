@@ -208,6 +208,8 @@ fn a_delay_is_how_long_it_has_to_be_wrong() {
     (stale.good, stale.seq) = (false, 101);
     w.value(TAG, stale, at(105));
     assert_eq!(said(&w.tick(at(300))), "");
+    // Back, and cold: it was seen to be hot for five seconds and no longer.
+    assert_eq!(said(&cold(&mut w, 400)), "");
 }
 
 #[test]
@@ -265,8 +267,12 @@ fn a_rule_that_changes_takes_its_alarm_with_it() {
         change(&mut r);
         said(&start().configure(vec![r], vec![], vec![], at(9)))
     };
-    assert_eq!(change(&|r| r.limit_value = Some(85.0)), "", "still wrong");
     let changed = "-0@9 (the rule was changed)";
+    let again = format!("{changed} +0@9 !0");
+    // Still wrong. Whoever is told of critical ones only has not heard of it.
+    assert_eq!(change(&|r| r.severity = Severity::Critical), again);
+    assert_eq!(change(&|r| r.limit_value = Some(85.0)), again);
+    assert_eq!(change(&|r| r.deadband = 1.0), "", "it says the same");
     assert_eq!(change(&|r| r.limit_value = Some(95.0)), changed);
     assert_eq!(change(&|r| r.tag = Some("plant-1/x".into())), changed);
     assert_eq!(
@@ -364,6 +370,13 @@ fn a_runtime_that_is_gone_is_one_alarm_and_not_one_for_each_device() {
     // Gone without a word.
     assert_eq!(said(&w.tick(at(159))), "");
     assert_eq!(said(&w.tick(at(160))), "+service/edge@100 !service/edge");
+    // The computer slept, and wakes before the others have said anything.
+    let mut w = with_a_device(vec![]);
+    w.health("edge", health(0, there()), at(0));
+    assert_eq!(said(&w.tick(at(1))), "");
+    w.slept(at(3600));
+    assert_eq!(said(&w.tick(at(3606))), "");
+    assert_eq!(said(&w.tick(at(3660))), "+service/edge@0 !service/edge");
     // While we are not connected, nobody can be heard.
     let mut w = with_a_device(vec![]);
     w.health("edge", health(0, there()), at(0));
