@@ -104,6 +104,26 @@ impl Install {
         done
     }
 
+    /// A line that runs, made the first time it is asked for.
+    async fn set_tag_up_once(&self) {
+        let (_, lines) = self.call("GET", "/v1/lines", Value::Null).await;
+        if !lines["lines"].as_array().unwrap().is_empty() {
+            return;
+        }
+        self.made(
+            "/v1/lines/revisions",
+            json!({
+                "revision": "line1-1", "root": "plant-1/hall/line1",
+                "attributes": [{"id": 1, "path": "plant-1/hall/line1/press/state/tonnage",
+                    "raw_topic": "raw/edge/press_1/tonnage", "gateway": "edge", "source": "press_1",
+                    "kind": "integer", "unit": "t"}]
+            }),
+        )
+        .await;
+        self.made("/v1/lines/revisions/line1-1/activate", Value::Null)
+            .await;
+    }
+
     /// One of everything.
     async fn set_up(&self) {
         self.made(
@@ -312,6 +332,61 @@ async fn importing_over_a_setup_keeps_its_secrets() {
         .ends_with("kei5secret"));
 
     a.t.drop_schema().await;
+}
+
+/// Names are not unique: the console proposes one from the address.
+#[tokio::test]
+#[ignore = "needs a database"]
+async fn two_of_one_name_both_move() {
+    let (a, b) = (install("plant-1").await, install("plant-1").await);
+    for (database, limit) in [("one", 80), ("two", 90)] {
+        a.set_tag_up_once().await;
+        let to = a
+            .made(
+                "/v1/destinations",
+                json!({"name": "Reports", "kind": "postgres",
+                       "settings": {"host": "db", "database": database, "username": "uns"}}),
+            )
+            .await;
+        a.made(
+            "/v1/routes",
+            json!({"name": "All", "destination_id": to["id"], "filter": format!("plant-1/{database}/#")}),
+        )
+        .await;
+        a.made(
+            "/v1/alarm-rules",
+            json!({"kind": "above", "limit_value": limit, "severity": "warning",
+                   "tag": "plant-1/hall/line1/press/state/tonnage"}),
+        )
+        .await;
+    }
+    let done = b.import(&a.export().await).await;
+    for i in done["items"].as_array().unwrap() {
+        assert_ne!(i["status"], "refused", "{i}");
+    }
+    assert_eq!(
+        b.export().await["destinations"].as_array().unwrap().len(),
+        2
+    );
+    // Each route went to its own of the two, and both rules came.
+    let (_, routes) = b.call("GET", "/v1/routes", Value::Null).await;
+    let to: std::collections::BTreeSet<i64> = routes["routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["destination_id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(to.len(), 2, "{routes}");
+    let (_, rules) = b.call("GET", "/v1/alarm-rules", Value::Null).await;
+    assert_eq!(rules["rules"].as_array().unwrap().len(), 2, "{rules}");
+    // And the file says the same about the install it was taken from.
+    let (_, check) = a.call("POST", "/v1/bundle:check", a.export().await).await;
+    for i in check["items"].as_array().unwrap() {
+        assert_eq!(i["status"], "same", "{i}");
+    }
+
+    a.t.drop_schema().await;
+    b.t.drop_schema().await;
 }
 
 /// A thing that is wrong refuses itself and what needs it, and nothing else.

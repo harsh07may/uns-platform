@@ -157,11 +157,80 @@ impl Parts {
     }
 }
 
-fn device(c: &Connection) -> Device {
+/// Each name once: the second of a name is "name (2)", in the order given.
+/// Names are not unique here, and a file refers to things by nothing else.
+fn labels(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut used = BTreeSet::new();
+    names
+        .into_iter()
+        .map(|name| {
+            let mut label = name.clone();
+            let mut n = 1;
+            while !used.insert(label.clone()) {
+                n += 1;
+                label = format!("{name} ({n})");
+            }
+            label
+        })
+        .collect()
+}
+
+/// What a file calls each thing that is here, in the order of [`Here`].
+pub struct Names {
+    pub devices: Vec<String>,
+    pub destinations: Vec<String>,
+    pub routes: Vec<String>,
+    pub code_tables: Vec<String>,
+    /// The ids of the rules, as [`Item::id`] writes them.
+    pub rules: Vec<String>,
+}
+
+impl Names {
+    pub fn of(here: &Here) -> Names {
+        let devices = labels(here.connections.iter().map(|c| c.name.clone()));
+        let code_tables = labels(here.code_tables.iter().map(|t| t.name.clone()));
+        let mut names = Names {
+            destinations: labels(here.destinations.iter().map(|d| d.name.clone())),
+            routes: labels(here.routes.iter().map(|r| r.name.clone())),
+            devices,
+            code_tables,
+            rules: Vec::new(),
+        };
+        let rules: Vec<AlarmRule> = here
+            .rules
+            .iter()
+            .map(|r| alarm_rule(r, here, &names))
+            .collect();
+        // Numbered in the order they have in a file, which is by their limits.
+        let order = in_order(&rules);
+        let ids = labels(order.iter().map(|i| rule_identity(&rules[*i])));
+        names.rules = vec![String::new(); rules.len()];
+        for (i, id) in order.into_iter().zip(ids) {
+            names.rules[i] = id;
+        }
+        names
+    }
+}
+
+/// The places of `rules` in the order a file has them.
+fn in_order(rules: &[AlarmRule]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..rules.len()).collect();
+    order.sort_by(|a, b| {
+        let (a, b) = (&rules[*a], &rules[*b]);
+        rule_identity(a).cmp(&rule_identity(b)).then(
+            a.limit_value
+                .unwrap_or(0.0)
+                .total_cmp(&b.limit_value.unwrap_or(0.0)),
+        )
+    });
+    order
+}
+
+fn device(c: &Connection, name: &str) -> Device {
     Device {
         runtime: c.runtime.clone(),
         key: c.key.clone(),
-        name: c.name.clone(),
+        name: name.to_string(),
         protocol: c.protocol.clone(),
         enabled: c.enabled,
         settings: c.settings_without_secrets(),
@@ -170,13 +239,13 @@ fn device(c: &Connection) -> Device {
     }
 }
 
-fn target(d: &Destination) -> Target {
+fn target(d: &Destination, name: &str) -> Target {
     let settings = d.settings_without_secrets();
     let address_incomplete = ["url", "broker"]
         .iter()
         .any(|key| !same_address(d.settings.get(key), settings.get(key)));
     Target {
-        name: d.name.clone(),
+        name: name.to_string(),
         kind: d.kind.clone(),
         settings,
         has_password: d.sealed_password.is_some(),
@@ -193,14 +262,14 @@ fn same_address(a: Option<&Value>, b: Option<&Value>) -> bool {
     bare(a) == bare(b)
 }
 
-fn sent(r: &Route, destinations: &[Destination]) -> Option<Sent> {
+fn sent(r: &Route, name: &str, here: &Here, names: &Names) -> Option<Sent> {
+    let to = here
+        .destinations
+        .iter()
+        .position(|d| d.id == r.destination_id)?;
     Some(Sent {
-        name: r.name.clone(),
-        destination: destinations
-            .iter()
-            .find(|d| d.id == r.destination_id)?
-            .name
-            .clone(),
+        name: name.to_string(),
+        destination: names.destinations[to].clone(),
         filter: r.filter.clone(),
         format: r.format.clone(),
         batch_size: r.batch_size,
@@ -212,33 +281,29 @@ fn sent(r: &Route, destinations: &[Destination]) -> Option<Sent> {
     })
 }
 
-fn code_list(t: &CodeTable) -> CodeList {
+fn code_list(t: &CodeTable, name: &str) -> CodeList {
     CodeList {
-        name: t.name.clone(),
+        name: name.to_string(),
         reads: t.reads,
         entries: t.entries.clone(),
     }
 }
 
-fn alarm_rule(r: &Rule, here: &Here) -> AlarmRule {
+fn alarm_rule(r: &Rule, here: &Here, names: &Names) -> AlarmRule {
     AlarmRule {
         kind: r.kind,
         tag: r.tag.clone(),
         device: r.connection_id.and_then(|id| {
-            here.connections
-                .iter()
-                .find(|c| c.id == id)
-                .map(|c| c.name.clone())
+            let at = here.connections.iter().position(|c| c.id == id)?;
+            Some(names.devices[at].clone())
         }),
         limit_value: r.limit_value,
         deadband: r.deadband,
         delay_s: r.delay_s,
         bit: r.bit,
         code_table: r.code_table_id.and_then(|id| {
-            here.code_tables
-                .iter()
-                .find(|t| t.id == id)
-                .map(|t| t.name.clone())
+            let at = here.code_tables.iter().position(|t| t.id == id)?;
+            Some(names.code_tables[at].clone())
         }),
         severity: r.severity,
         message: r.message.clone(),
@@ -254,6 +319,7 @@ pub fn export(here: &Here, site: &str, parts: Parts) -> Bundle {
         .map(|(model, _)| model)
         .collect();
     lines.sort_by(|a, b| a.root.cmp(&b.root));
+    let names = Names::of(here);
     let mut bundle = Bundle {
         format: FORMAT,
         site: site.to_string(),
@@ -266,26 +332,49 @@ pub fn export(here: &Here, site: &str, parts: Parts) -> Bundle {
         alarm_rules: Vec::new(),
     };
     if parts.connections {
-        bundle.connections = here.connections.iter().map(device).collect();
+        bundle.connections = here
+            .connections
+            .iter()
+            .zip(&names.devices)
+            .map(|(c, name)| device(c, name))
+            .collect();
     }
     if parts.integrations {
-        bundle.destinations = here.destinations.iter().map(target).collect();
+        bundle.destinations = here
+            .destinations
+            .iter()
+            .zip(&names.destinations)
+            .map(|(d, name)| target(d, name))
+            .collect();
         bundle.routes = here
             .routes
             .iter()
-            .filter_map(|r| sent(r, &here.destinations))
+            .zip(&names.routes)
+            .filter_map(|(r, name)| sent(r, name, here, &names))
             .collect();
     }
     if parts.alarms {
-        bundle.code_tables = here.code_tables.iter().map(code_list).collect();
-        bundle.alarm_rules = here.rules.iter().map(|r| alarm_rule(r, here)).collect();
+        bundle.code_tables = here
+            .code_tables
+            .iter()
+            .zip(&names.code_tables)
+            .map(|(t, name)| code_list(t, name))
+            .collect();
+        let rules: Vec<AlarmRule> = here
+            .rules
+            .iter()
+            .map(|r| alarm_rule(r, here, &names))
+            .collect();
+        bundle.alarm_rules = in_order(&rules)
+            .into_iter()
+            .map(|i| rules[i].clone())
+            .collect();
     }
     // By name, so that two installs that hold the same give the same file.
     bundle.connections.sort_by(|a, b| a.name.cmp(&b.name));
     bundle.destinations.sort_by(|a, b| a.name.cmp(&b.name));
     bundle.routes.sort_by(|a, b| a.name.cmp(&b.name));
     bundle.code_tables.sort_by(|a, b| a.name.cmp(&b.name));
-    bundle.alarm_rules.sort_by_key(rule_identity);
     bundle
 }
 
@@ -466,6 +555,7 @@ fn free_key(wanted: &str, runtime: &str, taken: &[(String, String)]) -> String {
 
 struct Planner<'a> {
     here: &'a Here,
+    names: Names,
     site: &'a str,
     from: &'a str,
     chosen: Option<&'a BTreeSet<String>>,
@@ -499,7 +589,8 @@ impl Planner<'_> {
             .here
             .code_tables
             .iter()
-            .map(|t| (t.name.clone(), t.reads))
+            .zip(&self.names.code_tables)
+            .map(|(t, name)| (name.clone(), t.reads))
             .collect();
         for list in lists {
             let mut it = item(
@@ -507,13 +598,18 @@ impl Planner<'_> {
                 format!("codes:{}", list.name),
                 list.name.clone(),
             );
-            let stored = self.here.code_tables.iter().find(|t| t.name == list.name);
+            let stored = self
+                .names
+                .code_tables
+                .iter()
+                .position(|n| *n == list.name)
+                .map(|at| &self.here.code_tables[at]);
             if let Some(t) = stored {
-                it.compared(differs(&code_list(t), list));
+                it.compared(differs(&code_list(t, &list.name), list));
             }
             let table = CodeTable {
                 id: stored.map_or(0, |t| t.id),
-                name: list.name.clone(),
+                name: stored.map_or_else(|| list.name.clone(), |t| t.name.clone()),
                 reads: list.reads,
                 entries: list.entries.clone(),
                 version: stored.map_or(1, |t| t.version),
@@ -531,12 +627,7 @@ impl Planner<'_> {
 
     /// The names of the devices that are here once this is done.
     fn connections(&mut self, devices: &[Device]) -> BTreeSet<String> {
-        let mut there: BTreeSet<String> = self
-            .here
-            .connections
-            .iter()
-            .map(|c| c.name.clone())
-            .collect();
+        let mut there: BTreeSet<String> = self.names.devices.iter().cloned().collect();
         let mut keys: Vec<(String, String)> = self
             .here
             .connections
@@ -555,19 +646,13 @@ impl Planner<'_> {
                 format!("connection:{}/{}", d.runtime, d.name),
                 d.name.clone(),
             );
-            let stored = {
-                let named: Vec<&Connection> = self
-                    .here
-                    .connections
-                    .iter()
-                    .filter(|c| c.runtime == runtime && c.name == d.name)
-                    .collect();
-                named
-                    .iter()
-                    .find(|c| c.key == d.key)
-                    .or_else(|| named.first())
-                    .copied()
-            };
+            let stored = self
+                .names
+                .devices
+                .iter()
+                .position(|n| *n == d.name)
+                .map(|at| &self.here.connections[at])
+                .filter(|c| c.runtime == runtime);
             let now = Utc::now();
             let mut c = match stored {
                 Some(c) => c.clone(),
@@ -594,7 +679,7 @@ impl Planner<'_> {
                 theirs.key = stored.key.clone();
                 // Whether it has a password is not something a file can change.
                 theirs.has_password = stored.sealed_password.is_some();
-                it.compared(differs(&device(stored), &theirs));
+                it.compared(differs(&device(stored, &d.name), &theirs));
                 if it.status == Status::Different && stored.protocol != d.protocol {
                     it.refuse(vec![format!(
                         "{} is read over {} here, and a device keeps its protocol",
@@ -737,7 +822,8 @@ impl Planner<'_> {
             .here
             .destinations
             .iter()
-            .map(|d| (d.name.clone(), (d.kind.clone(), false)))
+            .zip(&self.names.destinations)
+            .map(|(d, name)| (name.clone(), (d.kind.clone(), false)))
             .collect();
         for t in targets {
             let mut it = item(
@@ -745,7 +831,12 @@ impl Planner<'_> {
                 format!("destination:{}", t.name),
                 t.name.clone(),
             );
-            let stored = self.here.destinations.iter().find(|d| d.name == t.name);
+            let stored = self
+                .names
+                .destinations
+                .iter()
+                .position(|n| *n == t.name)
+                .map(|at| &self.here.destinations[at]);
             let now = Utc::now();
             let mut d = match stored {
                 Some(d) => d.clone(),
@@ -765,7 +856,7 @@ impl Planner<'_> {
             let mut settings = t.settings.clone();
             let mut cut = t.address_incomplete;
             if let Some(stored) = stored {
-                let mine = target(stored);
+                let mine = target(stored, &t.name);
                 let mut theirs = t.clone();
                 theirs.has_password = mine.has_password;
                 // The address that is here is the whole of the one in the file.
@@ -831,8 +922,13 @@ impl Planner<'_> {
                 s.filter = moved(&s.filter, self.from, self.site);
             }
             let mut it = item(Part::Route, format!("route:{}", s.name), s.name.clone());
-            let stored = self.here.routes.iter().find(|r| r.name == s.name);
-            if let Some(mine) = stored.and_then(|r| sent(r, &self.here.destinations)) {
+            let stored = self
+                .names
+                .routes
+                .iter()
+                .position(|n| *n == s.name)
+                .map(|at| &self.here.routes[at]);
+            if let Some(mine) = stored.and_then(|r| sent(r, &s.name, self.here, &self.names)) {
                 it.compared(differs(&mine, &s));
             }
             let Some((kind, unfinished)) = destinations.get(&s.destination) else {
@@ -895,32 +991,32 @@ impl Planner<'_> {
         devices: &BTreeSet<String>,
         tables: &BTreeMap<String, Reads>,
     ) {
-        for theirs in rules {
-            let mut theirs = theirs.clone();
-            theirs.tag = theirs.tag.map(|t| moved(&t, self.from, self.site));
-            let id = rule_identity(&theirs);
+        let moved: Vec<AlarmRule> = rules
+            .iter()
+            .map(|r| {
+                let mut r = r.clone();
+                r.tag = r.tag.map(|t| moved(&t, self.from, self.site));
+                r
+            })
+            .collect();
+        let ids = labels(moved.iter().map(rule_identity));
+        for (theirs, id) in moved.into_iter().zip(ids) {
             let name = theirs
                 .tag
                 .clone()
                 .or_else(|| theirs.device.clone())
                 .unwrap_or_default();
             let mut it = item(Part::AlarmRule, id.clone(), name);
-            let found: Vec<(&Rule, AlarmRule)> = self
-                .here
-                .rules
-                .iter()
-                .map(|r| (r, alarm_rule(r, self.here)))
-                .filter(|(_, mine)| rule_identity(mine) == id)
-                .collect();
-            let stored = found
-                .iter()
-                .find(|(_, mine)| *mine == theirs)
-                .or_else(|| found.first());
-            if let Some((_, mine)) = stored {
+            let stored = self.names.rules.iter().position(|n| *n == id).map(|at| {
+                let r = &self.here.rules[at];
+                (r, alarm_rule(r, self.here, &self.names))
+            });
+            if let Some((_, mine)) = &stored {
                 it.compared(differs(mine, &theirs));
             }
+            let stored = stored.map(|(r, _)| r);
             let rule = Rule {
-                id: stored.map_or(0, |(r, _)| r.id),
+                id: stored.map_or(0, |r| r.id),
                 kind: theirs.kind,
                 tag: theirs.tag.clone(),
                 connection_id: None,
@@ -932,7 +1028,7 @@ impl Planner<'_> {
                 severity: theirs.severity,
                 message: theirs.message.clone(),
                 enabled: theirs.enabled,
-                version: stored.map_or(1, |(r, _)| r.version),
+                version: stored.map_or(1, |r| r.version),
             };
             let around = Around {
                 tag: theirs.tag.as_ref().and_then(|t| tags.get(t)).copied(),
@@ -942,9 +1038,10 @@ impl Planner<'_> {
                     .as_ref()
                     .is_some_and(|t| tables.contains_key(t)),
                 no_data_twice: theirs.kind == Kind::NoData
-                    && found.is_empty()
+                    && stored.is_none()
                     && self.here.rules.iter().any(|r| {
-                        r.kind == Kind::NoData && alarm_rule(r, self.here).device == theirs.device
+                        r.kind == Kind::NoData
+                            && alarm_rule(r, self.here, &self.names).device == theirs.device
                     }),
             };
             let why = rule_problems(&rule, &around);
@@ -968,6 +1065,7 @@ impl Planner<'_> {
 pub fn plan(bundle: &Bundle, here: &Here, site: &str, chosen: Option<&BTreeSet<String>>) -> Plan {
     let mut p = Planner {
         here,
+        names: Names::of(here),
         site,
         from: &bundle.site,
         chosen,

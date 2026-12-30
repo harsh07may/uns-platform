@@ -8,7 +8,7 @@ use modelling::schema::{self, Audit};
 use serde::de::DeserializeOwned;
 use tokio_postgres::Client;
 
-use super::{Here, Plan, Write};
+use super::{Here, Names, Plan, Write};
 use crate::alarms::store as alarms;
 use crate::connections::{store as connections, DEFAULT_RUNTIME};
 use crate::integrations::store as integrations;
@@ -61,20 +61,14 @@ fn changed() -> String {
 
 /// Writes all of `plan`. A failure leaves it to the caller to roll back.
 pub async fn write(db: &Client, plan: &Plan, here: &Here, by: &str) -> Result<(), String> {
-    let mut tables: BTreeMap<String, i64> = here
-        .code_tables
-        .iter()
-        .map(|t| (t.name.clone(), t.id))
-        .collect();
-    let mut devices: BTreeMap<String, i64> = BTreeMap::new();
-    for c in &here.connections {
-        devices.entry(c.name.clone()).or_insert(c.id);
+    // What the plan calls a thing to the id it has.
+    fn ids<T>(names: Vec<String>, things: &[T], id: fn(&T) -> i64) -> BTreeMap<String, i64> {
+        names.into_iter().zip(things.iter().map(id)).collect()
     }
-    let mut destinations: BTreeMap<String, i64> = here
-        .destinations
-        .iter()
-        .map(|d| (d.name.clone(), d.id))
-        .collect();
+    let names = Names::of(here);
+    let mut tables = ids(names.code_tables, &here.code_tables, |t| t.id);
+    let mut devices = ids(names.devices, &here.connections, |c| c.id);
+    let mut destinations = ids(names.destinations, &here.destinations, |d| d.id);
     let audit = Audit {
         actor: by,
         document: None,
@@ -86,21 +80,20 @@ pub async fn write(db: &Client, plan: &Plan, here: &Here, by: &str) -> Result<()
                     .await
                     .map_err(words)?
                     .ok_or_else(changed)?;
-                if let Some(id) = saved["id"].as_i64() {
+                if let (0, Some(id)) = (t.id, saved["id"].as_i64()) {
                     tables.insert(t.name.clone(), id);
                 }
             }
             Write::Connection(c) => {
-                let id = if c.id == 0 {
-                    connections::create(db, c, by).await.map_err(words)?.id
+                if c.id == 0 {
+                    let saved = connections::create(db, c, by).await.map_err(words)?;
+                    devices.insert(saved.name, saved.id);
                 } else {
                     connections::update(db, c, by)
                         .await
                         .map_err(words)?
-                        .ok_or_else(changed)?
-                        .id
-                };
-                devices.insert(c.name.clone(), id);
+                        .ok_or_else(changed)?;
+                }
             }
             Write::Line(model) => {
                 schema::store_draft_within(db, model, Some(&audit))
@@ -108,17 +101,17 @@ pub async fn write(db: &Client, plan: &Plan, here: &Here, by: &str) -> Result<()
                     .map_err(words)?;
             }
             Write::Destination(d) => {
-                let saved = if d.id == 0 {
-                    integrations::create_destination(db, d, by)
+                if d.id == 0 {
+                    let saved = integrations::create_destination(db, d, by)
                         .await
-                        .map_err(words)?
+                        .map_err(words)?;
+                    destinations.insert(saved.name, saved.id);
                 } else {
                     integrations::update_destination(db, d, by)
                         .await
                         .map_err(words)?
-                        .ok_or_else(changed)?
-                };
-                destinations.insert(saved.name, saved.id);
+                        .ok_or_else(changed)?;
+                }
             }
             Write::Route(r, to) => {
                 let mut r = r.clone();
