@@ -2,6 +2,7 @@ import { can, type Me } from "../../data/session";
 import type { AdminSection as Section } from "../../lib/route";
 import { Api } from "./Api";
 import { Audit } from "./Audit";
+import { Backup } from "./Backup";
 import { Runtimes } from "./Runtimes";
 import { Storage } from "./Storage";
 import { Tokens } from "./Tokens";
@@ -14,6 +15,7 @@ const TITLES: Record<Section, string> = {
   runtimes: "Runtimes",
   storage: "Storage",
   transfer: "Export and import",
+  backup: "Backup",
   audit: "Audit trail",
   api: "API",
 };
@@ -36,6 +38,7 @@ export function Admin({
     "runtimes",
     ...(can(me, "storage:write") ? (["storage"] as const) : []),
     ...(can(me, "connection:write") ? (["transfer"] as const) : []),
+    ...(can(me, "backup:admin") ? (["backup"] as const) : []),
     ...(can(me, "audit:read") ? (["audit"] as const) : []),
     "api",
   ];
@@ -78,6 +81,8 @@ export function Admin({
           <Transfer onUnauthorised={onUnauthorised} />
         </div>
       ) : null}
+
+      {section === "backup" ? <Backup onUnauthorised={onUnauthorised} /> : null}
 
       {section === "api" ? <Api onUnauthorised={onUnauthorised} /> : null}
 

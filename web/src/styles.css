@@ -1456,3 +1456,5 @@ td.api__call { font-family: var(--mono); font-size: 13px; overflow-wrap: anywher
 .transfer__what { display: flex; flex-wrap: wrap; gap: 16px; }
 .transfer__what label, .transfer__pick { display: inline-flex; align-items: center; gap: 8px; }
 .transfer__go { align-self: flex-start; text-decoration: none; }
+.transfer__form { display: flex; flex-direction: column; gap: 12px; max-width: 420px; }
+.door__other { background: none; border: 0; padding: 0; color: var(--info); cursor: pointer; font: inherit; }
