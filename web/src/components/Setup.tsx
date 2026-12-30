@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Restore } from "./Restore";
 
 /** The shortest password the API accepts. Shown here so it is not learned by refusal. */
 export const MIN_PASSWORD = 12;
@@ -15,11 +16,20 @@ export function Setup({
   const [confirm, setConfirm] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
   const short = password.length > 0 && password.length < MIN_PASSWORD;
   const mismatch = confirm.length > 0 && confirm !== password;
   const ready = email !== "" && name !== "" && password.length >= MIN_PASSWORD && confirm === password;
 
+  if (restoring) {
+    return (
+      <main className="welcome">
+        <div className="welcome__mark">Namespace</div>
+        <Restore onBack={() => setRestoring(false)} />
+      </main>
+    );
+  }
   return (
     <main className="welcome">
     <div className="welcome__mark">Namespace</div>
@@ -63,6 +73,9 @@ export function Setup({
       {message ? <p className="door__error" role="alert">{message}</p> : null}
       <button className="door__submit" type="submit" disabled={busy || !ready}>
         Create administrator
+      </button>
+      <button type="button" className="door__other" onClick={() => setRestoring(true)}>
+        Restore from a backup
       </button>
     </form>
     </main>

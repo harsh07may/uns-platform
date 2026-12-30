@@ -10,6 +10,10 @@
 
 **Spec:** `docs/strategy/2026-12-21-platform-parity.md`, Phase 4: item 4, export / import, backup and restore. **Needs:** [Phase 4a](2026-12-29-phase-4a-alarms.md) merged. Read this plan again then; it names tables that do not exist yet.
 
+> **2026-12-30:** Parts B and C are built, in one branch. Part A waits until
+> it is asked for. No library was needed for C: `ring` and `argon2` were there.
+> There is no `bundle.schema.json`: only `control` reads and writes the file.
+
 ## Global Constraints
 
 - As in Phase 4a, and:

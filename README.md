@@ -43,6 +43,16 @@ reach the machine. The platform starts empty, and healthy.
   that loses its connection for a minute is an alarm by itself. **Notifications**
   sends them by email, to Slack or Teams, to a web address or to another broker.
   Email goes through a mail server you already have.
+- **Copying a setup to another install.** **Admin**, **Export and import**
+  gives the devices, lines, integrations and alarm rules as one file, without
+  any password. Importing it shows what is new and what differs, brings in what
+  you tick, and deletes nothing. Lines arrive as drafts.
+- **Backup.** **Admin**, **Backup** makes one file of the whole install, device
+  passwords, people and the audit trail included, encrypted with a passphrase
+  that nobody can reset. To restore it, start an empty install with the same
+  `SITE` and choose **Restore from a backup** on its first screen. The stored
+  values are not in it: for those, stop the install and copy both volumes named
+  below.
 - **An OPC UA server or MQTT broker without encryption** is refused, and many
   older ones offer none, until somebody chooses **Not encrypted** for that device. The
   audit trail keeps who did. Modbus TCP has no encryption to ask for, so it is

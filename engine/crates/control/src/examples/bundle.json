@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "site": "plant-1",
+  "made_at": "2026-12-30T08:00:00Z",
+  "connections": [
+    {
+      "runtime": "edge",
+      "key": "press_2",
+      "name": "Press 2",
+      "protocol": "modbus_tcp",
+      "enabled": true,
+      "settings": { "host": "192.168.0.11", "port": 502, "unit_id": 1 },
+      "signals": [],
+      "has_password": false
+    }
+  ]
+}

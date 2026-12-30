@@ -7,19 +7,24 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Request, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{self, MethodRouter};
 use axum::Router;
 
 use crate::alarms::http as alarms;
+use crate::backup::http as backup;
+use crate::bundle::http as bundle;
 use crate::connections::http as connections;
 use crate::http::{self as data, AppState};
 use crate::identity::role::Permission;
 use crate::identity::{admin, authenticate, http as identity, require};
 use crate::integrations::http as integrations;
 use crate::{chart, lines, openapi, runtimes, storage};
+
+/// The most a file of a setup may be. `deploy/web/nginx.conf` says the same.
+const LARGE_BODY: usize = 20 * 1024 * 1024;
 
 /// The part of the product an endpoint belongs to. The console uses the same
 /// words.
@@ -102,6 +107,13 @@ impl Endpoint {
         self.example = Some(body);
         self
     }
+
+    /// Takes a body of up to [`LARGE_BODY`], where others stop at the server's
+    /// ordinary limit.
+    fn large(mut self) -> Self {
+        self.handler = self.handler.layer(DefaultBodyLimit::max(LARGE_BODY));
+        self
+    }
 }
 
 /// `get(Label, "/v1/…", access, "What it does", handler)`, for each method.
@@ -131,8 +143,8 @@ pub fn all() -> Vec<Endpoint> {
     use Access::{Needs, Open, SignedIn};
     use Label::{Access as People, Alarms, Connections, Data, Integrations, Lines, System};
     use Permission::{
-        AlarmAcknowledge, AuditRead, ConnectionWrite, DataRead, LineWrite, StorageWrite,
-        TokenAdmin, UserAdmin,
+        AlarmAcknowledge, AuditRead, BackupAdmin, ConnectionWrite, DataRead, LineWrite,
+        StorageWrite, TokenAdmin, UserAdmin,
     };
 
     const CONFIRM: &[(&str, &str)] = &[(
@@ -256,6 +268,18 @@ pub fn all() -> Vec<Endpoint> {
             .example(r#"{"name": "reporting", "role": "viewer"}"#),
         delete(People, "/v1/tokens/{id}", Needs(TokenAdmin), "Revoke an API token", admin::revoke_token),
 
+        get(System, "/v1/backup", Needs(BackupAdmin), "When the last backup was made", backup::last),
+        post(System, "/v1/backup", Needs(BackupAdmin), "Make a backup: the whole install but the stored values, encrypted", backup::create)
+            .example(r#"{"passphrase": "at least twelve characters"}"#),
+        post(System, "/v1/backup:restore", Open, "Put a backup into an install with nothing in it", backup::restore),
+        get(System, "/v1/bundle", Needs(ConnectionWrite), "Take the setup out as one file, without any password", bundle::export)
+            .query(&[("what", "any of `connections`, `lines`, `integrations` and `alarms`, with commas; all when left out")]),
+        post(System, "/v1/bundle:check", Needs(ConnectionWrite), "Say what a file of a setup would change here", bundle::check)
+            .large()
+            .example(include_str!("examples/bundle.json")),
+        post(System, "/v1/bundle:import", Needs(ConnectionWrite), "Bring in what was chosen from a file of a setup; nothing is deleted", bundle::import)
+            .large()
+            .example(include_str!("examples/bundle-import.json")),
         get(System, "/v1/runtimes", Needs(DataRead), "The programs that read the devices, and whether they keep up", runtimes::list),
         get(System, "/v1/audit", Needs(AuditRead), "Who changed what, newest first", admin::list_audit)
             .query(&[

@@ -80,6 +80,12 @@ const WHO: &[(&str, &str, Least)] = &[
     ("delete", "/v1/tokens/{id}", Admin),
     ("get", "/v1/audit", Admin),
     ("put", "/v1/storage", Admin),
+    ("get", "/v1/backup", Admin),
+    ("post", "/v1/backup", Admin),
+    ("post", "/v1/backup:restore", Nobody),
+    ("get", "/v1/bundle", Editor),
+    ("post", "/v1/bundle:check", Editor),
+    ("post", "/v1/bundle:import", Editor),
 ];
 
 /// An address that names something there is none of.
@@ -103,7 +109,10 @@ fn every_endpoint_is_in_the_list() {
         .iter()
         .filter(|e| e.access == Access::Open)
         .count();
-    assert_eq!(open, 4, "only signing in and out is open");
+    assert_eq!(
+        open, 5,
+        "only signing in and out, and restoring an empty install, is open"
+    );
 }
 
 #[tokio::test]

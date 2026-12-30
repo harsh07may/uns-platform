@@ -2,8 +2,9 @@
 //!
 //! A password typed into the console is encrypted here at once, with a key
 //! made on the first start that only this service and the runtimes can read.
-//! What is stored, published and backed up is the sealed form. Nothing in this
-//! service opens one: only a runtime does, when it connects to the device.
+//! What is stored and published is the sealed form. A runtime opens one when it
+//! connects to the device; this service only to seal it again under another
+//! key, when a backup is restored.
 //!
 //! `gateway/internal/seal` is the other half, and `testdata/seal-vectors.json`
 //! holds the two together.
@@ -19,7 +20,11 @@ const PREFIX: &str = "v1.";
 /// with this key could not be passed off as one.
 const PURPOSE: &[u8] = b"uns device password";
 
-pub struct Sealer(LessSafeKey);
+pub struct Sealer {
+    key: LessSafeKey,
+    /// As it was read, for a backup to hold.
+    text: String,
+}
 
 impl Sealer {
     /// From a key written as 64 hexadecimal digits.
@@ -35,7 +40,28 @@ impl Sealer {
             .collect::<Result<_, _>>()
             .map_err(|_| wrong())?;
         let key = UnboundKey::new(&AES_256_GCM, &bytes).map_err(|_| wrong())?;
-        Ok(Self(LessSafeKey::new(key)))
+        Ok(Self {
+            key: LessSafeKey::new(key),
+            text: text.to_string(),
+        })
+    }
+
+    /// The key as it is written, for the backup that holds it.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// What was sealed with this key; `None` of anything else.
+    pub fn open(&self, sealed: &str) -> Option<String> {
+        let bytes = STANDARD.decode(sealed.strip_prefix(PREFIX)?).ok()?;
+        let (nonce, text) = bytes.split_at_checked(NONCE_LEN)?;
+        let mut text = text.to_vec();
+        let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
+        let plain = self
+            .key
+            .open_in_place(nonce, Aad::from(PURPOSE), &mut text)
+            .ok()?;
+        String::from_utf8(plain.to_vec()).ok()
     }
 
     pub fn seal(&self, password: &str) -> String {
@@ -46,7 +72,7 @@ impl Sealer {
 
     fn seal_with(&self, nonce: [u8; NONCE_LEN], password: &str) -> String {
         let mut text = password.as_bytes().to_vec();
-        self.0
+        self.key
             .seal_in_place_append_tag(
                 Nonce::assume_unique_for_key(nonce),
                 Aad::from(PURPOSE),

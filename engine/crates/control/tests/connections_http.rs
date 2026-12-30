@@ -1019,7 +1019,7 @@ async fn every_example_in_the_description_is_accepted() {
             }
         }
     }
-    assert_eq!(tried, 23);
+    assert_eq!(tried, 26);
     let back = serde_json::json!({ "keep_days": kept });
     rig.call("PUT", "/v1/storage?confirm=true", Some(back))
         .await;

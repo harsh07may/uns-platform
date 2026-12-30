@@ -2,7 +2,7 @@
  *  going back and sending a link to a colleague all work. */
 export type AlarmSection = "now" | "history" | "rules" | "codes" | "notifications" | "notify";
 
-export type AdminSection = "people" | "tokens" | "runtimes" | "storage" | "audit" | "api";
+export type AdminSection = "people" | "tokens" | "runtimes" | "storage" | "transfer" | "backup" | "audit" | "api";
 
 export type Route =
   | { page: "devices"; at: "list" | "new" | number }
@@ -17,7 +17,7 @@ export type Route =
 
 export type Page = Route["page"];
 
-const SECTIONS: readonly string[] = ["people", "tokens", "runtimes", "storage", "audit", "api"];
+const SECTIONS: readonly string[] = ["people", "tokens", "runtimes", "storage", "transfer", "backup", "audit", "api"];
 
 const ALARMS: Record<AlarmSection, string> = {
   now: "/alarms",
