@@ -282,6 +282,7 @@ test-integration:
 	(cd engine && cargo test --no-fail-fast -p historian -- --ignored) || status=1; \
 	(cd engine && cargo test --no-fail-fast -p modelling -- --ignored --test-threads=1) || status=1; \
 	(cd engine && cargo test --no-fail-fast -p control -- --ignored --test-threads=1) || status=1; \
+	(cd engine && cargo test --no-fail-fast -p alarms -- --ignored --test-threads=1) || status=1; \
 	if [ $$status -ne 0 ]; then echo "test-integration: at least one suite failed"; fi; \
 	exit $$status
 

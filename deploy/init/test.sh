@@ -90,12 +90,12 @@ egress_joins_an_install_without_it() {
 egress_reads_the_site_and_writes_nothing_in_it() {
     init SITE=a >/dev/null || fail "init failed"
     local rules; rules=$(sed -n '/^user egress$/,/^user /{/^topic/p}' "$STATE/broker/acl")
-    [[ "$rules" == "topic read a/#" ]] || fail "egress may: $rules"
+    [[ "$rules" == $'topic read a/#\ntopic read _alarm/notice' ]] || fail "egress may: $rules"
 }
 
 alarms_joins_an_install_without_it() {
     init SITE=plant-1 CLIENTS="edge egress historian modelling control broker" >/dev/null || fail "first run"
-    [[ ! -e "$STATE/alarms" ]] || fail "the first run made alarms already, so this tests nothing"
+    [[ ! -e "$STATE/alarms/tls.crt" ]] || fail "the first run made alarms already, so this tests nothing"
     init SITE=plant-1 >/dev/null || fail "second run"
     local added; added=$(cd "$STATE" && ls alarms | tr '\n' ' ')
     [[ "$added" == "ca.crt db-password tls.crt tls.key " ]] || fail "alarms has $added"

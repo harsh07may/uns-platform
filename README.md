@@ -38,6 +38,11 @@ reach the machine. The platform starts empty, and healthy.
   broker, and which part of the catalog goes there. While the other system is
   away its values wait on disk, and the page says for how long and why. What
   the other system receives is below.
+- **Alarms.** Under **Alarms**, say what is wrong on a tag: a value past a limit,
+  something that is on or off, a bit, or a code from a list you paste. A device
+  that loses its connection for a minute is an alarm by itself. **Notifications**
+  sends them by email, to Slack or Teams, to a web address or to another broker.
+  Email goes through a mail server you already have.
 - **An OPC UA server or MQTT broker without encryption** is refused, and many
   older ones offer none, until somebody chooses **Not encrypted** for that device. The
   audit trail keeps who did. Modbus TCP has no encryption to ask for, so it is
@@ -73,7 +78,7 @@ set `CONTROL_SECURE_COOKIES=true`, before people sign in across a network.
 ### What another system receives
 
 Every value under the chosen folder, starting with the current one of each tag.
-Events are not sent.
+Events are not sent. Alarms are sent separately, as below.
 
 | To | As |
 | --- | --- |
@@ -86,6 +91,13 @@ waiting for one route; then the oldest make way, and the page counts them. `topi
 PostgreSQL does that by itself; a webhook or a broker gets `seq` when the route
 sends **the platform's own message**, under Advanced. That message also has
 `gw_ts`, when the platform read the value; `ts` is the device's own time.
+
+An alarm is sent when it begins and, unless that is turned off, when it is over.
+People get a mail or a message in words. A webhook gets a list of the messages
+[`alarm-notice.schema.json`](schemas/alarm-notice.schema.json) describes, and a
+broker gets them one by one on `_alarm/notice`. `id` and `state` together tell
+a repeat from a new one. Alarms that come together are sent together. An alarm
+that was over before the platform heard of it is in the history and is not sent.
 
 ## Layout
 
@@ -398,6 +410,7 @@ the shipped fixtures does.
 | `config/<gw>/reported` | gateway | What it did with it. Retained. |
 | `_meta/<gw>/health` | both | `online` or `offline`, plus a per-source `connected` map. Retained; also the last will. |
 | `_meta/<gw>/metrics` | both | Counters and the p95. |
+| `_alarm/notice` | alarms | An alarm that began or ended, for `egress` to send. Not retained. |
 
 Node ids are percent-escaped so `/`, `+`, `#`, `%` and control bytes cannot
 break the topic structure; `gateway/topic` does it and reverses it.
@@ -506,6 +519,11 @@ Deliberate, with reasons, so none of them reads as something nobody noticed.
   fail the wait. It needs a grace period and a configuration-in-effect
   condition, and it changes the startup path every drill runs on, so it wants
   its own change and its own full suite run rather than a ride on this one.
+- **A device clock that is set back freezes its tags until it has caught up.**
+  The engine publishes a value only when its `ts` is newer than the last one, so
+  that readings which arrive late do not overwrite the current value. A device
+  that stamps its values with local time therefore stands still for an hour at
+  the end of summer time, in the catalog and for alarms. History has the values.
 - **A temporary table is created and dropped per flush** in the historian's
   COPY path. At replay rates that is catalog churn the 72-hour soak will meet;
   a session-lifetime `samples_in` plus `TRUNCATE` is the fix. Deferred to the

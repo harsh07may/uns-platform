@@ -38,13 +38,13 @@ func TestAlarmsSurviveBeingAway(t *testing.T) {
 	ctx := context.Background()
 	seedModel(t, modelSpec{
 		Revision: fmt.Sprintf("alarms-%d", run), Root: root, TZ: "UTC",
-		Attrs: []attrSpec{{ID: 1, Path: "oven/temperature", RawTopic: fmt.Sprintf("raw/alarms%d/oven/t", run),
-			Gateway: "test", Source: "oven", Kind: "state"}},
+		Attrs: []attrSpec{{ID: 1, Path: topic, RawTopic: fmt.Sprintf("raw/alarms%d/oven/t", run),
+			Gateway: "test", Source: "oven", Kind: "real"}},
 	})
 	db := connectDB(t)
 	auth := map[string]string{"Authorization": "Bearer " + controlToken}
 	status, _, answer := consoleDo(t, "POST", "/v1/alarm-rules",
-		fmt.Sprintf(`{"kind":"above","tag":%q,"limit":100,"severity":"critical"}`, topic), auth)
+		fmt.Sprintf(`{"kind":"above","tag":%q,"limit_value":100,"severity":"critical"}`, topic), auth)
 	if status != http.StatusCreated {
 		t.Fatalf("make the rule: %d %s", status, answer)
 	}
@@ -78,12 +78,12 @@ func TestAlarmsSurviveBeingAway(t *testing.T) {
 
 	c := connect(t, "tester", fmt.Sprintf("alarms-pub-%d", run), true)
 	seq := 0
-	publish := func(value float64, read time.Time) {
+	publish := func(value float64, at, read time.Time) {
 		t.Helper()
 		seq++
-		ts := read.UTC().Format("2006-01-02T15:04:05.000Z")
+		const layout = "2006-01-02T15:04:05.000Z"
 		payload := fmt.Sprintf(`{"value":%g,"quality":"good","ts":%q,"gw_ts":%q,"source":"raw/test/oven","model":"test","seq":%d}`,
-			value, ts, ts, seq)
+			value, at.UTC().Format(layout), read.UTC().Format(layout), seq)
 		if code := publishPayload(t, c, topic, []byte(payload), true); code >= 0x80 {
 			t.Fatalf("publish: reason 0x%02x", code)
 		}
@@ -97,21 +97,23 @@ func TestAlarmsSurviveBeingAway(t *testing.T) {
 	}
 
 	// The rule is known, and one alarm begins and ends while it is watching.
-	publish(150, time.Now())
+	// The clock of the device is behind, which says nothing about lateness.
+	began := time.Now().Add(-time.Hour)
+	publish(150, began.Add(-2*time.Second), time.Now())
 	waitFor(t, 60*time.Second, "an alarm while it is watching", func() bool { return count("true") == 1 })
-	publish(50, time.Now())
+	publish(50, began.Add(-time.Second), time.Now())
 	waitFor(t, 60*time.Second, "both notices", func() bool { return len(heard.all()) == 2 })
 
 	compose(t, "stop", "alarms")
 	t.Cleanup(func() { composeCmd("start", "alarms").Run() })
-	began := time.Now().Add(-time.Hour)
 	for i := range flips {
 		at := began.Add(time.Duration(i) * time.Second)
-		publish(150, at)
-		publish(50, at.Add(500*time.Millisecond))
+		over := at.Add(500 * time.Millisecond)
+		publish(150, at, at)
+		publish(50, over, over)
 	}
 	last := began.Add(flips * time.Second)
-	publish(150, last)
+	publish(150, last, last)
 
 	compose(t, "start", "alarms")
 	waitFor(t, 60*time.Second, "it to begin catching up", func() bool { return count("late") > 0 })
@@ -137,7 +139,7 @@ func TestAlarmsSurviveBeingAway(t *testing.T) {
 		t.Errorf("it is on since %v, want %v", since, last)
 	}
 	// Anything more it had to say would come with this.
-	publish(50, time.Now())
+	publish(50, time.Now(), time.Now())
 	over := fmt.Sprintf("%d ended", open)
 	waitFor(t, 60*time.Second, "the end to be announced", func() bool { return heard.all()[over] > 0 })
 	said := heard.all()

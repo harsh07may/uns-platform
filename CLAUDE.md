@@ -108,6 +108,13 @@ with zero KPIs.
   second program in `gateway/` that shares the disk queue. It delivers at least
   once, one queue per route, so one system being away delays only its own.
   Events are not sent, there is no Kafka, and there is no choice of fields.
+- **Alarms are rules on tags, and no more.** Since Phase 4a the `alarms` service
+  judges every value against rules people make under **Alarms** (a limit, on or
+  off, a bit, a code from a list), and watches devices and services without any.
+  Admins and editors acknowledge. `egress` sends them as mail, to Slack, Teams, a
+  webhook or a broker. Rules read the tree and not the raw signals, so a signal
+  needs a line first. OPC UA's own alarms, shelving and escalation are not there;
+  Phase 4b adds the first.
 - **No standards-based models.** MaestroHub is sold on OPC Companion Specs,
   CESMII and AAS. We have our own tree and envelope. Not on the roadmap yet,
   and arguably should be.

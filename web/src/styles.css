@@ -1401,7 +1401,7 @@ button { color: inherit; }
     font-size: 13px;
     color: var(--muted);
   }
-  .table td:last-child:has(> button) { width: auto; padding: 8px 0 0; text-align: left; }
+  .table td:last-child:not([data-label]):has(> button) { width: auto; padding: 8px 0 0; text-align: left; }
 }
 
 /* ---------- the API page ---------- */

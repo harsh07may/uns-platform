@@ -963,6 +963,22 @@ async fn a_password_from_the_environment_is_guarded_like_a_stored_one() {
 async fn every_example_in_the_description_is_accepted() {
     let rig = rig().await;
     let doc = json_of(&rig.call("GET", "/v1/openapi.json", None).await);
+    // A rule is about a tag that a line that runs has, and only an alarm
+    // there is can be acknowledged.
+    rig.t
+        .db
+        .batch_execute(
+            "INSERT INTO models (revision, root) VALUES ('oven@1', 'plant-1/hall-1/line-2');
+             INSERT INTO model_attributes
+               (model_revision, id, path, raw_topic, gateway, source, kind, transform) VALUES
+               ('oven@1', 1, 'plant-1/hall-1/line-2/oven/state/temperature',
+                'raw/edge/oven/t', 'edge', 'oven', 'real', '{\"kind\": \"none\"}');
+             INSERT INTO alarms (key, about, subject, severity, message, began_at, late) VALUES
+               ('a', 'service', 'historian', 'critical', 'gone', now(), false),
+               ('b', 'service', 'edge', 'critical', 'gone', now(), false);",
+        )
+        .await
+        .expect("a line");
     // Setting up comes first: it makes the person who signs in.
     let mut paths: Vec<_> = doc["paths"].as_object().unwrap().iter().collect();
     paths.sort_by_key(|(path, _)| *path != "/v1/setup");
@@ -1003,7 +1019,7 @@ async fn every_example_in_the_description_is_accepted() {
             }
         }
     }
-    assert_eq!(tried, 17);
+    assert_eq!(tried, 23);
     let back = serde_json::json!({ "keep_days": kept });
     rig.call("PUT", "/v1/storage?confirm=true", Some(back))
         .await;
